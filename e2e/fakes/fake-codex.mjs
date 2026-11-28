@@ -587,6 +587,30 @@ scenario(/think/i, async (c) => {
   await c.message('The answer is **42**.');
 });
 
+// Collab calls that start no sub-agent: listing them, and waiting on one this chat
+// never saw start (from before a restart).
+scenario(/list (?:the )?agents/i, async (c) => {
+  for (const [tool, receivers] of [
+    ['listAgents', []],
+    ['wait', [`thread_old_${randomUUID()}`]],
+  ]) {
+    const call = {
+      type: 'collabAgentToolCall',
+      id: `collab_${randomUUID()}`,
+      tool,
+      status: 'inProgress',
+      senderThreadId: thread.id,
+      receiverThreadIds: receivers,
+      prompt: null,
+      agentsStates: {},
+    };
+    c.started(call);
+    await sleep(80);
+    c.completed({ ...call, status: 'completed' });
+  }
+  await c.message('No sub-agents are running.');
+});
+
 // A sub-agent: the call that starts it, its own thread's items (other threadId),
 // then a wait call that reports how it ended.
 scenario(/sub-?agent/i, async (c) => {

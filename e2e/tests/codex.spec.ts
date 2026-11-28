@@ -199,3 +199,17 @@ test('a sub-agent: its card, what it did and said inside, and its report', async
   await shot(phone, 'codex-subagent-open');
   await sheet.getByTestId('watch-close').click();
 });
+
+test('listing or waiting on sub-agents is a step, not a sub-agent', async ({ phone }) => {
+  await newChat(phone, 'codex');
+  await send(phone, 'list the agents');
+  await waitTurn(phone, 1);
+  await expect(lastText(phone)).toContainText('No sub-agents are running.');
+  await expect(phone.testId('chat-item-task')).toHaveCount(0);
+  await expect(phone.testId('running-strip')).toHaveCount(0);
+  const steps = phone.page.locator('[data-testid="chat-item-tool"][data-tool="Sub-agents"]');
+  await expect(steps).toHaveCount(2);
+  await expect(steps.nth(0)).toContainText('List sub-agents');
+  await expect(steps.nth(1)).toContainText('Wait for a sub-agent');
+  await expect(steps.nth(1)).toHaveAttribute('data-status', 'done');
+});

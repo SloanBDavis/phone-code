@@ -231,8 +231,20 @@ export function mapThreadItem(
       };
     }
     case 'collabAgentToolCall': {
-      const prompt = str(item.prompt) ?? str(item.tool) ?? 'Sub-agent';
       const s = str(item.status);
+      // Only spawnAgent starts one: wait, closeAgent, listAgents… are steps about them
+      // (the adapter folds the ones about a sub-agent it knows into that agent's card).
+      if (item.tool !== 'spawnAgent')
+        return {
+          kind: 'tool',
+          id,
+          ts,
+          name: 'Sub-agents',
+          title: collabTitle(str(item.tool), arr(item.receiverThreadIds).length),
+          status: s === 'inProgress' ? 'running' : s === 'failed' ? 'error' : 'done',
+          input: { tool: item.tool, ...(item.prompt ? { prompt: item.prompt } : {}) },
+        };
+      const prompt = str(item.prompt) ?? 'Sub-agent';
       return {
         kind: 'tool',
         id,
@@ -274,5 +286,30 @@ export function mapThreadItem(
         input: item,
       };
     }
+  }
+}
+
+/** A collab call that does not start a sub-agent, in words. */
+function collabTitle(tool: string | undefined, count: number): string {
+  const them = count === 1 ? 'a sub-agent' : 'sub-agents';
+  switch (tool) {
+    case 'wait':
+      return `Wait for ${them}`;
+    case 'closeAgent':
+      return `Close ${them}`;
+    case 'interruptAgent':
+      return `Interrupt ${them}`;
+    case 'listAgents':
+      return 'List sub-agents';
+    case 'resumeAgent':
+      return `Resume ${them}`;
+    case 'sendInput':
+    case 'sendMessage':
+    case 'followupTask':
+      return `Message ${them}`;
+    case undefined:
+      return 'Sub-agents';
+    default:
+      return tool;
   }
 }

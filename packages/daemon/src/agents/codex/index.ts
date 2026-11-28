@@ -559,10 +559,9 @@ class CodexSession implements AgentSession {
     const states = rec(it.agentsStates);
     const known = receivers.filter((t) => this.subThreads.has(t));
     const id = str(it.id);
-    if (it.tool === 'spawnAgent' || known.length === 0) {
+    if (it.tool === 'spawnAgent') {
       if (id) for (const t of receivers) if (!this.subThreads.has(t)) this.subThreads.set(t, id);
-      if (it.tool !== 'spawnAgent') return false;
-    }
+    } else if (known.length === 0) return false; // about agents this chat never saw start: a step
     for (const thread of receivers) {
       const cardId = this.subThreads.get(thread);
       const card = cardId === undefined ? undefined : this.items.get(cardId);
@@ -571,7 +570,7 @@ class CodexSession implements AgentSession {
       const s = str(state.status);
       const message = str(state.message);
       const status: ToolStatus =
-        s === 'completed' || s === 'shutdown'
+        s === 'completed' || s === 'shutdown' || s === 'interrupted'
           ? 'done'
           : s === 'errored' || s === 'notFound'
             ? 'error'
@@ -665,7 +664,7 @@ class CodexSession implements AgentSession {
           mapped.status = 'denied';
         if (prev?.kind === 'tool' && mapped.kind === 'tool' && prev.images) mapped.images = prev.images;
         // A sub-agent's card stays open until a later call says how the agent ended (or the turn does).
-        if (it.type === 'collabAgentToolCall' && mapped.kind === 'tool' && mapped.status === 'done') {
+        if (it.tool === 'spawnAgent' && mapped.kind === 'tool' && mapped.status === 'done') {
           mapped.status = prev?.kind === 'tool' && prev.status !== 'running' ? prev.status : 'running';
           if (prev?.kind === 'tool' && prev.output !== undefined) mapped.output = prev.output;
         }
