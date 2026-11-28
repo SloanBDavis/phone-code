@@ -14,7 +14,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import type { ChatItem, ImageRef, ResumableSession, ToolItem } from '@phone-code/protocol';
+import type { ChatItem, ImageRef, ResumableSession, ToolItem } from '@wandr/protocol';
 import { capText, eachJsonLine, type Conversation, type FileStat } from '../../history/index-file.ts';
 import { statAll, subdirs } from '../../history/sources.ts';
 import type { HarnessHistory } from '../types.ts';

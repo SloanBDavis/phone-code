@@ -1,7 +1,7 @@
 import { expect, test } from '../lib/fixtures.ts';
 
 // Pairing codes from this daemon live one second.
-test.use({ daemonOptions: { env: { PHONECODE_PAIR_TTL_MS: '1000' } } });
+test.use({ daemonOptions: { env: { WANDR_PAIR_TTL_MS: '1000' } } });
 
 test('an expired code is refused', async ({ newPhone, daemon }) => {
   const { pairUrl } = await daemon.newPairCode();

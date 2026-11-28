@@ -15,7 +15,7 @@ const version =
 function serviceWorker(): Plugin {
   let files: string[] = [];
   return {
-    name: 'phone-code-sw',
+    name: 'wandr-sw',
     apply: 'build',
     generateBundle(_options, bundle) {
       // Not Mermaid (megabytes, loaded with the first diagram): the files reachable from

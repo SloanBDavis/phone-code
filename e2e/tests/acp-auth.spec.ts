@@ -5,7 +5,7 @@ import { newChat, send } from '../lib/ui.ts';
 
 test.use({
   daemonOptions: {
-    env: { PHONECODE_GEMINI_BIN: join(REPO, 'e2e/fakes/fake-acp.mjs'), FAKE_ACP_REQUIRE_AUTH: '1' },
+    env: { WANDR_GEMINI_BIN: join(REPO, 'e2e/fakes/fake-acp.mjs'), FAKE_ACP_REQUIRE_AUTH: '1' },
   },
 });
 

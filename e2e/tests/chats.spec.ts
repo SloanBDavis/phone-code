@@ -1,6 +1,6 @@
 /**
  * Protocol-level tests for the chat list: archiving, "All chats" search across
- * every harness with de-duplication against phone-code's own sessions, resuming
+ * every harness with de-duplication against wandr's own sessions, resuming
  * without duplicates, and slash commands. Driven over a raw websocket.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { isRecord, record } from '../lib/json.ts';
 import { call, lastText, list, newChat, turn, waitSession } from '../lib/protocol.ts';
 import { WsClient } from '../lib/ws.ts';
 
-test.use({ daemonOptions: { env: { PHONECODE_GEMINI_BIN: join(REPO, 'e2e/fakes/fake-acp.mjs') } } });
+test.use({ daemonOptions: { env: { WANDR_GEMINI_BIN: join(REPO, 'e2e/fakes/fake-acp.mjs') } } });
 
 async function connect(daemon: Daemon): Promise<WsClient> {
   return WsClient.connect(daemon, await daemon.pairToken());
@@ -86,7 +86,7 @@ test('an archived terminal keeps running', async ({ daemon }) => {
 test('all chats: every harness, de-duplicated, searchable, paged; resuming reuses the session', async ({
   daemon,
 }) => {
-  // A conversation started at the computer, not through phone-code, with the
+  // A conversation started at the computer, not through wandr, with the
   // search word deep in the file (past the first 96 KB the old lister read).
   const projects = join(daemon.userHome, '.claude', 'projects', '-desk-project');
   mkdirSync(projects, { recursive: true });
@@ -175,12 +175,12 @@ test('all chats: every harness, de-duplicated, searchable, paged; resuming reuse
   );
   expect(resumed).toMatchObject({ id: claude });
   expect(resumed['archived']).toBeUndefined();
-  // The older resume picker (no query) marks phone-code sessions too.
+  // The older resume picker (no query) marks wandr sessions too.
   const legacy = list(await call(ws, { t: 'history.list', agent: 'claude' }));
   expect(legacy.find((e) => e['resumeId'] === entry?.['resumeId'])).toMatchObject({
     sessionId: claude,
   });
-  // Continuing a chat that is not in phone-code yet makes one new session, once.
+  // Continuing a chat that is not in wandr yet makes one new session, once.
   const before = (await history(ws, {})).length;
   const fresh = record(
     await call(ws, {

@@ -1,7 +1,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import type { FsListResult } from '@phone-code/protocol';
+import type { FsListResult } from '@wandr/protocol';
 import { UserError } from './util/errors.ts';
 
 const MAX_ENTRIES = 5000;

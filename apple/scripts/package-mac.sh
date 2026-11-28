@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the Mac app for a release: PhoneCode.app for Apple silicon, with its
-# own phonecode inside (build-daemon.sh), zipped next to its checksum.
+# Builds the Mac app for a release: Wandr.app for Apple silicon, with its
+# own wandr inside (build-daemon.sh), zipped next to its checksum.
 #
 #   apple/scripts/package-mac.sh [output directory]   (default: release/)
 #
@@ -13,29 +13,29 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_DIR="${1:-$ROOT/release}"
 DERIVED="${DERIVED_DATA:-$ROOT/DerivedData/mac-release}"
-NAME="PhoneCode-mac.zip"
+NAME="Wandr-mac.zip"
 
 command -v bun >/dev/null 2>&1 || {
-  echo "error: bun is needed to build the phonecode that goes inside the app" >&2
+  echo "error: bun is needed to build the wandr that goes inside the app" >&2
   exit 1
 }
 
 xcodebuild build \
-  -project "$ROOT/apple/PhoneCode.xcodeproj" -scheme PhoneCode -configuration Release \
+  -project "$ROOT/apple/Wandr.xcodeproj" -scheme Wandr -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$DERIVED" \
   -skipPackagePluginValidation -skipMacroValidation \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=NO COMPILATION_CACHE_ENABLE_CACHING=YES \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO \
   PC_BUNDLE_ID_PREFIX=io.github.sloanbdavis
 
-APP="$DERIVED/Build/Products/Release/PhoneCode.app"
-HELPER="$APP/Contents/Helpers/phonecode"
+APP="$DERIVED/Build/Products/Release/Wandr.app"
+HELPER="$APP/Contents/Helpers/wandr"
 [ -x "$HELPER" ] || {
-  echo "error: the app was built without its own phonecode" >&2
+  echo "error: the app was built without its own wandr" >&2
   exit 1
 }
 codesign --verify --deep --strict --verbose=2 "$APP"
-lipo -archs "$APP/Contents/MacOS/PhoneCode"
+lipo -archs "$APP/Contents/MacOS/Wandr"
 lipo -archs "$HELPER"
 "$HELPER" --version
 

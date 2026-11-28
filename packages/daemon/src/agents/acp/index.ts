@@ -29,7 +29,7 @@
  *   or the never-stabilized `models` field + session/set_model that Gemini CLI
  *   still sends.
  * - Auth: an `auth_required` (-32000) error becomes a notice telling the user
- *   to log in on the computer. phone-code does not call `authenticate` for
+ *   to log in on the computer. wandr does not call `authenticate` for
  *   browser logins (that would open a browser on an unattended computer); it
  *   does try once an API-key method when an *_API_KEY variable is set.
  * - Messages sent while a turn runs are queued and sent as the next prompt.
@@ -55,7 +55,7 @@ import type {
   ToolItem,
   TurnItem,
   UserItem,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 import { DAEMON_VERSION } from '../../config.ts';
 import { log } from '../../log.ts';
 import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions } from '../types.ts';
@@ -153,12 +153,12 @@ function initializeParams(): Rec {
   return {
     protocolVersion: ACP_PROTOCOL_VERSION,
     clientCapabilities: clientCapabilities(),
-    clientInfo: { name: 'phone-code', title: 'phone-code', version: DAEMON_VERSION },
+    clientInfo: { name: 'wandr', title: 'wandr', version: DAEMON_VERSION },
   };
 }
 
 function agentEnv(cfg: AcpAgentConfig, extra: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv {
-  const drop = Object.keys(process.env).filter((k) => k.startsWith('PHONECODE_'));
+  const drop = Object.keys(process.env).filter((k) => k.startsWith('WANDR_'));
   return childEnv({ ...cfg.env, ...extra }, drop);
 }
 
@@ -251,7 +251,7 @@ class AcpSession implements AgentSession {
   private wantModel: string | undefined;
   private wantEffort: string | undefined;
   /**
-   * "Bypass permissions" for an agent with no such mode of its own: phone-code
+   * "Bypass permissions" for an agent with no such mode of its own: wandr
    * allows what the agent asks permission for, without showing the question.
    */
   private autoAllow = false;
@@ -262,7 +262,7 @@ class AcpSession implements AgentSession {
     events: AgentEvents,
     /**
      * Only to learn what the agent offers (see learnOptions): the session is reopened with
-     * session/resume, which replays nothing, and phone-code's mode and model are not applied,
+     * session/resume, which replays nothing, and wandr's mode and model are not applied,
      * so the agent's conversation is left as it was.
      */
     private readonly learnOnly = false,
@@ -306,7 +306,7 @@ class AcpSession implements AgentSession {
       const version = num(init.protocolVersion);
       if (version !== ACP_PROTOCOL_VERSION) {
         throw new Error(
-          `${this.cfg.name} speaks ACP version ${version ?? '?'}; phone-code speaks version ${ACP_PROTOCOL_VERSION}`,
+          `${this.cfg.name} speaks ACP version ${version ?? '?'}; wandr speaks version ${ACP_PROTOCOL_VERSION}`,
         );
       }
       this.agentCaps = rec(init.agentCapabilities);
@@ -470,7 +470,7 @@ class AcpSession implements AgentSession {
     if (this.proc !== proc || this.disposed) return;
     this.lost(
       proc,
-      `${this.cfg.name} stopped reading its input, so phone-code stopped it. Send your message again to restart it.`,
+      `${this.cfg.name} stopped reading its input, so wandr stopped it. Send your message again to restart it.`,
     );
     void proc.kill();
   }
@@ -1162,7 +1162,7 @@ class AcpSession implements AgentSession {
       );
       return;
     }
-    this.replyError(rpcId, -32601, `phone-code does not implement ${method}`);
+    this.replyError(rpcId, -32601, `wandr does not implement ${method}`);
   }
 
   private onPermissionRequest(rpcId: string | number, p: Rec): void {
@@ -1546,7 +1546,7 @@ class AcpSession implements AgentSession {
       const w = rpcId === undefined ? undefined : this.waiters.get(rpcId);
       if (w && rpcId !== undefined) {
         this.waiters.delete(rpcId);
-        this.notice('warn', `${this.cfg.name} did not confirm the stop; phone-code stopped waiting for it.`);
+        this.notice('warn', `${this.cfg.name} did not confirm the stop; wandr stopped waiting for it.`);
         w.reject(new AcpRpcError(REQUEST_CANCELLED, undefined, 'cancelled'));
       }
     }, CANCEL_GRACE_MS);
@@ -1680,7 +1680,7 @@ class AcpSession implements AgentSession {
     const modes = this.modes;
     if (!sessionId) return;
     const target = this.modeMap.get(mode);
-    // No bypass mode of the agent's own: phone-code answers its permission requests,
+    // No bypass mode of the agent's own: wandr answers its permission requests,
     // those already waiting included.
     this.autoAllow = mode === 'bypassPermissions' && target === undefined;
     if (this.autoAllow) {
@@ -1751,7 +1751,7 @@ class AcpSession implements AgentSession {
           ? reverse.get(current)
           : undefined
         : 'default';
-    // Bypass is always there: the agent's own mode for it, or phone-code allowing what it asks.
+    // Bypass is always there: the agent's own mode for it, or wandr allowing what it asks.
     const permissionModes: PermissionMode[] = PERMISSION_MODE_ORDER.filter(
       (m) => m === 'bypassPermissions' || (this.modes ? this.modeMap.has(m) : m === 'default'),
     );
@@ -1766,7 +1766,7 @@ class AcpSession implements AgentSession {
       const cur = this.models.current;
       if (cur !== undefined && !modelOptions.some((o) => o.id === cur)) modelOptions.unshift({ id: cur });
     }
-    // Levels the agent names itself; well-known ids get phone-code's names.
+    // Levels the agent names itself; well-known ids get wandr's names.
     const efforts = this.thought?.choices.map((c) => {
       const known = effortOptions([{ id: c.id }])[0];
       const name = c.name && c.name !== c.id ? c.name : known?.name;
@@ -1884,7 +1884,7 @@ const QUIET: AgentEvents = {
 
 /**
  * What an ACP agent offers (models, thinking levels, modes, slash commands) before the
- * first chat with it from phone-code: it names them only inside a session, and a new
+ * first chat with it from wandr: it names them only inside a session, and a new
  * empty session would be kept in its history. So its newest past session is reopened
  * (session/resume: nothing replayed, nothing changed) in a short-lived process, which
  * remembers them (memory.ts) as any session does, and closed again.
@@ -1955,7 +1955,7 @@ interface BackgroundCommand {
   timer?: ReturnType<typeof setInterval>;
 }
 
-const BACKGROUND_POLL_MS = Number(process.env['PHONECODE_BACKGROUND_POLL_MS']) || 1000;
+const BACKGROUND_POLL_MS = Number(process.env['WANDR_BACKGROUND_POLL_MS']) || 1000;
 
 function isOpen(t: AcpToolState | undefined): boolean {
   return t?.status === 'pending' || t?.status === 'in_progress';

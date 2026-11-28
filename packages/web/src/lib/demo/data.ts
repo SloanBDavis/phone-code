@@ -5,7 +5,7 @@ import type {
   ResumableSession,
   SessionInfo,
   SlashCommand,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 
 /** Scripted content for the in-browser demo host. */
 
@@ -81,7 +81,7 @@ export const demoHost: HostInfo = {
       impl: 'acp',
       available: false,
       source: 'builtin',
-      setupHint: 'Not installed. Install Antigravity on your computer, then run: phonecode restart',
+      setupHint: 'Not installed. Install Antigravity on your computer, then run: wandr restart',
     },
   ],
 };
@@ -653,7 +653,7 @@ export function buildDemo(now = Date.now()): DemoSession[] {
       id: 'demo-shell',
       kind: 'terminal',
       title: 'zsh',
-      cwd: `${HOME}/code/phone-code`,
+      cwd: `${HOME}/code/wandr`,
       updatedAt: ago(48),
       status: 'idle',
       preview: 'git status',
@@ -814,10 +814,10 @@ export function buildDemo(now = Date.now()): DemoSession[] {
 
 const TREE: Record<string, string[]> = {
   [HOME]: ['code/', 'Desktop/', 'Documents/', 'Downloads/', '.config/', '.ssh/', 'notes.md'],
-  [`${HOME}/code`]: ['acme-api/', 'app/', 'dashboard/', 'phone-code/', 'site/', 'dotfiles/'],
+  [`${HOME}/code`]: ['acme-api/', 'app/', 'dashboard/', 'wandr/', 'site/', 'dotfiles/'],
   [`${HOME}/code/acme-api`]: ['src/', 'test/', '.git/', 'package.json', 'README.md'],
-  [`${HOME}/code/phone-code`]: ['packages/', 'e2e/', '.git/', 'package.json', 'README.md', 'LICENSE'],
-  [`${HOME}/code/phone-code/packages`]: ['daemon/', 'protocol/', 'web/'],
+  [`${HOME}/code/wandr`]: ['packages/', 'e2e/', '.git/', 'package.json', 'README.md', 'LICENSE'],
+  [`${HOME}/code/wandr/packages`]: ['daemon/', 'protocol/', 'web/'],
   [`${HOME}/code/dashboard`]: ['src/', 'public/', '.git/', 'package.json'],
   [`${HOME}/code/site`]: ['src/', 'content/', '.git/', 'vite.config.ts'],
   [`${HOME}/Documents`]: ['Invoices/', 'Talks/'],

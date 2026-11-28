@@ -10,7 +10,7 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { ChatItem, ImageRef, ResumableSession } from '@phone-code/protocol';
+import type { ChatItem, ImageRef, ResumableSession } from '@wandr/protocol';
 import { ClaudeMapper, localCommandOutput, tsOf } from './map.ts';
 import { arr, isRec, mapPool, oneLine, rec, str, type Rec } from '../shared/common.ts';
 

@@ -1,4 +1,4 @@
-import type { HandoffResponse, PairRequest, PairResponse } from '@phone-code/protocol';
+import type { HandoffResponse, PairRequest, PairResponse } from '@wandr/protocol';
 import { isRecord, isString, parseJson } from './guards';
 import { load, save } from './storage';
 
@@ -23,7 +23,7 @@ async function post<T>(
   try {
     res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body) });
   } catch {
-    throw new ApiError('Could not reach your computer. Is phone-code still running?', 0);
+    throw new ApiError('Could not reach your computer. Is wandr still running?', 0);
   }
   if (!res.ok) {
     let msg = '';
@@ -37,8 +37,7 @@ async function post<T>(
     throw new ApiError(msg, res.status);
   }
   const data = parseJson(await res.text());
-  if (!check(data))
-    throw new ApiError('Unexpected answer from your computer. Update phone-code?', res.status);
+  if (!check(data)) throw new ApiError('Unexpected answer from your computer. Update wandr?', res.status);
   return data;
 }
 

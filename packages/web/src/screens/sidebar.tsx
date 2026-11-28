@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes, JSX } from 'preact';
 import { useComputed } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { DEFAULT_AGENT, type SessionInfo } from '@phone-code/protocol';
+import { DEFAULT_AGENT, type SessionInfo } from '@wandr/protocol';
 import { archiveSession, deleteSession, openSession, renameSession } from '../lib/actions';
 import { agentLabel, isCursorChat } from '../lib/agents';
 import { exitDemo } from '../lib/boot';

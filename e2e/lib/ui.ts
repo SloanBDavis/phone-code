@@ -177,7 +177,7 @@ export async function closeComputer(phone: Phone): Promise<void> {
 }
 
 /** Where screenshots taken for visual review go (E2E_SHOTS, default the OS temp dir). */
-export const SHOTS = `${process.env['E2E_SHOTS'] ?? `${process.env['TMPDIR'] ?? '/tmp'}/phonecode-shots`}/`;
+export const SHOTS = `${process.env['E2E_SHOTS'] ?? `${process.env['TMPDIR'] ?? '/tmp'}/wandr-shots`}/`;
 
 /** Screenshot for visual review once the drawer and sheets have settled. */
 export async function shot(phone: Phone, name: string): Promise<void> {

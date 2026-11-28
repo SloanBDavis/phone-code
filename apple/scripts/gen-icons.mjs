@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../..');
-const out = resolve(repo, 'apple/PhoneCode/Assets.xcassets/AppIcon.appiconset');
+const out = resolve(repo, 'apple/Wandr/Assets.xcassets/AppIcon.appiconset');
 const require = createRequire(resolve(repo, 'e2e/package.json'));
 const { chromium } = require('@playwright/test');
 
@@ -51,7 +51,7 @@ for (const m of mac) {
   images.push({ filename: file, idiom: 'mac', scale: `${m.scale}x`, size: `${m.size}x${m.size}` });
 }
 // The same artwork as an image the pairing screen shows.
-const imageSet = resolve(repo, 'apple/PhoneCode/Assets.xcassets/AppIconImage.imageset');
+const imageSet = resolve(repo, 'apple/Wandr/Assets.xcassets/AppIconImage.imageset');
 mkdirSync(imageSet, { recursive: true });
 const page = await browser.newPage({ deviceScaleFactor: 1, viewport: { width: 256, height: 256 } });
 await page.setContent(

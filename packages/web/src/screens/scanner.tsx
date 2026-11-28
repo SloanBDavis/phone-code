@@ -130,7 +130,7 @@ export default function Scanner({
         )}
       </div>
       <p class="scanner-hint">
-        Point at the QR code shown by <code class="cmd">npx phone-code</code>
+        Point at the QR code shown by <code class="cmd">npx wandr</code>
       </p>
     </div>
   );

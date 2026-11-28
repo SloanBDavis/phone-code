@@ -1,8 +1,8 @@
 /**
  * Antigravity for real: the signed-in `agy` on this computer, real model turns. Skipped
- * unless PHONECODE_REAL_AGY=1 (it needs `agy` installed and signed in, and spends quota):
+ * unless WANDR_REAL_AGY=1 (it needs `agy` installed and signed in, and spends quota):
  *
- *   PHONECODE_REAL_AGY=1 bunx playwright test tests/antigravity-real.spec.ts
+ *   WANDR_REAL_AGY=1 bunx playwright test tests/antigravity-real.spec.ts
  *
  * agy runs with the real HOME (where its sign-in and conversations are), through a small
  * wrapper; the daemon and everything else keep the test's own HOME.
@@ -13,18 +13,18 @@ import { join } from 'node:path';
 import { expect, test, type Phone } from '../lib/fixtures.ts';
 import { lastText, newChat, searchAll, send, shot, waitTurn } from '../lib/ui.ts';
 
-const REAL = process.env['PHONECODE_REAL_AGY'] === '1';
+const REAL = process.env['WANDR_REAL_AGY'] === '1';
 const AGY = [join(homedir(), '.local/bin/agy'), '/opt/homebrew/bin/agy', '/usr/local/bin/agy'].find(
   existsSync,
 );
-const WRAPPER = join(tmpdir(), 'phonecode-real-agy.sh');
+const WRAPPER = join(tmpdir(), 'wandr-real-agy.sh');
 if (REAL && AGY) {
   writeFileSync(WRAPPER, `#!/bin/sh\nHOME=${JSON.stringify(homedir())} exec ${JSON.stringify(AGY)} "$@"\n`);
   chmodSync(WRAPPER, 0o755);
 }
 
-test.skip(!REAL || !AGY, 'set PHONECODE_REAL_AGY=1 with agy installed and signed in');
-test.use({ daemonOptions: { env: { PHONECODE_ANTIGRAVITY_BIN: WRAPPER } } });
+test.skip(!REAL || !AGY, 'set WANDR_REAL_AGY=1 with agy installed and signed in');
+test.use({ daemonOptions: { env: { WANDR_ANTIGRAVITY_BIN: WRAPPER } } });
 test.setTimeout(300_000);
 
 /** Allows whatever the agent asks until turn `n` has ended. */

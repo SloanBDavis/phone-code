@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// npm launcher for phone-code (`npx phone-code`, `bunx phone-code`).
-// Finds the @phone-code/<os>-<arch> package that npm installed as an optional
-// dependency and runs its phonecode binary with the same arguments.
-// Copied into release/npm/phone-code/bin/ by scripts/build-release.ts.
+// npm launcher for wandr (`npx wandr`, `bunx wandr`).
+// Finds the @wandr/<os>-<arch> package that npm installed as an optional
+// dependency and runs its wandr binary with the same arguments.
+// Copied into release/npm/wandr/bin/ by scripts/build-release.ts.
 'use strict';
 
 const { spawn } = require('node:child_process');
@@ -14,24 +14,24 @@ const platform = `${process.platform}-${process.arch}`;
 
 /** Prints the message and exits; never returns. */
 function fail(message) {
-  process.stderr.write(`phone-code: ${message}\n`);
+  process.stderr.write(`wandr: ${message}\n`);
   return process.exit(1);
 }
 
-/** The binary to run. PHONECODE_BINARY overrides the lookup (for testing a local build). */
+/** The binary to run. WANDR_BINARY overrides the lookup (for testing a local build). */
 function findBinary() {
-  if (process.env.PHONECODE_BINARY) return process.env.PHONECODE_BINARY;
+  if (process.env.WANDR_BINARY) return process.env.WANDR_BINARY;
   if (!SUPPORTED.includes(platform)) {
     fail(`no prebuilt binary for ${platform}. Supported: ${SUPPORTED.join(', ')}.`);
   }
-  const pkg = `@phone-code/${platform}`;
+  const pkg = `@wandr/${platform}`;
   try {
-    return path.join(path.dirname(require.resolve(`${pkg}/package.json`)), 'bin', 'phonecode');
+    return path.join(path.dirname(require.resolve(`${pkg}/package.json`)), 'bin', 'wandr');
   } catch {
     return fail(
-      `the ${pkg} package is missing. It is an optional dependency of phone-code;\n` +
+      `the ${pkg} package is missing. It is an optional dependency of wandr;\n` +
         'reinstall without --no-optional / --omit=optional, or use the install script:\n' +
-        '  curl -fsSL https://raw.githubusercontent.com/SloanBDavis/phone-code/main/install.sh | sh',
+        '  curl -fsSL https://raw.githubusercontent.com/SloanBDavis/wandr/main/install.sh | sh',
     );
   }
 }

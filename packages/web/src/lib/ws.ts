@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from '@phone-code/protocol';
+import { PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from '@wandr/protocol';
 import { isRecord, isString, parseJson } from './guards';
 import type { Transport, TransportEvents } from './transport';
 

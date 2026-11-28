@@ -1,5 +1,5 @@
 /**
- * `phonecode setup` against a scripted fake `tailscale` (e2e/fakes/fake-tailscale.mjs)
+ * `wandr setup` against a scripted fake `tailscale` (e2e/fakes/fake-tailscale.mjs)
  * playing each state, plus a daemon that reaches phones through `tailscale serve`.
  * The real Tailscale CLI is not exercised here.
  */
@@ -45,13 +45,13 @@ const HINT = MAC
   : { daemonDown: /systemctl enable --now tailscaled/, install: 'tailscale.com/install.sh' };
 
 /**
- * Runs `phonecode setup`. A Mac running the suite may have the real Tailscale
+ * Runs `wandr setup`. A Mac running the suite may have the real Tailscale
  * app installed: an app path that does not exist keeps it out unless a case
  * names one.
  */
 async function setup(daemon: Daemon, env: Record<string, string>): Promise<Record<string, unknown>> {
   const noApp = join(daemon.root, 'no-such-app');
-  const r = await daemon.cliWith({ PHONECODE_JSON: '1', PHONECODE_TAILSCALE_APP: noApp, ...env }, 'setup');
+  const r = await daemon.cliWith({ WANDR_JSON: '1', WANDR_TAILSCALE_APP: noApp, ...env }, 'setup');
   const line = r.out.split('\n').find((l) => l.startsWith('{'));
   expect(line, r.out).toBeDefined();
   const d = record(parse(line ?? '{}'));
@@ -62,7 +62,7 @@ async function setup(daemon: Daemon, env: Record<string, string>): Promise<Recor
 test('setup diagnoses each Tailscale state with one next step', async ({ daemon }) => {
   const withTs = pathFor(daemon, true);
   const cases: Array<[string, string, RegExp]> = [
-    ['ready', 'ready', /phonecode/],
+    ['ready', 'ready', /wandr/],
     ['stopped', 'stopped', /tailscale up|Connect/],
     ['needs-login', 'logged-out', /sign in/],
     ['starting', 'starting', /Wait/],
@@ -83,7 +83,7 @@ test('setup diagnoses each Tailscale state with one next step', async ({ daemon 
   expect(String(none['next'])).toContain(HINT.install);
 
   // Only the macOS app's bundled CLI (not on PATH): used from there, with a note on how to enable it.
-  const app = await setup(daemon, { PATH: pathFor(daemon, false), PHONECODE_TAILSCALE_APP: FAKE });
+  const app = await setup(daemon, { PATH: pathFor(daemon, false), WANDR_TAILSCALE_APP: FAKE });
   expect(app['state']).toBe('ready');
   expect(String(app['cliNote'])).toContain('not on your PATH');
 
@@ -99,17 +99,17 @@ test('setup diagnoses each Tailscale state with one next step', async ({ daemon 
     {
       PATH: withTs,
       FAKE_TAILSCALE_STATE: 'no-https',
-      PHONECODE_JSON: '0',
-      PHONECODE_TAILSCALE_APP: join(daemon.root, 'no-such-app'),
+      WANDR_JSON: '0',
+      WANDR_TAILSCALE_APP: join(daemon.root, 'no-such-app'),
     },
     'setup',
   );
   expect(text.code).toBe(1);
   expect(text.out).toContain('HTTPS certificates are not enabled');
-  expect(text.out).toContain('phonecode --insecure');
+  expect(text.out).toContain('wandr --insecure');
   expect(text.out).toContain('anyone else on that network can read');
-  expect(text.out).toContain('phonecode --tunnel');
-  expect(text.out).toContain('phonecode --url https://your.host');
+  expect(text.out).toContain('wandr --tunnel');
+  expect(text.out).toContain('wandr --url https://your.host');
 });
 
 test('with Tailscale ready the daemon serves through tailscale serve', async ({ daemon }) => {

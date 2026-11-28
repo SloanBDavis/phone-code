@@ -34,7 +34,7 @@ import type {
   ThinkingItem,
   TextItem,
   ToolItem,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions } from '../types.ts';
 import {
   StatusTracker,
@@ -54,9 +54,9 @@ import { childEnv, runQuick, spawnAgent, type SpawnedAgent } from '../shared/pro
 import { findPiSession, listPiResumable, loadPiTranscript, piHistory } from './history.ts';
 import { finishTool, modelKey, resultImages, resultText, splitModel, toolView } from './map.ts';
 
-/** The pi binary: PHONECODE_PI_BIN, or `pi` on PATH, or where pi's installer puts it. */
+/** The pi binary: WANDR_PI_BIN, or `pi` on PATH, or where pi's installer puts it. */
 export function piBin(env: NodeJS.ProcessEnv = process.env): string {
-  const own = env['PHONECODE_PI_BIN'];
+  const own = env['WANDR_PI_BIN'];
   if (own) return own;
   for (const dir of (env['PATH'] ?? '').split(path.delimiter)) {
     if (dir && existsSync(path.join(dir, 'pi'))) return path.join(dir, 'pi');
@@ -87,7 +87,7 @@ async function piPath(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ path: string | undefined; found?: string }> {
   const base = env['PATH'] ?? '';
-  if (env['PHONECODE_PI_BIN']) return { path: base };
+  if (env['WANDR_PI_BIN']) return { path: base };
   if (pathCache) return pathCache;
   const own = path.join(
     env['XDG_DATA_HOME'] || path.join(homedir(), '.local/share'),
@@ -290,7 +290,7 @@ class PiSession implements AgentSession {
       onInputLost: () =>
         this.lost(
           proc,
-          'Pi stopped reading its input, so phone-code stopped it. Send your message again to restart it.',
+          'Pi stopped reading its input, so wandr stopped it. Send your message again to restart it.',
         ),
     });
     this.proc = proc;

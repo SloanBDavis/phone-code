@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { DEFAULT_AGENT, type PermissionMode, type SessionInfo } from '@phone-code/protocol';
+import { DEFAULT_AGENT, type PermissionMode, type SessionInfo } from '@wandr/protocol';
 import {
   CLASSIC_MODES,
   currentModel,

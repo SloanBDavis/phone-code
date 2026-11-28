@@ -1,7 +1,7 @@
 import type { JSX, TargetedMouseEvent } from 'preact';
 import { useSignal } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { SessionInfo } from '@phone-code/protocol';
+import type { SessionInfo } from '@wandr/protocol';
 import '../../styles/chat.css';
 import {
   archiveSession,

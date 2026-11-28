@@ -2,7 +2,7 @@
  * Design tokens: Graphite. Monochrome (near-black, white and zinc grays) with
  * no brand hue. The primary action is solid ink (near-black in light, near-white
  * in dark); everything else is a quiet gray chip. Color appears only where it
- * means something: attention, errors, diffs, code. Mirrors apple/PhoneCode/App/Theme.swift.
+ * means something: attention, errors, diffs, code. Mirrors apple/Wandr/App/Theme.swift.
  */
 
 :root {

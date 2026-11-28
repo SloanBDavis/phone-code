@@ -1,5 +1,5 @@
 /**
- * `phonecode setup`: diagnose how a phone can reach this computer and print
+ * `wandr setup`: diagnose how a phone can reach this computer and print
  * one precise next step. Also used by the banner when the daemon found no
  * secure phone-reachable URL (setupHelp).
  */
@@ -19,7 +19,7 @@ function render(d: Diagnosis, port: number): string {
 /** Shown under the banner when phones cannot reach the daemon yet. */
 export async function setupHelp(port: number): Promise<string> {
   const d = await diagnoseTailscale();
-  return `${render(d, port)}\n\n  ${dim('Run')} ${bold('phonecode setup')} ${dim('to check again.')}`;
+  return `${render(d, port)}\n\n  ${dim('Run')} ${bold('wandr setup')} ${dim('to check again.')}`;
 }
 
 /**
@@ -33,10 +33,10 @@ export async function runSetup(opts: { port?: number; json?: boolean } = {}): Pr
     process.stdout.write(`${JSON.stringify(d)}\n`);
     return d.state === 'ready' ? 0 : 1;
   }
-  process.stdout.write(`\n  ${bold('phone-code setup')}\n\n${render(d, port)}\n\n`);
+  process.stdout.write(`\n  ${bold('wandr setup')}\n\n${render(d, port)}\n\n`);
   if (d.state !== 'ready') return 1;
   if (!process.stdin.isTTY) return 0;
-  process.stdout.write(`  Start phone-code now on ${cyan(`https://${d.domain ?? ''}`)}? [Y/n] `);
+  process.stdout.write(`  Start wandr now on ${cyan(`https://${d.domain ?? ''}`)}? [Y/n] `);
   const answer = await new Promise<string>((resolve) => {
     process.stdin.setEncoding('utf8');
     process.stdin.once('data', (chunk) => resolve(String(chunk).trim().toLowerCase()));

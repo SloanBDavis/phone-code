@@ -1,4 +1,4 @@
-import type { Attachment } from '@phone-code/protocol';
+import type { Attachment } from '@wandr/protocol';
 
 const MAX_EDGE = 1568; // what vision models use at full fidelity
 const QUALITY = 0.85;

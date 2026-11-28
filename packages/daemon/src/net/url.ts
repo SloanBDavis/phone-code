@@ -1,5 +1,5 @@
 import { networkInterfaces } from 'node:os';
-import type { ConnectionInfo } from '@phone-code/protocol';
+import type { ConnectionInfo } from '@wandr/protocol';
 import { log } from '../log.ts';
 import { detectTailscale, startTailscaleServe } from './tailscale.ts';
 import { isLoopbackUrl } from './transport.ts';

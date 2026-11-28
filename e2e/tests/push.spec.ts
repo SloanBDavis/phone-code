@@ -13,7 +13,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import { parse, record } from '../lib/json.ts';
 
 // A local https "push service" with a self-signed certificate the daemon trusts.
-const certDir = mkdtempSync(join(tmpdir(), 'phonecode-e2e-push-'));
+const certDir = mkdtempSync(join(tmpdir(), 'wandr-e2e-push-'));
 const keyPath = join(certDir, 'key.pem');
 const certPath = join(certDir, 'cert.pem');
 execFileSync('openssl', [

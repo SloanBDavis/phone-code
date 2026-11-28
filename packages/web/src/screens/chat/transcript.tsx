@@ -1,6 +1,6 @@
 import type { JSX, RefObject } from 'preact';
 import type { Signal } from '@preact/signals';
-import type { ChatItem } from '@phone-code/protocol';
+import type { ChatItem } from '@wandr/protocol';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ChatState } from '../../lib/state';
 import { duration } from '../../lib/util';

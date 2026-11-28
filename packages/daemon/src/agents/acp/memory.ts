@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ModelOption, PermissionMode, SlashCommand } from '@phone-code/protocol';
+import type { ModelOption, PermissionMode, SlashCommand } from '@wandr/protocol';
 import { stateDir } from '../../config.ts';
 import { isRecord } from '../../util/guards.ts';
 import { writeFileAtomic } from '../../util/files.ts';

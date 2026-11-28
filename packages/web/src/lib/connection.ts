@@ -1,4 +1,4 @@
-import type { ConnectionInfo, HostInfo } from '@phone-code/protocol';
+import type { ConnectionInfo, HostInfo } from '@wandr/protocol';
 
 export interface Connection extends ConnectionInfo {
   /** What it is, in plain words. */

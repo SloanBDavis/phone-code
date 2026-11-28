@@ -1,36 +1,42 @@
 #!/bin/sh
-# Install phone-code from the latest GitHub release: the phonecode command, the
+# Install wandr from the latest GitHub release: the wandr command, the
 # Mac app, or both. On a Mac that can run the app it asks which; anywhere else
 # it installs the command.
 #
-#   curl -fsSL https://raw.githubusercontent.com/SloanBDavis/phone-code/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/SloanBDavis/wandr/main/install.sh | sh
 #
 # Without the question:
-#   ... | sh -s -- --cli     the phonecode command only
-#   ... | sh -s -- --app     the Mac app only (it has its own phonecode inside)
+#   ... | sh -s -- --cli     the wandr command only
+#   ... | sh -s -- --app     the Mac app only (it has its own wandr inside)
 #   ... | sh -s -- --all     both
 #
 # Environment:
-#   PHONECODE_INSTALL   where the command goes (default: ~/.local/bin)
-#   PHONECODE_APP_DIR   where the app goes (default: /Applications, or ~/Applications if that is not writable)
-#   PHONECODE_VERSION   release tag to install, e.g. v0.1.0 (default: latest)
-#   PHONECODE_BASE_URL  download base URL (default: GitHub releases; for mirrors and testing)
-# Used by `phonecode update` and the app's own updater:
-#   PHONECODE_WAIT_PID  wait for this process to exit before replacing the app
-#   PHONECODE_READY_FILE  created once the app is downloaded and checked
-#   PHONECODE_PROGRESS_FILE  gets the path of the file being downloaded, for a progress bar
-#   PHONECODE_OPEN_APP  1 = open the app once it is installed
-#   PHONECODE_QUIET     1 = no "next steps" at the end
+#   WANDR_INSTALL   where the command goes (default: ~/.local/bin)
+#   WANDR_APP_DIR   where the app goes (default: /Applications, or ~/Applications if that is not writable)
+#   WANDR_VERSION   release tag to install, e.g. v0.1.0 (default: latest)
+#   WANDR_BASE_URL  download base URL (default: GitHub releases; for mirrors and testing)
+# Used by `wandr update` and the app's own updater:
+#   WANDR_WAIT_PID  wait for this process to exit before replacing the app
+#   WANDR_READY_FILE  created once the app is downloaded and checked
+#   WANDR_PROGRESS_FILE  gets the path of the file being downloaded, for a progress bar
+#   WANDR_OPEN_APP  1 = open the app once it is installed
+#   WANDR_QUIET     1 = no "next steps" at the end
 set -eu
 
-REPO="SloanBDavis/phone-code"
-INSTALL_DIR="${PHONECODE_INSTALL:-$HOME/.local/bin}"
-VERSION="${PHONECODE_VERSION:-latest}"
-APP_ASSET="PhoneCode-mac.zip"
+# Before 0.6.0 wandr was called phone-code: `phonecode update` and the PhoneCode
+# app's updater run this script with PHONECODE_* names.
+for v in INSTALL APP_DIR VERSION BASE_URL WAIT_PID READY_FILE PROGRESS_FILE OPEN_APP QUIET; do
+  eval "if [ -z \"\${WANDR_$v+x}\" ] && [ -n \"\${PHONECODE_$v+x}\" ]; then WANDR_$v=\"\$PHONECODE_$v\"; fi"
+done
+
+REPO="SloanBDavis/wandr"
+INSTALL_DIR="${WANDR_INSTALL:-$HOME/.local/bin}"
+VERSION="${WANDR_VERSION:-latest}"
+APP_ASSET="Wandr-mac.zip"
 
 say() { printf '%s\n' "$*"; }
 die() {
-  printf 'phone-code install: %s\n' "$*" >&2
+  printf 'wandr install: %s\n' "$*" >&2
   exit 1
 }
 
@@ -84,9 +90,9 @@ if [ -z "$want" ]; then
   if [ -z "$app_blocker" ] && can_ask; then
     say "What do you want to install?"
     say ""
-    say "  1) Both: the phonecode command and the Mac app"
-    say "  2) The phonecode command only (you use it from your phone)"
-    say "  3) The Mac app only (it has its own phonecode inside)"
+    say "  1) Both: the wandr command and the Mac app"
+    say "  2) The wandr command only (you use it from your phone)"
+    say "  3) The Mac app only (it has its own wandr inside)"
     say ""
     printf 'Choose 1, 2 or 3 [1]: '
     read -r answer </dev/tty || answer=""
@@ -110,8 +116,8 @@ fi
 
 # ---------------------------------------------------------------- downloads
 
-if [ -n "${PHONECODE_BASE_URL:-}" ]; then
-  base="$PHONECODE_BASE_URL"
+if [ -n "${WANDR_BASE_URL:-}" ]; then
+  base="$WANDR_BASE_URL"
 elif [ "$VERSION" = latest ]; then
   base="https://github.com/$REPO/releases/latest/download"
 else
@@ -134,14 +140,14 @@ else
   die "need sha256sum or shasum to verify the download"
 fi
 
-tmp="$(mktemp -d 2>/dev/null || mktemp -d -t phonecode)"
+tmp="$(mktemp -d 2>/dev/null || mktemp -d -t wandr)"
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
 # download <asset> <file that lists its checksum>
 download() {
   # Whoever shows progress (the app updating itself) reads the size of this file as it grows.
-  if [ -n "${PHONECODE_PROGRESS_FILE:-}" ]; then printf '%s\n' "$tmp/$1" >"$PHONECODE_PROGRESS_FILE"; fi
+  if [ -n "${WANDR_PROGRESS_FILE:-}" ]; then printf '%s\n' "$tmp/$1" >"$WANDR_PROGRESS_FILE"; fi
   fetch "$base/$1" "$tmp/$1" || die "download failed: $base/$1"
   fetch "$base/$2" "$tmp/$2" || die "download failed: $base/$2"
   expected="$(awk -v f="$1" '$2 == f { print $1 }' "$tmp/$2")"
@@ -159,61 +165,81 @@ install_cli() {
   fi
   command -v tar >/dev/null 2>&1 || die "need tar"
   target="$os-$arch"
-  asset="phonecode-$target.tar.gz"
+  asset="wandr-$target.tar.gz"
 
-  say "Downloading phonecode for $target ($VERSION)..."
+  say "Downloading wandr for $target ($VERSION)..."
   download "$asset" SHA256SUMS
 
   tar -xzf "$tmp/$asset" -C "$tmp"
   mkdir -p "$INSTALL_DIR"
-  # Write next to the target and rename, so a running phonecode is not clobbered mid-write.
-  cp "$tmp/phonecode-$target/phonecode" "$INSTALL_DIR/.phonecode.new"
-  chmod 755 "$INSTALL_DIR/.phonecode.new"
-  mv -f "$INSTALL_DIR/.phonecode.new" "$INSTALL_DIR/phonecode"
+  # Write next to the target and rename, so a running wandr is not clobbered mid-write.
+  cp "$tmp/wandr-$target/wandr" "$INSTALL_DIR/.wandr.new"
+  chmod 755 "$INSTALL_DIR/.wandr.new"
+  mv -f "$INSTALL_DIR/.wandr.new" "$INSTALL_DIR/wandr"
 
-  installed="$("$INSTALL_DIR/phonecode" --version 2>/dev/null || true)"
-  [ -n "$installed" ] || die "installed $INSTALL_DIR/phonecode but it does not run on this machine"
-  say "Installed phonecode $installed to $INSTALL_DIR/phonecode"
+  installed="$("$INSTALL_DIR/wandr" --version 2>/dev/null || true)"
+  [ -n "$installed" ] || die "installed $INSTALL_DIR/wandr but it does not run on this machine"
+  say "Installed wandr $installed to $INSTALL_DIR/wandr"
+
+  # The command was called phonecode before 0.6.0. It becomes a stand-in that
+  # runs wandr: `phonecode` updating itself at startup restarts by that path.
+  if [ -f "$INSTALL_DIR/phonecode" ] || [ -L "$INSTALL_DIR/phonecode" ]; then
+    printf '#!/bin/sh\necho "phonecode is now called wandr: run wandr from now on. (You can delete %s.)" >&2\nexec "%s" "$@"\n' \
+      "$INSTALL_DIR/phonecode" "$INSTALL_DIR/wandr" >"$INSTALL_DIR/.phonecode.new"
+    chmod 755 "$INSTALL_DIR/.phonecode.new"
+    mv -f "$INSTALL_DIR/.phonecode.new" "$INSTALL_DIR/phonecode"
+    say "phonecode is now called wandr: run wandr from now on."
+  fi
 }
 
 # ---------------------------------------------------------------- the Mac app
 
 install_app() {
-  if [ -n "${PHONECODE_APP_DIR:-}" ]; then
-    app_dir="$PHONECODE_APP_DIR"
+  if [ -n "${WANDR_APP_DIR:-}" ]; then
+    app_dir="$WANDR_APP_DIR"
   elif [ -w /Applications ]; then
     app_dir=/Applications
   else
     app_dir="$HOME/Applications"
   fi
 
-  say "Downloading the phone-code app ($VERSION)..."
+  say "Downloading the wandr app ($VERSION)..."
   download "$APP_ASSET" "$APP_ASSET.sha256"
 
   ditto -x -k "$tmp/$APP_ASSET" "$tmp/app"
-  [ -d "$tmp/app/PhoneCode.app" ] || die "$APP_ASSET does not contain PhoneCode.app"
-  codesign --verify --deep --strict "$tmp/app/PhoneCode.app" || die "the downloaded app is damaged"
+  [ -d "$tmp/app/Wandr.app" ] || die "$APP_ASSET does not contain Wandr.app"
+  codesign --verify --deep --strict "$tmp/app/Wandr.app" || die "the downloaded app is damaged"
 
   # The app updating itself: it quits once this has the new one (it watches for
-  # PHONECODE_READY_FILE), so wait for it.
-  if [ -n "${PHONECODE_READY_FILE:-}" ]; then : >"$PHONECODE_READY_FILE"; fi
-  if [ -n "${PHONECODE_WAIT_PID:-}" ]; then
+  # WANDR_READY_FILE), so wait for it.
+  if [ -n "${WANDR_READY_FILE:-}" ]; then : >"$WANDR_READY_FILE"; fi
+  if [ -n "${WANDR_WAIT_PID:-}" ]; then
     n=0
-    while kill -0 "$PHONECODE_WAIT_PID" 2>/dev/null && [ "$n" -lt 100 ]; do
+    while kill -0 "$WANDR_WAIT_PID" 2>/dev/null && [ "$n" -lt 100 ]; do
       sleep 0.2
       n=$((n + 1))
     done
   fi
   mkdir -p "$app_dir"
-  if [ -d "$app_dir/PhoneCode.app" ]; then
-    if [ -z "${PHONECODE_WAIT_PID:-}" ] && pgrep -x PhoneCode >/dev/null 2>&1; then
-      die "PhoneCode is running: quit it and run this again (or update from the app: PhoneCode > Check for Updates)"
+  if [ -d "$app_dir/Wandr.app" ]; then
+    if [ -z "${WANDR_WAIT_PID:-}" ] && pgrep -x Wandr >/dev/null 2>&1; then
+      die "Wandr is running: quit it and run this again (or update from the app: Wandr > Check for Updates)"
     fi
-    rm -rf "$app_dir/PhoneCode.app"
+    rm -rf "$app_dir/Wandr.app"
   fi
-  mv "$tmp/app/PhoneCode.app" "$app_dir/PhoneCode.app"
-  say "Installed $app_dir/PhoneCode.app"
-  if [ "${PHONECODE_OPEN_APP:-}" = 1 ]; then open "$app_dir/PhoneCode.app"; fi
+  mv "$tmp/app/Wandr.app" "$app_dir/Wandr.app"
+  say "Installed $app_dir/Wandr.app"
+
+  # The app was called PhoneCode before 0.6.0. Updating from it, it has quit by now.
+  if [ -d "$app_dir/PhoneCode.app" ]; then
+    if [ -z "${WANDR_WAIT_PID:-}" ] && pgrep -x PhoneCode >/dev/null 2>&1; then
+      say "PhoneCode is wandr's old name: quit it and delete $app_dir/PhoneCode.app."
+    else
+      rm -rf "$app_dir/PhoneCode.app"
+      say "Removed $app_dir/PhoneCode.app (wandr's old name)."
+    fi
+  fi
+  if [ "${WANDR_OPEN_APP:-}" = 1 ]; then open "$app_dir/Wandr.app"; fi
 }
 
 # ---------------------------------------------------------------- go
@@ -228,7 +254,7 @@ case "$want" in
     ;;
 esac
 
-[ "${PHONECODE_QUIET:-}" = 1 ] && exit 0
+[ "${WANDR_QUIET:-}" = 1 ] && exit 0
 
 if [ "$want" != app ]; then
   case ":${PATH}:" in
@@ -243,18 +269,18 @@ fi
 say ""
 say "Next steps:"
 if [ "$want" = app ] || [ "$want" = both ]; then
-  say "  1. Open PhoneCode from Launchpad or Spotlight (or: open \"$app_dir/PhoneCode.app\")."
+  say "  1. Open Wandr from Launchpad or Spotlight (or: open \"$app_dir/Wandr.app\")."
   say "  2. To use your phone as well, click the QR-code button in the app and scan it."
   say "     For a private https URL the phone can reach from anywhere, install Tailscale"
   say "     on both and enable HTTPS certificates (https://tailscale.com/kb/1153/enabling-https)."
   say ""
-  say "Update later from the app (PhoneCode > Check for Updates)$([ "$want" = both ] && printf ' and with: phonecode update')."
+  say "Update later from the app (Wandr > Check for Updates)$([ "$want" = both ] && printf ' and with: wandr update')."
 else
   say "  1. For a private https URL, install Tailscale and enable HTTPS certificates"
-  say "     (https://tailscale.com/kb/1153/enabling-https). Without it phonecode"
+  say "     (https://tailscale.com/kb/1153/enabling-https). Without it wandr"
   say "     only listens on this computer and tells you your options."
-  say "  2. Run: phonecode"
+  say "  2. Run: wandr"
   say "  3. Scan the QR code with your phone's camera."
   say ""
-  say "Update later with: phonecode update"
+  say "Update later with: wandr update"
 fi

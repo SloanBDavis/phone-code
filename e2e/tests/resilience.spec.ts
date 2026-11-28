@@ -121,7 +121,7 @@ test('resumes a past Claude session from history', async ({ phone, daemon }) => 
     folder: daemon.folder('resume'),
   });
   await waitTurn(phone, 1);
-  // Close the phone-code session; the agent's own history stays on the host.
+  // Close the wandr session; the agent's own history stays on the host.
   await phone.testId('chat-title').click();
   await phone.testId('menu-delete').click();
   await phone.testId('delete-dialog-confirm').click();

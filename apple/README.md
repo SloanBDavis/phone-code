@@ -1,10 +1,10 @@
-# phone-code for iPhone and Mac
+# wandr for iPhone and Mac
 
-A native SwiftUI app for phone-code: the same chats as the web app, built from
+A native SwiftUI app for wandr: the same chats as the web app, built from
 system components (split view, lists, menus, sheets, Liquid Glass), plus a
 tiling workspace on the Mac that shows several sessions at once.
 
-It talks to the same `phonecode` daemon on your computer as the web app, over
+It talks to the same `wandr` daemon on your computer as the web app, over
 the same protocol ([docs/protocol.md](../docs/protocol.md)). Nothing changes on
 the computer.
 
@@ -16,10 +16,10 @@ the computer.
 No Xcode needed. On a Mac with Apple silicon and macOS 26 or newer, paste this into a terminal and choose the Mac app (or both):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/SloanBDavis/phone-code/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/SloanBDavis/wandr/main/install.sh | sh
 ```
 
-It installs the latest release's `PhoneCode.app` into `/Applications`. The app looks for a newer version when it opens and updates itself (**PhoneCode > Check for Updates…**, or **Updates** in Settings, ⌘,). It is not notarized (there is no Apple Developer account behind it), which is why it comes through `curl` and not a download link: macOS holds back an app downloaded in a browser until you allow it in **System Settings > Privacy & Security**.
+It installs the latest release's `Wandr.app` into `/Applications`. The app looks for a newer version when it opens and updates itself (**Wandr > Check for Updates…**, or **Updates** in Settings, ⌘,). It is not notarized (there is no Apple Developer account behind it), which is why it comes through `curl` and not a download link: macOS holds back an app downloaded in a browser until you allow it in **System Settings > Privacy & Security**.
 
 The rest of this page is for building the apps yourself, which is the only way to get the iPhone app.
 
@@ -29,17 +29,17 @@ The rest of this page is for building the apps yourself, which is the only way t
 - An iPhone or iPad on **iOS/iPadOS 26** or newer, and/or a Mac on **macOS 26** or
   newer. The app uses the Liquid Glass design that came with these versions.
 - An Apple Account. A free one works ("Personal Team"), with the limits below.
-- `phonecode` running on your computer ([Get started](../README.md#get-started)).
+- `wandr` running on your computer ([Get started](../README.md#get-started)).
 
 ## Run it on your Mac
 
 1. `git pull` (or clone the repository).
-2. Open `apple/PhoneCode.xcodeproj` in Xcode.
-3. Xcode resolves the two packages (PhoneCodeCore from this repository and
+2. Open `apple/Wandr.xcodeproj` in Xcode.
+3. Xcode resolves the two packages (WandrCore from this repository and
    [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)). If it asks to
    **Trust & Enable** SwiftTerm's build plugin, accept: it only stamps the
    package's version into the build.
-4. Click the **PhoneCode** project in the navigator, select the **PhoneCode**
+4. Click the **Wandr** project in the navigator, select the **Wandr**
    target, open **Signing & Capabilities**, and pick your team (your name with
    "(Personal Team)" for a free account).
 5. Change the bundle identifier to something unique to you. The easy way: edit
@@ -47,20 +47,20 @@ The rest of this page is for building the apps yourself, which is the only way t
    (or create `apple/Config/Signing.local.xcconfig` with that line and your
    `DEVELOPMENT_TEAM = XXXXXXXXXX`; git ignores that file, so pulls never
    conflict).
-6. In the toolbar, choose the **PhoneCode** scheme and **My Mac** as the
+6. In the toolbar, choose the **Wandr** scheme and **My Mac** as the
    destination, then press **⌘R**.
-7. That's it: the Mac is the hub. The app finds `phonecode` running on this
-   Mac (through `~/.phonecode/control.json`, the same local endpoint
-   `phonecode pair` uses) and connects by itself, with no code to type. If
-   phone-code is installed but not running, the app offers **Start
-   phone-code**; if it is not installed, it shows the install command.
+7. That's it: the Mac is the hub. The app finds `wandr` running on this
+   Mac (through `~/.wandr/control.json`, the same local endpoint
+   `wandr pair` uses) and connects by itself, with no code to type. If
+   wandr is installed but not running, the app offers **Start
+   wandr**; if it is not installed, it shows the install command.
 8. Pair your phone from the Mac: click the QR-code button at the top of the
    sidebar, next to New chat (**Pair a phone**; also in Settings, ⌘,, and
    **File > Pair a Phone…**, ⇧⌘P), and scan it with the iPhone app.
    **Paired devices** in Settings lists them and revokes them.
 
-The Mac app is not sandboxed: it reads `~/.phonecode` and can launch
-`phonecode`. To drive phone-code on a *different* computer instead, use
+The Mac app is not sandboxed: it reads `~/.wandr` and can launch
+`wandr`. To drive wandr on a *different* computer instead, use
 **Connect to another computer…** on the first screen.
 
 ## Run it on your iPhone
@@ -75,8 +75,8 @@ The Mac app is not sandboxed: it reads `~/.phonecode` and can launch
    **Settings > General > VPN & Device Management**, tap your Apple Account
    under "Developer App", and tap **Trust**. Then run again.
 6. Pair: tap **Scan QR code** and point the camera at the QR code the Mac app
-   shows (**Pair a phone**), or the one the `phonecode` banner prints. The phone must be able to reach the computer, which in practice
-   means Tailscale (`phonecode setup` walks you through it).
+   shows (**Pair a phone**), or the one the `wandr` banner prints. The phone must be able to reach the computer, which in practice
+   means Tailscale (`wandr setup` walks you through it).
 
 ### Free account ("Personal Team") limits
 
@@ -85,7 +85,7 @@ The Mac app is not sandboxed: it reads `~/.phonecode` and can launch
   number of new bundle identifiers per week.
 - No push notifications and no associated domains (universal links). The app
   does not need either: it uses local notifications, and pairing links work
-  through the `phonecode://` URL scheme and the QR scanner.
+  through the `wandr://` URL scheme and the QR scanner.
 - A paid Apple Developer Program membership removes these limits.
 
 ## Using it
@@ -126,7 +126,7 @@ for the short time iOS keeps it running after you leave it (about 30 seconds).
 Turn them on in **This computer > Notify me**.
 
 Notifications while the app is closed would need Apple Push Notification
-service (APNs), which phone-code does not support. What it would take:
+service (APNs), which wandr does not support. What it would take:
 
 1. **An Apple Developer Program membership** (paid). Free accounts cannot use
    the Push Notifications capability.
@@ -148,21 +148,21 @@ service (APNs), which phone-code does not support. What it would take:
    payloads (`PushPayload`).
 5. **Each user's own key**: since everyone builds the app under their own
    team, every user would need their own paid membership and key. A shared
-   relay would avoid that but would mean running a phone-code server, which
+   relay would avoid that but would mean running a wandr server, which
    the project deliberately does not have.
 
 ## How it is built
 
 ```
 apple/
-  PhoneCodeCore/          Swift package, Foundation only (builds and is tested on Linux)
-    Sources/PhoneCodeCore/
+  WandrCore/              Swift package, Foundation only (builds and is tested on Linux)
+    Sources/WandrCore/
       Models.swift        protocol types; unknown fields, kinds and enum values never fail decoding
       Messages.swift      daemon frames (decoded in one pass) and client messages
       Connection.swift    the WebSocket client: hello, ping, backoff, afterSeq resubscribe, rpc, outbox
       WebSocket.swift     URLSessionWebSocketTask on Apple platforms
       POSIXWebSocket.swift a small RFC 6455 client for Linux (tests)
-      Store.swift         PhoneCodeClient: sessions, transcripts (one observable box per item), sends
+      Store.swift         WandrClient: sessions, transcripts (one observable box per item), sends
       Pairing.swift       pairing links, POST /api/pair, handoff, unpair
       LocalDaemon.swift   the daemon on this computer via its control endpoint (Mac hub)
       Images.swift        image fetch with the bearer token, LRU cache
@@ -170,10 +170,10 @@ apple/
       Workspace.swift     the Mac tiling layout as a split tree
       Attention.swift     when to notify
       Agents.swift        harness, model and mode helpers, new-chat defaults, slash commands
-    Tests/PhoneCodeCoreE2E/  end-to-end tests against the real daemon and fake agents
-  PhoneCode/              the SwiftUI app (one target for iOS and macOS)
-  PhoneCodeUITests/       XCUITests against the real daemon, with screenshots
-  project.yml             XcodeGen spec; PhoneCode.xcodeproj is generated from it and committed
+    Tests/WandrCoreE2E/   end-to-end tests against the real daemon and fake agents
+  Wandr/                  the SwiftUI app (one target for iOS and macOS)
+  WandrUITests/           XCUITests against the real daemon, with screenshots
+  project.yml             XcodeGen spec; Wandr.xcodeproj is generated from it and committed
   Config/                 signing, Info.plist additions, macOS entitlements
   scripts/gen-icons.mjs   renders the app icon from the web app's icon
 ```
@@ -190,7 +190,7 @@ Decisions:
   The app's sources are a synchronized folder, so adding a file needs no
   regeneration.
 - **Markdown without a dependency**: block structure (headings, lists, code
-  fences, tables, quotes) is parsed in PhoneCodeCore and tested on Linux;
+  fences, tables, quotes) is parsed in WandrCore and tested on Linux;
   inline styles use `AttributedString(markdown:)`; code is highlighted by a
   small lexer in Core. It re-parses one message per streamed delta, which is
   cheap, and an unterminated code fence still renders as code.
@@ -203,13 +203,13 @@ Decisions:
 - **The token** lives in the Keychain on iPhone (this device only). On the Mac it is a
   file only you can read (`~/Library/Application Support/<bundle id>/credentials.json`):
   the Keychain would ask again after every local rebuild, and protects nothing extra
-  next to phone-code's own control token in `~/.phonecode`.
+  next to wandr's own control token in `~/.wandr`.
 
 ## Tests
 
 Project policy is end-to-end tests only. Two suites:
 
-- `PhoneCodeCore` (`swift test` in `apple/PhoneCodeCore`, on Linux or macOS):
+- `WandrCore` (`swift test` in `apple/WandrCore`, on Linux or macOS):
   starts the real daemon (`bun packages/daemon/src/cli.ts --local`) with the
   scripted fake agents from `e2e/fakes`, pairs over HTTP, and drives it through
   the Core client: first send, streaming, permissions, questions, every
@@ -217,7 +217,7 @@ Project policy is end-to-end tests only. Two suites:
   archive and search, reconnect with `afterSeq`, daemon restart, revoke,
   unpair, handoff, terminals, and the Mac workspace layout. Needs `bun` and
   `bun install` at the repository root.
-- `PhoneCodeUITests` (Xcode, on the iOS simulator and on macOS): CI starts a
+- `WandrUITests` (Xcode, on the iOS simulator and on macOS): CI starts a
   daemon with the fake agents and a fixed pairing code, then the tests pair
   through the UI and capture every main screen. See
   [.github/workflows/apple.yml](../.github/workflows/apple.yml).
@@ -236,7 +236,7 @@ macOS and the iOS simulator, against the real daemon with the fake agents.
 
 - **"Could not reach your computer"** when pairing: the address must be the one
   the phone can reach (your Tailscale name, e.g. `https://mac.tailnet.ts.net`),
-  not `127.0.0.1`, unless the app runs on the same Mac as `phonecode`.
+  not `127.0.0.1`, unless the app runs on the same Mac as `wandr`.
 - **Package resolution fails**: Xcode > File > Packages > Reset Package Caches.
 - **"Untrusted Developer"** on the iPhone: see step 5 above.
 - Something else: open an issue with Xcode's error (the Report navigator, ⌘9,

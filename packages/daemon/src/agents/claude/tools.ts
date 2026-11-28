@@ -5,7 +5,7 @@
  */
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { ToolDetail } from '@phone-code/protocol';
+import type { ToolDetail } from '@wandr/protocol';
 import { arr, displayPath, isRec, oneLine, rec, str, type Rec } from '../shared/common.ts';
 import { lineIndexOf, unifiedDiff } from '../shared/diff.ts';
 

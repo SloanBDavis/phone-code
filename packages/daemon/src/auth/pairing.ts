@@ -27,7 +27,7 @@ interface ActiveCode {
   link: string;
   kind: CodeKind;
   expiresAt: number;
-  /** Only the `PHONECODE_PAIR_CODE` test hook creates reusable codes. */
+  /** Only the `WANDR_PAIR_CODE` test hook creates reusable codes. */
   reusable: boolean;
   /** Handoff codes: the device that minted it (revoking it voids the code). */
   issuer?: string;

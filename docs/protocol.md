@@ -1,6 +1,6 @@
-# phone-code protocol
+# wandr protocol
 
-How the phone app and the `phonecode` daemon talk. The types in [`packages/protocol/src/index.ts`](../packages/protocol/src/index.ts) are the source of truth; the [reference](#reference) at the end of this page is generated from that file by `bun run docs:protocol`, and `bun run check` fails when it is out of date. The sections before it are written by hand.
+How the phone app and the `wandr` daemon talk. The types in [`packages/protocol/src/index.ts`](../packages/protocol/src/index.ts) are the source of truth; the [reference](#reference) at the end of this page is generated from that file by `bun run docs:protocol`, and `bun run check` fails when it is out of date. The sections before it are written by hand.
 
 Everything is JSON over HTTPS: a few HTTP endpoints for pairing, and one WebSocket for everything else.
 
@@ -21,11 +21,11 @@ The daemon listens on `127.0.0.1` (port 7777 by default) and is reached through 
 
 Request bodies are limited to 4 KB. Pairing codes are case-insensitive and ignore separators, so `k7qm-3xpa-9d` matches `K7QM3XPA9D`. The QR code encodes `<url>/#/pair?c=<code>`; the app redeems the code itself.
 
-`/_control/*` is a separate local API for the `phonecode pair | devices | revoke` commands. It only accepts direct loopback requests without proxy headers that carry the secret from `control.json` in the state directory. It is not part of the client protocol.
+`/_control/*` is a separate local API for the `wandr pair | devices | revoke` commands. It only accepts direct loopback requests without proxy headers that carry the secret from `control.json` in the state directory. It is not part of the client protocol.
 
 ## WebSocket session
 
-1. Open `wss://<host>/ws`. Browsers must connect from the app's origin, the advertised URL, a loopback origin, or an origin in `PHONECODE_ALLOWED_ORIGINS`. Non-browser clients send no `Origin` and are allowed; the token is the authentication.
+1. Open `wss://<host>/ws`. Browsers must connect from the app's origin, the advertised URL, a loopback origin, or an origin in `WANDR_ALLOWED_ORIGINS`. Non-browser clients send no `Origin` and are allowed; the token is the authentication.
 2. Within 5 seconds send `{"t":"hello","v":1,"token":"..."}`. Before `hello` succeeds, frames over 4 KB close the socket.
 3. The daemon answers `ready` with `HostInfo`, then `sessions` (the full list, newest activity first). It sends `sessions` again on every change.
 4. A wrong token closes the socket with code **4401** after an `error` frame with code `unauthorized`; a different protocol version closes it with **4400** (`version`). A revoked device is closed with 4401.
@@ -72,7 +72,7 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `session.rename`    | `id: string; sessionId: string; title: string`                                      |                                                                                                                                                                                                                                             |
 | `session.delete`    | `id: string; sessionId: string`                                                     | Kills the process and removes the session.                                                                                                                                                                                                  |
 | `fs.list`           | `id: string; path?: string`                                                         | Directory listing for the "pick a folder" UI. Result: FsListResult                                                                                                                                                                          |
-| `cursor.connect`    | `id: string`                                                                        | Installs (or removes) phone-code's hooks in Cursor's user hooks (~/.cursor/hooks.json, keeping every other hook). Answered with the new `HostInfo.cursor`.                                                                                  |
+| `cursor.connect`    | `id: string`                                                                        | Installs (or removes) wandr's hooks in Cursor's user hooks (~/.cursor/hooks.json, keeping every other hook). Answered with the new `HostInfo.cursor`.                                                                                       |
 | `cursor.disconnect` | `id: string`                                                                        |                                                                                                                                                                                                                                             |
 | `history.list`      | `id: string; agent?: AgentId; query?: HistoryQuery`                                 | Past agent sessions found on the host that can be resumed. Result: ResumableSession[] With `query` (even `{}`): "All chats", see HistoryQuery. Without it: the older resume picker (native agents only unless `agent` is given, newest 50). |
 | `session.archive`   | `id: string; sessionId: string; archived: boolean`                                  | Hide a session from the sidebar (or bring it back). Result: SessionInfo                                                                                                                                                                     |
@@ -113,7 +113,7 @@ Verbatim from `packages/protocol/src/index.ts`:
 
 ```ts
 /**
- * phone-code wire protocol (v1).
+ * wandr wire protocol (v1).
  *
  * One WebSocket at `/ws` carries JSON text frames between the phone client and
  * the host daemon. This file is the single source of truth for both sides.
@@ -177,7 +177,7 @@ export interface AgentInfo {
    * default, acceptEdits, plan and bypassPermissions.
    */
   permissionModes?: PermissionMode[];
-  /** Built into phone-code, or defined by the user in `agents.json`. */
+  /** Built into wandr, or defined by the user in `agents.json`. */
   source?: 'builtin' | 'config';
   /**
    * Why the agent is not usable and what to do about it, in one short line the
@@ -308,7 +308,7 @@ export interface SessionInfo {
 export interface CursorStatus {
   /** Cursor is installed (or its settings folder exists). */
   installed: boolean;
-  /** phone-code's hooks are in Cursor's hooks.json. */
+  /** wandr's hooks are in Cursor's hooks.json. */
   connected: boolean;
 }
 
@@ -328,7 +328,7 @@ export interface HostInfo {
   agentCatalog?: AgentInfo[];
   /**
    * Cursor's desktop app on this computer: whether it is there, and whether
-   * phone-code's hooks are installed so its chats can be followed and answered
+   * wandr's hooks are installed so its chats can be followed and answered
    * (`cursor.connect`). Absent from older daemons.
    */
   cursor?: CursorStatus;
@@ -554,7 +554,7 @@ export type ClientMessage =
   /** Directory listing for the "pick a folder" UI. Result: FsListResult */
   | { t: 'fs.list'; id: string; path?: string }
   /**
-   * Installs (or removes) phone-code's hooks in Cursor's user hooks
+   * Installs (or removes) wandr's hooks in Cursor's user hooks
    * (~/.cursor/hooks.json, keeping every other hook). Answered with the new
    * `HostInfo.cursor`.
    */
@@ -633,11 +633,11 @@ export interface ResumableSession {
   /** Display name of `agent`. */
   agentName?: string;
   /**
-   * Set when this conversation already is a phone-code session (in the sidebar
+   * Set when this conversation already is a wandr session (in the sidebar
    * or archived): open that session instead of creating a new one. (A
    * `session.create` with this entry's resumeId also returns that session,
-   * un-archived. For a phone-code session whose agent has not reported its own
-   * id yet, resumeId is the phone-code session id.)
+   * un-archived. For a wandr session whose agent has not reported its own
+   * id yet, resumeId is the wandr session id.)
    */
   sessionId?: string;
   archived?: boolean;

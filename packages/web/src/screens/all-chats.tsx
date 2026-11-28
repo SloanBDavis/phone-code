@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { AgentId, HistoryQuery, ResumableSession } from '@phone-code/protocol';
+import type { AgentId, HistoryQuery, ResumableSession } from '@wandr/protocol';
 import { openSession } from '../lib/actions';
 import { agentCatalog } from '../lib/agents';
 import { client } from '../lib/client';

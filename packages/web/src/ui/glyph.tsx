@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { DEFAULT_AGENT, type SessionInfo } from '@phone-code/protocol';
+import { DEFAULT_AGENT, type SessionInfo } from '@wandr/protocol';
 import { findAgent } from '../lib/agents';
 import { host } from '../lib/state';
 

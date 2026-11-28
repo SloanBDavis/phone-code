@@ -94,7 +94,7 @@ export class AcpClientSide {
     if (!inside(root, target))
       throw new RpcError(
         -32602,
-        `phone-code only lets agents ${forWrite ? 'write' : 'read'} files inside the session folder (${this.cwd}); ${p} is outside it`,
+        `wandr only lets agents ${forWrite ? 'write' : 'read'} files inside the session folder (${this.cwd}); ${p} is outside it`,
       );
     return target;
   }
@@ -263,7 +263,7 @@ export class AcpClientSide {
       case 'terminal/release':
         return this.releaseTerminal(params);
       default:
-        throw new RpcError(-32601, `phone-code does not implement ${method}`);
+        throw new RpcError(-32601, `wandr does not implement ${method}`);
     }
   }
 }

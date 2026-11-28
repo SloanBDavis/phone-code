@@ -8,7 +8,7 @@
  *     command name from the npm package's `bin` (or the registry binary's
  *     `cmd`). Gemini CLI 0.70.0, OpenCode 1.19.6 and Qwen Code 0.28.0 were
  *     also launched for real (initialize + session/new).
- *  2. `agents.json` in the state dir (`$PHONECODE_HOME`, default ~/.phonecode):
+ *  2. `agents.json` in the state dir (`$WANDR_HOME`, default ~/.wandr):
  *       { "agents": [ { "id": "my-agent", "name": "My Agent",
  *                       "command": "my-agent", "args": ["--acp"],
  *                       "env": { "KEY": "value" }, "disabled": false } ] }
@@ -19,8 +19,8 @@
  * Native adapters always win: their ids (`claude`, `codex`) are reserved, and
  * the registry's Claude/Codex ACP wrappers are not presets.
  *
- * `PHONECODE_<ID>_BIN` (id upper-cased, non-alphanumerics as `_`, e.g.
- * `PHONECODE_GEMINI_BIN`) replaces a preset's or entry's command; the e2e
+ * `WANDR_<ID>_BIN` (id upper-cased, non-alphanumerics as `_`, e.g.
+ * `WANDR_GEMINI_BIN`) replaces a preset's or entry's command; the e2e
  * suite points it at `e2e/fakes/fake-acp.mjs`.
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -127,7 +127,7 @@ const RESERVED = ['terminal'];
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 export function binEnvName(id: string): string {
-  return `PHONECODE_${id.toUpperCase().replaceAll(/[^A-Z0-9]/g, '_')}_BIN`;
+  return `WANDR_${id.toUpperCase().replaceAll(/[^A-Z0-9]/g, '_')}_BIN`;
 }
 
 function stringMap(v: unknown): Record<string, string> {

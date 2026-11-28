@@ -5,9 +5,9 @@ adapters in `packages/daemon/src/agents/` cannot tell them from the real
 binaries. Point the daemon at them with:
 
 ```sh
-PHONECODE_CLAUDE_BIN=$PWD/e2e/fakes/fake-claude.mjs \
-PHONECODE_CODEX_BIN=$PWD/e2e/fakes/fake-codex.mjs \
-PHONECODE_GEMINI_BIN=$PWD/e2e/fakes/fake-acp.mjs \
+WANDR_CLAUDE_BIN=$PWD/e2e/fakes/fake-claude.mjs \
+WANDR_CODEX_BIN=$PWD/e2e/fakes/fake-codex.mjs \
+WANDR_GEMINI_BIN=$PWD/e2e/fakes/fake-acp.mjs \
 CLAUDE_CONFIG_DIR=/tmp/fake-claude-home \
 CODEX_HOME=/tmp/fake-codex-home \
 bun packages/daemon/src/cli.ts
@@ -66,28 +66,28 @@ copies these parts of it:
 A rule saved with "always allow" (an `addRules` suggestion) lasts for the life
 of the process. A `setMode` update changes the mode, as in the real CLI.
 
-| prompt contains                              | what happens                                                                                                                                                                                                                                  |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/cost`, `/usage`, `/context` (at the start) | a local slash command as 2.1.330 runs one: a single synthetic assistant message (model `<synthetic>`), no model call                                                                                                                          |
-| `screenshot`                                 | a `Read` of `shot.png` whose tool result is an image block (a 1x1 PNG)                                                                                                                                                                        |
-| `close input`                                | answers, then closes its stdin and keeps running (the host's next long enough write fails with EPIPE)                                                                                                                                         |
-| `late ask`                                   | answers and ends the turn, then asks for permission to run `Bash git fetch` outside any turn                                                                                                                                                  |
-| `background decision`                        | reports what the host answered to that late request (`Background request: deny (interrupt)`, …)                                                                                                                                               |
-| `crash`                                      | streams a few words, writes to stderr, exits with code 3 in the middle of the turn                                                                                                                                                            |
-| `hello`                                      | streams a short markdown answer word by word                                                                                                                                                                                                  |
-| `think`                                      | streams a thinking block, then the answer                                                                                                                                                                                                     |
-| `run tests`                                  | sends text, then `Bash npm test` and asks for permission (unless always-allowed or the mode is `bypassPermissions`). If allowed: test output, then a markdown table. If denied: an acknowledgement                                            |
-| `failing`                                    | runs `Bash ls ./does-not-exist`, which fails with `Exit code 2` (no permission needed)                                                                                                                                                        |
-| `edit file`                                  | creates `notes.md` in cwd with `Write`, or changes it with `Edit` if it exists (`hello world` becomes `hello phone-code` plus one line). Asks for permission unless the mode is `acceptEdits` or `bypassPermissions`. The file really changes |
-| `ask me`                                     | an `AskUserQuestion` with 2 options. The answer comes back in `updatedInput.answers`                                                                                                                                                          |
-| `todo`                                       | `TodoWrite` 4 times as 3 items move from pending to in_progress to completed (about 0.5 s apart)                                                                                                                                              |
-| `helper in the background`                   | an `Agent` call with `run_in_background` answered at once ("Async agent launched … agentId"), the turn ends, the sub-agent runs `ls                                                                                                           | wc -l`for 5 s, then`task_notification`, an empty `background_tasks_changed` and a turn the CLI starts itself (`init` alone) |
-| `agent` / `task`                             | a `Task` tool whose sub-agent runs `Bash ls`. Those messages carry `parent_tool_use_id`                                                                                                                                                       |
-| `plan`                                       | `ExitPlanMode` with a markdown plan. Allowing it applies the host's `setMode`                                                                                                                                                                 |
-| `long`                                       | streams 100 words over about 10 s (for testing interrupt)                                                                                                                                                                                     |
-| `compact`                                    | `status: compacting`, then a `compact_boundary`                                                                                                                                                                                               |
-| `rate limit`                                 | an `allowed_warning` `rate_limit_event` and an `api_retry`                                                                                                                                                                                    |
-| anything else                                | `You said: …`                                                                                                                                                                                                                                 |
+| prompt contains                              | what happens                                                                                                                                                                                                                             |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/cost`, `/usage`, `/context` (at the start) | a local slash command as 2.1.330 runs one: a single synthetic assistant message (model `<synthetic>`), no model call                                                                                                                     |
+| `screenshot`                                 | a `Read` of `shot.png` whose tool result is an image block (a 1x1 PNG)                                                                                                                                                                   |
+| `close input`                                | answers, then closes its stdin and keeps running (the host's next long enough write fails with EPIPE)                                                                                                                                    |
+| `late ask`                                   | answers and ends the turn, then asks for permission to run `Bash git fetch` outside any turn                                                                                                                                             |
+| `background decision`                        | reports what the host answered to that late request (`Background request: deny (interrupt)`, …)                                                                                                                                          |
+| `crash`                                      | streams a few words, writes to stderr, exits with code 3 in the middle of the turn                                                                                                                                                       |
+| `hello`                                      | streams a short markdown answer word by word                                                                                                                                                                                             |
+| `think`                                      | streams a thinking block, then the answer                                                                                                                                                                                                |
+| `run tests`                                  | sends text, then `Bash npm test` and asks for permission (unless always-allowed or the mode is `bypassPermissions`). If allowed: test output, then a markdown table. If denied: an acknowledgement                                       |
+| `failing`                                    | runs `Bash ls ./does-not-exist`, which fails with `Exit code 2` (no permission needed)                                                                                                                                                   |
+| `edit file`                                  | creates `notes.md` in cwd with `Write`, or changes it with `Edit` if it exists (`hello world` becomes `hello wandr` plus one line). Asks for permission unless the mode is `acceptEdits` or `bypassPermissions`. The file really changes |
+| `ask me`                                     | an `AskUserQuestion` with 2 options. The answer comes back in `updatedInput.answers`                                                                                                                                                     |
+| `todo`                                       | `TodoWrite` 4 times as 3 items move from pending to in_progress to completed (about 0.5 s apart)                                                                                                                                         |
+| `helper in the background`                   | an `Agent` call with `run_in_background` answered at once ("Async agent launched … agentId"), the turn ends, the sub-agent runs `ls                                                                                                      | wc -l`for 5 s, then`task_notification`, an empty `background_tasks_changed` and a turn the CLI starts itself (`init` alone) |
+| `agent` / `task`                             | a `Task` tool whose sub-agent runs `Bash ls`. Those messages carry `parent_tool_use_id`                                                                                                                                                  |
+| `plan`                                       | `ExitPlanMode` with a markdown plan. Allowing it applies the host's `setMode`                                                                                                                                                            |
+| `long`                                       | streams 100 words over about 10 s (for testing interrupt)                                                                                                                                                                                |
+| `compact`                                    | `status: compacting`, then a `compact_boundary`                                                                                                                                                                                          |
+| `rate limit`                                 | an `allowed_warning` `rate_limit_event` and an `api_retry`                                                                                                                                                                               |
+| anything else                                | `You said: …`                                                                                                                                                                                                                            |
 
 The first pattern that matches wins, in the order of the table. The `initialize`
 response lists slash commands shaped like 2.1.330's (`builtin` flags, "(user)" /
@@ -115,7 +115,7 @@ sends these requests to the client:
 `serverRequest/resolved`. Rollouts go to
 `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-…-<id>.jsonl`, using the real
 `session_meta` and `response_item` records. Turns are kept in extra
-`phonecode_fake_turn` lines so that resume can replay them.
+`wandr_fake_turn` lines so that resume can replay them.
 
 Approval rules: with `never`, the fake never asks. Commands are asked about
 under `untrusted` and `on-request`. File edits are asked about under
@@ -186,10 +186,10 @@ sent the way Gemini CLI 0.70.0 sends them (`modes` with `default`, `autoEdit`,
 
 Two ways to select it:
 
-- `PHONECODE_GEMINI_BIN=…/fake-acp.mjs` makes the built-in Gemini CLI preset
+- `WANDR_GEMINI_BIN=…/fake-acp.mjs` makes the built-in Gemini CLI preset
   launch the fake (`fake-acp.mjs --acp`). Any preset works the same way with
-  `PHONECODE_<ID>_BIN`.
-- an entry in `$PHONECODE_HOME/agents.json`, read when the daemon starts:
+  `WANDR_<ID>_BIN`.
+- an entry in `$WANDR_HOME/agents.json`, read when the daemon starts:
   `{"agents":[{"id":"my-agent","name":"My Agent","command":"/abs/path/fake-acp.mjs"}]}`.
 
 Implemented methods: `initialize` (capabilities `loadSession`,
@@ -227,7 +227,7 @@ method by itself when an `*_API_KEY` variable is present).
 | `think`                | `agent_thought_chunk`s, then the answer                                                                                                                                                                                                                       |
 | `run tests`            | an `execute` tool call (`npm test`) with a permission request; if allowed, the output and a markdown table, if rejected the tool fails and the agent acknowledges                                                                                             |
 | `failing`              | an `execute` tool call `ls ./does-not-exist` that fails with exit code 2, no permission needed                                                                                                                                                                |
-| `edit file`            | reads `notes.md` in cwd through `fs/read_text_file`, sends an `edit` tool call with `diff` content (new file, or `hello world` → `hello phone-code` plus a line), asks, then writes it through `fs/write_text_file`                                           |
+| `edit file`            | reads `notes.md` in cwd through `fs/read_text_file`, sends an `edit` tool call with `diff` content (new file, or `hello world` → `hello wandr` plus a line), asks, then writes it through `fs/write_text_file`                                                |
 | `read outside`         | asks the client to read `/etc/hostname` (the adapter refuses: outside the session folder)                                                                                                                                                                     |
 | `terminal`             | asks, then runs `echo … && ls` through `terminal/create`, embeds the terminal in the tool call, waits for exit and releases it                                                                                                                                |
 | `delegate`             | an Antigravity sub-agent: `invoke_subagent` (`Prompt`, `Role`, `TypeName`) completes at once, then two `execute` calls with ids `<sub-agent id>:call_…`, 1.5 s each, then the report                                                                          |
@@ -259,6 +259,6 @@ Plays one state of the `tailscale` CLI, chosen with `FAKE_TAILSCALE_STATE`:
 `ready` (default), `stopped`, `needs-login`, `starting`, `no-daemon`, `hang`
 (`status` never answers), `no-magicdns`, `no-https`, `serve-disabled`. It
 implements `version`, `status --json` and `serve <target>` (stays up until
-SIGINT). Put it on PATH as `tailscale`, or point `PHONECODE_TAILSCALE_APP` at it
+SIGINT). Put it on PATH as `tailscale`, or point `WANDR_TAILSCALE_APP` at it
 to play the macOS app's bundled CLI. Shapes follow Tailscale's documentation;
 the real CLI was not available to check them.

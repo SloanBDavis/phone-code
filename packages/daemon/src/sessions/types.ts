@@ -1,4 +1,4 @@
-import type { ChatItem, SessionInfo } from '@phone-code/protocol';
+import type { ChatItem, SessionInfo } from '@wandr/protocol';
 
 /** A connected client as seen by a session. */
 export interface Subscriber {

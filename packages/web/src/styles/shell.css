@@ -982,7 +982,7 @@ html.mac-app .wide .chat-scroll {
   }
 }
 
-/* Plain http to this computer itself is how the app talks to phone-code: nothing to fix. */
+/* Plain http to this computer itself is how the app talks to wandr: nothing to fix. */
 html.mac-app .http-note {
   display: none;
 }

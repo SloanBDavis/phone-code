@@ -1,5 +1,5 @@
 /**
- * Build the self-contained `dist/phonecode` executable:
+ * Build the self-contained `dist/wandr` executable:
  *  1. stage packages/web/dist into dist/web, with brotli-precompressed siblings
  *  2. `bun build --compile` the CLI and the screen worker, embedding dist/web
  *
@@ -13,7 +13,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { brotliCompressSync, constants } from 'node:zlib';
 
 const root = join(import.meta.dir, '..');
-const webSrc = process.env['PHONECODE_WEB_DIST'] ?? join(root, '..', 'web', 'dist');
+const webSrc = process.env['WANDR_WEB_DIST'] ?? join(root, '..', 'web', 'dist');
 const webOut = join(root, 'dist', 'web');
 const COMPRESSIBLE = /\.(?:html|js|mjs|css|json|webmanifest|svg|txt|map|wasm|xml)$/;
 
@@ -74,7 +74,7 @@ if (rawTarget !== undefined && !isTarget(rawTarget)) {
 }
 const targetArg = isTarget(rawTarget) ? rawTarget : undefined;
 const outArg = process.argv.find((a) => a.startsWith('--outfile='))?.slice('--outfile='.length);
-const outfile = outArg === undefined ? join(root, 'dist', 'phonecode') : resolve(outArg);
+const outfile = outArg === undefined ? join(root, 'dist', 'wandr') : resolve(outArg);
 const hasWeb = await stageWeb();
 await mkdir(dirname(outfile), { recursive: true });
 process.chdir(root);

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
-import type { HandoffResponse, PairResponse } from '@phone-code/protocol';
+import type { HandoffResponse, PairResponse } from '@wandr/protocol';
 import type { DeviceStore, PublicDevice } from '../auth/devices.ts';
 import { PAIR_CODE_TTL_MS, type PairingCodes } from '../auth/pairing.ts';
 import { DAEMON_VERSION } from '../config.ts';
@@ -72,7 +72,7 @@ async function readJsonBody(req: Request, max = MAX_JSON_BODY): Promise<Record<s
 }
 
 const extraOrigins = new Set(
-  (process.env['PHONECODE_ALLOWED_ORIGINS'] ?? '')
+  (process.env['WANDR_ALLOWED_ORIGINS'] ?? '')
     .split(',')
     .map((s) => s.trim())
     .filter((s) => s !== ''),
@@ -121,7 +121,7 @@ const extraHosts = new Set(
  * to the daemon as same-origin, reading the answers. Its requests carry that
  * name in Host. /api, /ws and /_control therefore only answer a Host that is
  * loopback, an IP literal (nothing to rebind), the advertised URL's host, or a
- * host of PHONECODE_ALLOWED_ORIGINS.
+ * host of WANDR_ALLOWED_ORIGINS.
  */
 export function hostAllowed(hostHeader: string | null, publicHost: string | undefined): boolean {
   if (hostHeader === null) return false;
@@ -174,7 +174,10 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
     // alone proves nothing: require the secret from control.json and reject
     // anything carrying proxy headers.
     if (!isLoopbackIp(ip) || isProxied(req)) return false;
-    const presented = Buffer.from(req.headers.get('x-phonecode-control') ?? '');
+    // x-phonecode-control: Cursor hook scripts from before 0.6.0, until refreshCursor rewrites them.
+    const presented = Buffer.from(
+      req.headers.get('x-wandr-control') ?? req.headers.get('x-phonecode-control') ?? '',
+    );
     return presented.length === controlToken.length && timingSafeEqual(presented, controlToken);
   }
 
@@ -274,8 +277,7 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
       log.info(`refused ${path} for host ${req.headers.get('host') ?? ''} (not this daemon's address)`);
       return json(
         {
-          error:
-            'Unknown host. Open the URL phonecode printed, or list this origin in PHONECODE_ALLOWED_ORIGINS.',
+          error: 'Unknown host. Open the URL wandr printed, or list this origin in WANDR_ALLOWED_ORIGINS.',
         },
         421,
       );

@@ -1,7 +1,7 @@
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import type { Signal } from '@preact/signals';
-import type { ChatItem } from '@phone-code/protocol';
+import type { ChatItem } from '@wandr/protocol';
 import { client } from '../../lib/client';
 import type { PendingSend } from '../../lib/state';
 import { copyText, duration } from '../../lib/util';

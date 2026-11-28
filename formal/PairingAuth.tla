@@ -5,7 +5,7 @@
 (*                                                                         *)
 (* Code being modelled (packages/daemon/src):                               *)
 (*   auth/pairing.ts   PairingCodes.create (MAX_ACTIVE_CODES eviction),     *)
-(*                     addFixed (PHONECODE_PAIR_CODE), redeem (rate limit   *)
+(*                     addFixed (WANDR_PAIR_CODE), redeem (rate limit   *)
 (*                     on the typed form only, prune, single use),          *)
 (*                     isRateLimited / recordFailure, forgetDevices         *)
 (*   auth/devices.ts   DeviceStore.add (parent) / authenticate / revoke     *)
@@ -38,15 +38,15 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 
 CONSTANTS
     Codes, Devs, Conns, IPs,
-    Fixed,              \* model value: the PHONECODE_PAIR_CODE code
-    HasFixed,           \* PHONECODE_PAIR_CODE set?
+    Fixed,              \* model value: the WANDR_PAIR_CODE code
+    HasFixed,           \* WANDR_PAIR_CODE set?
     None,
     MaxActive,          \* MAX_ACTIVE_CODES
     FailIp, FailGlobal, \* FAILS_PER_IP_PER_MIN, FAILS_GLOBAL_PER_MIN
     MaxRestarts,
     FixHandoffRevoke,   \* revoke also drops handoff codes minted by the device
     FixDurableRevoke,   \* control revoke answers only after devices.json is written
-    FixOfflineRevoke,   \* offline `phonecode revoke` refuses while a daemon process is alive
+    FixOfflineRevoke,   \* offline `wandr revoke` refuses while a daemon process is alive
     FixCascade          \* revoking a device also revokes the devices paired through it
 
 VARIABLES
@@ -169,7 +169,7 @@ WriteDevices ==
 
 (* ---------------- codes --------------------------------------------------- *)
 
-(* `phonecode pair` (control) / Enter in the terminal: a fresh pairing code. *)
+(* `wandr pair` (control) / Enter in the terminal: a fresh pairing code. *)
 NewPairCode ==
     /\ phase = "up"
     /\ \E c \in Codes : Create(c, None)
@@ -293,7 +293,7 @@ DropHandoffs(R) ==
                                          THEN "gone" ELSE codeSt[c]]
     ELSE UNCHANGED <<queue, codeSt>>
 
-(* `phonecode revoke` -> POST /_control/revoke -> control.revoke (and        *)
+(* `wandr revoke` -> POST /_control/revoke -> control.revoke (and        *)
 (* /api/unpair): devices.revoke (the device and, with the cascade, its       *)
 (* descendants; JsonWriter.schedule) + registry.closeDevice for each, then   *)
 (* the CLI prints "Revoked".                                                 *)
@@ -352,7 +352,7 @@ AuthedOnlyPaired ==
     \A k \in Conns : conn[k] = "authed" => (cdev[k] \in mem /\ via[cdev[k]] /= None)
 
 (* Every device came from exactly one redemption; a non-fixed code never      *)
-(* yields two devices.  PHONECODE_PAIR_CODE (Fixed) is the explicit exception.*)
+(* yields two devices.  WANDR_PAIR_CODE (Fixed) is the explicit exception.*)
 SingleUse == \A c \in Codes : Cardinality({e \in minted : via[e] = c}) <= 1
 OnlyFixedReusable == \A e \in minted : via[e] /= None
 

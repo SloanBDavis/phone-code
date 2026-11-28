@@ -37,7 +37,7 @@ function NotificationsRow(): JSX.Element {
   const note = isDemo.value
     ? 'Not available in the demo.'
     : support === 'needs-install'
-      ? 'On iPhone, notifications work in the Home Screen app. Add phone-code to your Home Screen, open it from there, then turn this on.'
+      ? 'On iPhone, notifications work in the Home Screen app. Add wandr to your Home Screen, open it from there, then turn this on.'
       : support === 'needs-https'
         ? 'Notifications need an https address for this computer (for example Tailscale). This connection is plain http.'
         : support === 'unsupported'
@@ -45,7 +45,7 @@ function NotificationsRow(): JSX.Element {
           : support === 'denied'
             ? 'Notifications are blocked for this app. Allow them in Settings > Notifications.'
             : support === 'no-key'
-              ? 'This host does not offer notifications yet. Update phone-code on your computer.'
+              ? 'This host does not offer notifications yet. Update wandr on your computer.'
               : 'Get a notification when an agent finishes or needs your approval.';
   return (
     <>
@@ -83,7 +83,7 @@ function NotificationsRow(): JSX.Element {
 }
 
 /**
- * Cursor's desktop app: follow its chats here (phone-code's hook in Cursor's
+ * Cursor's desktop app: follow its chats here (wandr's hook in Cursor's
  * hooks.json) or stop. Shown when Cursor is on this computer.
  */
 function CursorSection({ connected }: { connected: boolean }): JSX.Element {
@@ -136,7 +136,7 @@ function CursorSection({ connected }: { connected: boolean }): JSX.Element {
       )}
       <p class="footnote">
         Your Cursor app chats show up here as you work: what you asked, its thinking, commands, edits and
-        answers. When Cursor finishes a turn, reply here and it continues that chat. phone-code adds a hook to
+        answers. When Cursor finishes a turn, reply here and it continues that chat. wandr adds a hook to
         Cursor (<code class="cmd">~/.cursor/hooks.json</code>) and keeps your other hooks.
       </p>
     </section>
@@ -153,7 +153,7 @@ function ago(ms: number): string {
   return fmt.format(-Math.round(s / 86_400), 'day');
 }
 
-/** The Mac app: the devices paired with phone-code on this Mac, each one revocable. */
+/** The Mac app: the devices paired with wandr on this Mac, each one revocable. */
 function DevicesSection(): JSX.Element | null {
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -268,7 +268,7 @@ function UpdatesSection(): JSX.Element | null {
             <Icon name="download" size={17} stroke={2} />
           </span>
           <span class="cell-main">
-            <span class="cell-title">PhoneCode {u.current}</span>
+            <span class="cell-title">Wandr {u.current}</span>
             <span class="cell-sub" data-testid="update-status">
               {status}
             </span>
@@ -342,7 +342,7 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
               <div class="cell static">
                 <span class="cell-main cell-title">System</span>
                 <span class="cell-value">
-                  {PLATFORM[h.platform] ?? h.platform} · phone-code {h.daemonVersion}
+                  {PLATFORM[h.platform] ?? h.platform} · wandr {h.daemonVersion}
                 </span>
               </div>
             )}
@@ -383,8 +383,8 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
             {!secure && (
               <p class="footnote fix" data-testid="connection-fix">
                 These need an https address for your computer. The simple way is Tailscale, free for personal
-                use: on your computer run <code class="cmd">npx phone-code setup</code>. It checks Tailscale
-                and tells you the one thing to do. Then pair this phone again from the new QR code.
+                use: on your computer run <code class="cmd">npx wandr setup</code>. It checks Tailscale and
+                tells you the one thing to do. Then pair this phone again from the new QR code.
               </p>
             )}
           </section>
@@ -545,7 +545,7 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
 
         <div class="about">
           <img src="/icons/icon.svg" width={40} height={40} alt="" />
-          <div class="about-name">phone-code {APP_VERSION}</div>
+          <div class="about-name">wandr {APP_VERSION}</div>
           <div class="about-sub">Free and open source under the MIT license.</div>
           <a href={SOURCE_URL} target="_blank" rel="noopener noreferrer" data-testid="settings-source">
             Source code

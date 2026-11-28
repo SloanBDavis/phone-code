@@ -55,11 +55,11 @@ export async function pairingBlock(pair: PairCode, showQr: boolean): Promise<str
 /** Shown instead of a QR code when no secure phone-reachable URL exists. */
 export function secureUrlHelp(port: number): string {
   return [
-    `  ${yellow('!')} No secure address your phone can reach, so phone-code only listens on this computer.`,
-    '    Get an https URL in one of three ways, then start phonecode again:',
+    `  ${yellow('!')} No secure address your phone can reach, so wandr only listens on this computer.`,
+    '    Get an https URL in one of three ways, then start wandr again:',
     `    1. Tailscale with HTTPS certificates enabled, private to your devices ${dim('(tailscale.com/kb/1153/enabling-https)')}`,
-    `    2. A public Cloudflare quick tunnel, if you accept a public address: ${bold('phonecode --tunnel')}`,
-    `    3. Your own HTTPS reverse proxy to localhost:${port}: ${bold('phonecode --url https://your.host')}`,
+    `    2. A public Cloudflare quick tunnel, if you accept a public address: ${bold('wandr --tunnel')}`,
+    `    3. Your own HTTPS reverse proxy to localhost:${port}: ${bold('wandr --url https://your.host')}`,
     dim('    (--insecure serves plain http to your network: anyone on it can read your session.)'),
   ].join('\n');
 }
@@ -78,7 +78,7 @@ export async function banner(
   help?: string,
 ): Promise<string> {
   const home = d.home.startsWith(homedir()) ? `~${d.home.slice(homedir().length)}` : d.home;
-  const lines = ['', `  ${bold('phone-code')} ${dim(`v${DAEMON_VERSION}`)}`, ''];
+  const lines = ['', `  ${bold('wandr')} ${dim(`v${DAEMON_VERSION}`)}`, ''];
   if (d.insecure) lines.push(INSECURE_WARNING, '');
   if (d.phoneReachable) {
     lines.push(await pairingBlock(d.pair, showQr));

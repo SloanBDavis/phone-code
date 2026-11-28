@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { DEFAULT_AGENT, type Attachment, type SessionInfo, type SlashCommand } from '@phone-code/protocol';
+import { DEFAULT_AGENT, type Attachment, type SessionInfo, type SlashCommand } from '@wandr/protocol';
 import { agentShortLabel, isCursorChat } from '../../lib/agents';
 import { client } from '../../lib/client';
 import { groupCommands, sessionCommands, SOURCE_LABEL } from '../../lib/commands';

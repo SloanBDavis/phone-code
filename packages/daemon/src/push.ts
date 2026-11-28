@@ -1,4 +1,4 @@
-import type { PushPayload, SessionInfo } from '@phone-code/protocol';
+import type { PushPayload, SessionInfo } from '@wandr/protocol';
 import type * as WebPush from 'web-push';
 import type { DeviceStore, PushSubscriptionRecord } from './auth/devices.ts';
 import { log } from './log.ts';
@@ -9,7 +9,7 @@ interface VapidKeys {
   privateKey: string; // base64url, 32 bytes
 }
 
-const SUBJECT = process.env['PHONECODE_VAPID_SUBJECT'] ?? 'mailto:phone-code@users.noreply.github.com';
+const SUBJECT = process.env['WANDR_VAPID_SUBJECT'] ?? 'mailto:wandr@users.noreply.github.com';
 const MIN_INTERVAL_MS = 5000;
 
 async function generateVapidKeys(): Promise<VapidKeys> {

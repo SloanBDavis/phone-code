@@ -17,7 +17,7 @@ import {
 
 const FAKE = join(REPO, 'e2e/fakes/fake-acp.mjs');
 // The Antigravity preset runs the same fake, for its preset-specific rules.
-test.use({ daemonOptions: { env: { PHONECODE_GEMINI_BIN: FAKE, PHONECODE_ANTIGRAVITY_BIN: FAKE } } });
+test.use({ daemonOptions: { env: { WANDR_GEMINI_BIN: FAKE, WANDR_ANTIGRAVITY_BIN: FAKE } } });
 
 test('streams an answer from Gemini CLI', async ({ phone }) => {
   await phone.testId('composer-harness').click();
@@ -83,10 +83,10 @@ test('edits go through the client and change the file; reads outside the folder 
   writeFileSync(file, '# Notes\n\nhello world\n');
   await send(phone, 'edit file');
   const perm = phone.testId('chat-item-permission').last();
-  await expect(perm.getByTestId('diff-view')).toContainText('hello phone-code');
+  await expect(perm.getByTestId('diff-view')).toContainText('hello wandr');
   await perm.getByTestId('permission-allow').click();
   await waitTurn(phone, 1);
-  expect(readFileSync(file, 'utf8')).toContain('hello phone-code');
+  expect(readFileSync(file, 'utf8')).toContain('hello wandr');
 
   await send(phone, 'read outside please');
   await waitTurn(phone, 2);
@@ -223,9 +223,7 @@ test('Antigravity: an executor error sent as a reply is an error, for that prese
   await expect(phone.testId('chat-item-notice')).toHaveCount(0);
 });
 
-test('bypass permissions for an agent with no such mode: phone-code allows what it asks', async ({
-  phone,
-}) => {
+test('bypass permissions for an agent with no such mode: wandr allows what it asks', async ({ phone }) => {
   await newChat(phone, 'antigravity');
   const perm = phone.testId('chat-item-permission');
   await send(phone, 'run tests');

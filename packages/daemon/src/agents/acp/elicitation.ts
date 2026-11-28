@@ -1,5 +1,5 @@
 /**
- * ACP form elicitation (`elicitation/create`, mode "form") <-> phone-code QuestionItem.
+ * ACP form elicitation (`elicitation/create`, mode "form") <-> wandr QuestionItem.
  *
  * Elicitation is not in the stable ACP v1 schema yet (it follows MCP's
  * elicitation: a flat JSON Schema `requestedSchema`, answered with
@@ -21,7 +21,7 @@
  * becomes that question's free-text answer rather than a question of its own.
  * Answers come back as the chosen labels joined by ", " (or free text).
  */
-import type { QuestionItem } from '@phone-code/protocol';
+import type { QuestionItem } from '@wandr/protocol';
 import { arr, isRec, num, oneLine, rec, str, type Rec } from '../shared/common.ts';
 
 interface Choice {

@@ -40,7 +40,7 @@ startNav();
 
 render(<App />, root);
 
-// Not inside the Mac app: its page comes from the phone-code on the same Mac, and a
+// Not inside the Mac app: its page comes from the wandr on the same Mac, and a
 // cached copy would show the old interface after the app updates.
 const inMacApp = document.documentElement.classList.contains('mac-app');
 if (inMacApp && 'serviceWorker' in navigator) {
@@ -61,7 +61,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator && !inMacApp) {
   );
 }
 
-// After phone-code is updated on the host, the chunks of the build this page
+// After wandr is updated on the host, the chunks of the build this page
 // came from are gone: reload once into the new build instead of breaking.
 addEventListener('vite:preloadError', (e) => {
   try {

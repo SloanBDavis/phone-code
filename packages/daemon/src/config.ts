@@ -14,10 +14,10 @@ export const SCREEN_WORKER_URL = Bun.isStandaloneExecutable
   ? './screen-worker.ts'
   : new URL('./screen-worker.ts', import.meta.url).href;
 
-/** State directory: `~/.phonecode`, overridable with `PHONECODE_HOME`. */
+/** State directory: `~/.wandr`, overridable with `WANDR_HOME`. */
 export function stateDir(): string {
-  const fromEnv = process.env['PHONECODE_HOME'];
-  return fromEnv !== undefined && fromEnv !== '' ? fromEnv : join(homedir(), '.phonecode');
+  const fromEnv = process.env['WANDR_HOME'];
+  return fromEnv !== undefined && fromEnv !== '' ? fromEnv : join(homedir(), '.wandr');
 }
 
 export interface StatePaths {

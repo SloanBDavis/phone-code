@@ -22,7 +22,7 @@ import type {
   ResumableSession,
   SessionStatus,
   SlashCommand,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 
 /**
  * What an adapter receives for each thing the user attached. Images were
@@ -125,8 +125,8 @@ export interface AgentAdapter {
   /** 'native' when omitted. */
   impl?: AgentImpl;
   /**
-   * Its chats start outside phone-code (Cursor's app, followed through hooks):
-   * not offered for new chats, never started by phone-code.
+   * Its chats start outside wandr (Cursor's app, followed through hooks):
+   * not offered for new chats, never started by wandr.
    */
   external?: boolean;
   /** Where an ACP agent's entry comes from. */
@@ -165,8 +165,8 @@ export interface AgentAdapter {
 
 /**
  * Adapters are looked up through this registry, by agent id, in the order the
- * phone lists them (agents/index.ts builds it). `PHONECODE_CLAUDE_BIN` and
- * `PHONECODE_CODEX_BIN` override the native binaries (the e2e suite points
+ * phone lists them (agents/index.ts builds it). `WANDR_CLAUDE_BIN` and
+ * `WANDR_CODEX_BIN` override the native binaries (the e2e suite points
  * them at scripted fake agents); see acp/config.ts for the ACP agents.
  */
 export type AdapterRegistry = Partial<Record<AgentId, AgentAdapter>>;

@@ -1,5 +1,5 @@
 /**
- * The Mac app's window is this web app in a web view (apple/PhoneCode/Mac/WebShell.swift):
+ * The Mac app's window is this web app in a web view (apple/Wandr/Mac/WebShell.swift):
  * a desktop-sized page marked `html.mac-app`, with the pairing handed in by the app.
  * These tests are that page in a browser of the same size.
  */
@@ -154,7 +154,7 @@ test('the sidebar resizes by its edge, the computer opens as a dialog, the conte
 });
 
 /** The app's message handler (WebShell.swift), as far as the page sees it: what the page posts, kept on <html>. */
-const SHELL_HANDLER = `window.webkit = { messageHandlers: { phonecode: { postMessage: function (m) {
+const SHELL_HANDLER = `window.webkit = { messageHandlers: { wandr: { postMessage: function (m) {
   var el = document.documentElement;
   el.dataset.shellMessages = (el.dataset.shellMessages || '') + JSON.stringify(m) + ';';
 } } } };`;
@@ -188,16 +188,16 @@ test('pairing a phone: a button in the sidebar and in "This computer" asks the a
   await expect(phone.testId('paired-devices')).toHaveCount(0);
 });
 
-/** The app's message handler as 0.5.4 has it: it answers (devices, updates), from a Mac running phone-code. */
+/** The app's message handler as 0.5.4 has it: it answers (devices, updates), from a Mac running wandr. */
 const SHELL_ANSWERS = `(function () {
-  window.__phonecodeShell = 'mac';
-  window.__phonecodeLocal = true;
+  window.__wandrShell = 'mac';
+  window.__wandrLocal = true;
   var devices = [
-    { id: 'mac', name: 'PhoneCode on this Mac', lastSeenAt: Date.now(), createdAt: 0, current: true },
+    { id: 'mac', name: 'Wandr on this Mac', lastSeenAt: Date.now(), createdAt: 0, current: true },
     { id: 'ph1', name: 'iPhone 17', lastSeenAt: Date.now() - 3600e3, createdAt: 0, current: false },
   ];
   var update = { current: '0.5.4', selfUpdating: true, state: 'idle' };
-  window.webkit = { messageHandlers: { phonecode: { postMessage: function (m) {
+  window.webkit = { messageHandlers: { wandr: { postMessage: function (m) {
     var el = document.documentElement;
     el.dataset.shellMessages = (el.dataset.shellMessages || '') + m.type + ';';
     if (m.type === 'devices') return Promise.resolve(devices);
@@ -227,10 +227,10 @@ test("⌘, opens Settings: this computer first, then the phones paired with this
   await expect(sheet.locator('.sheet-head h2')).toHaveText('Settings');
   // This computer comes first.
   await expect(sheet.locator('.host-cell')).toBeVisible();
-  // The devices paired with phone-code on this Mac; this app's own has no Revoke.
+  // The devices paired with wandr on this Mac; this app's own has no Revoke.
   const rows = phone.testId('device-row');
   await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText('PhoneCode on this Mac (this app)');
+  await expect(rows.nth(0)).toContainText('Wandr on this Mac (this app)');
   await expect(rows.nth(0).getByTestId('device-revoke')).toHaveCount(0);
   await expect(rows.nth(1)).toContainText('iPhone 17');
   await expect(rows.nth(1)).toContainText('Last seen 1 hour ago');

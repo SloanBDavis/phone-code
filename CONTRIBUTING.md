@@ -16,24 +16,24 @@ bun install
 
 ## Layout
 
-| Path                | What                                                                                                   |
-| ------------------- | ------------------------------------------------------------------------------------------------------ |
-| `packages/daemon`   | The `phonecode` CLI and daemon (Bun). `src/cli.ts` is the entry point. Agents: `src/agents/README.md`. |
-| `packages/web`      | The phone app (Preact, Vite). `TESTIDS.md` lists the `data-testid` hooks the e2e suite relies on.      |
-| `packages/protocol` | WebSocket protocol types shared by both.                                                               |
-| `e2e`               | Playwright suite against the real daemon, with fake `claude` / `codex` binaries in `e2e/fakes`.        |
-| `formal`            | TLA+ specs, checked by `formal/check.sh`.                                                              |
-| `scripts`           | Release build, npm launcher, screenshots, protocol doc generator, binary smoke test.                   |
-| `docs`              | Protocol reference and README screenshots.                                                             |
+| Path                | What                                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| `packages/daemon`   | The `wandr` CLI and daemon (Bun). `src/cli.ts` is the entry point. Agents: `src/agents/README.md`. |
+| `packages/web`      | The phone app (Preact, Vite). `TESTIDS.md` lists the `data-testid` hooks the e2e suite relies on.  |
+| `packages/protocol` | WebSocket protocol types shared by both.                                                           |
+| `e2e`               | Playwright suite against the real daemon, with fake `claude` / `codex` binaries in `e2e/fakes`.    |
+| `formal`            | TLA+ specs, checked by `formal/check.sh`.                                                          |
+| `scripts`           | Release build, npm launcher, screenshots, protocol doc generator, binary smoke test.               |
+| `docs`              | Protocol reference and README screenshots.                                                         |
 
 ## Day to day
 
 ```sh
 bun run dev                              # daemon from source (port 7777)
-bun run --filter @phone-code/web build   # rebuild the app the daemon serves
-bun run --filter @phone-code/web dev     # Vite dev server; use /?demo=1
-PHONECODE_ECHO_AGENT=1 bun run dev       # fake agent instead of claude/codex
-PHONECODE_HOME=/tmp/pc bun run dev       # throwaway state directory
+bun run --filter @wandr/web build   # rebuild the app the daemon serves
+bun run --filter @wandr/web dev     # Vite dev server; use /?demo=1
+WANDR_ECHO_AGENT=1 bun run dev       # fake agent instead of claude/codex
+WANDR_HOME=/tmp/pc bun run dev       # throwaway state directory
 ```
 
 Without Tailscale the daemon only listens on this computer; open the URL it prints in a desktop browser (with mobile emulation in the dev tools), or use the demo.
@@ -75,15 +75,15 @@ Maintainers only.
 1. Bump `version` in `packages/daemon/package.json` and commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 3. The [release workflow](.github/workflows/release.yml) cross-compiles all four targets (`bun run release`), smoke-tests each on a native runner (install script, macOS code signature, pairing and a terminal round trip), then creates the GitHub release with the tarballs and `SHA256SUMS`. It fails if the tag does not match the package version.
-4. Publish to npm by hand from the `npm-packages` artifact of that workflow run (or a local `bun run release`). Platform packages first, the launcher last, so `phone-code` never points at versions that do not exist yet:
+4. Publish to npm by hand from the `npm-packages` artifact of that workflow run (or a local `bun run release`). Platform packages first, the launcher last, so `wandr` never points at versions that do not exist yet:
 
    ```sh
-   for f in phone-code-darwin-arm64 phone-code-darwin-x64 phone-code-linux-arm64 phone-code-linux-x64; do
+   for f in wandr-darwin-arm64 wandr-darwin-x64 wandr-linux-arm64 wandr-linux-x64; do
      npm publish --access public "$f-0.2.0.tgz"
    done
-   npm publish phone-code-0.2.0.tgz
+   npm publish wandr-0.2.0.tgz
    ```
 
-   The platform packages are scoped (`@phone-code/<os>-<arch>`), so the publishing account needs the `phone-code` npm organization. The launcher (`phone-code`) lists all four as optional dependencies; npm installs only the one matching the user's OS and CPU, the same scheme esbuild and Biome use.
+   The platform packages are scoped (`@wandr/<os>-<arch>`), so the publishing account needs the `wandr` npm organization. The launcher (`wandr`) lists all four as optional dependencies; npm installs only the one matching the user's OS and CPU, the same scheme esbuild and Biome use.
 
-`bun run release` locally produces the same `release/` directory (git-ignored): `phonecode-<os>-<arch>.tar.gz`, `SHA256SUMS`, and `npm/` with the package directories and their `npm pack` tarballs. `bun scripts/smoke-binary.ts <path to phonecode>` checks a binary end to end.
+`bun run release` locally produces the same `release/` directory (git-ignored): `wandr-<os>-<arch>.tar.gz`, `SHA256SUMS`, and `npm/` with the package directories and their `npm pack` tarballs. `bun scripts/smoke-binary.ts <path to wandr>` checks a binary end to end.

@@ -39,7 +39,7 @@ concurrency:
 
 env:
   CI: 'true'
-  PHONECODE_PAIR_CODE: UITEST-PAIR-01
+  WANDR_PAIR_CODE: UITEST-PAIR-01
   DAEMON_PORT: '7777'
 
 jobs:
@@ -62,7 +62,7 @@ jobs:
           fi
           swift --version
       - name: Core end-to-end tests
-        working-directory: apple/PhoneCodeCore
+        working-directory: apple/WandrCore
         run: |
           set -o pipefail
           swift test 2>&1 | tee ../../core-linux.log
@@ -85,7 +85,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: xcodebuild -version && swift --version
       - name: Core end-to-end tests
-        working-directory: apple/PhoneCodeCore
+        working-directory: apple/WandrCore
         run: |
           set -o pipefail
           swift test 2>&1 | tee ../../core-macos.log
@@ -113,7 +113,7 @@ jobs:
           path: DerivedData/mac-release
           key: mac-app-${{ runner.os }}-${{ hashFiles('apple/**', 'packages/**', 'bun.lock') }}
           restore-keys: mac-app-${{ runner.os }}-
-      - name: Build and zip PhoneCode.app
+      - name: Build and zip Wandr.app
         run: |
           status=0
           apple/scripts/package-mac.sh "$PWD/release-app" > package-mac.log 2>&1 || status=$?
@@ -122,24 +122,24 @@ jobs:
           exit $status
       - name: Install with install.sh --app
         run: |
-          PHONECODE_BASE_URL="file://$PWD/release-app" PHONECODE_APP_DIR="$RUNNER_TEMP/Applications" sh install.sh --app
-          "$RUNNER_TEMP/Applications/PhoneCode.app/Contents/Helpers/phonecode" --version
+          WANDR_BASE_URL="file://$PWD/release-app" WANDR_APP_DIR="$RUNNER_TEMP/Applications" sh install.sh --app
+          "$RUNNER_TEMP/Applications/Wandr.app/Contents/Helpers/wandr" --version
       # As the app updates itself: the installer says when the download is ready,
       # waits for the app (here a stand-in process) to quit, then swaps the bundle.
       - name: Update the way the app does
         run: |
           sleep 4 &
-          PHONECODE_BASE_URL="file://$PWD/release-app" PHONECODE_APP_DIR="$RUNNER_TEMP/Applications" \
-            PHONECODE_WAIT_PID=$! PHONECODE_READY_FILE="$RUNNER_TEMP/update-ready" PHONECODE_QUIET=1 \
+          WANDR_BASE_URL="file://$PWD/release-app" WANDR_APP_DIR="$RUNNER_TEMP/Applications" \
+            WANDR_WAIT_PID=$! WANDR_READY_FILE="$RUNNER_TEMP/update-ready" WANDR_QUIET=1 \
             sh install.sh --app
           test -f "$RUNNER_TEMP/update-ready"
-          "$RUNNER_TEMP/Applications/PhoneCode.app/Contents/Helpers/phonecode" --version
+          "$RUNNER_TEMP/Applications/Wandr.app/Contents/Helpers/wandr" --version
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: mac-app
           path: |
-            release-app/PhoneCode-mac.zip
+            release-app/Wandr-mac.zip
             package-mac.log
 
   app:
@@ -178,10 +178,10 @@ jobs:
           curl -sSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.48.0/xcodegen.zip
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
           "$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" generate --spec apple/project.yml
-          git diff --stat --exit-code -- apple/PhoneCode.xcodeproj || {
-            echo "::warning::apple/PhoneCode.xcodeproj differs from what apple/project.yml generates"
-            git diff -- apple/PhoneCode.xcodeproj | head -200
-            git checkout -- apple/PhoneCode.xcodeproj
+          git diff --stat --exit-code -- apple/Wandr.xcodeproj || {
+            echo "::warning::apple/Wandr.xcodeproj differs from what apple/project.yml generates"
+            git diff -- apple/Wandr.xcodeproj | head -200
+            git checkout -- apple/Wandr.xcodeproj
             exit 1
           }
 
@@ -199,7 +199,7 @@ jobs:
             echo "signing=CODE_SIGNING_ALLOWED=NO" >> "$GITHUB_OUTPUT"
           else
             echo "destination=platform=macOS" >> "$GITHUB_OUTPUT"
-            echo "signing=CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO PC_BUNDLE_ID_PREFIX=dev.phonecode.ci" >> "$GITHUB_OUTPUT"
+            echo "signing=CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO PC_BUNDLE_ID_PREFIX=dev.wandr.ci" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build app and UI tests
@@ -207,7 +207,7 @@ jobs:
         run: |
           status=0
           xcodebuild build-for-testing \
-            -project apple/PhoneCode.xcodeproj -scheme PhoneCode \
+            -project apple/Wandr.xcodeproj -scheme Wandr \
             -destination "${{ steps.dest.outputs.destination }}" \
             -derivedDataPath DerivedData \
             -skipPackagePluginValidation -skipMacroValidation \
@@ -225,9 +225,9 @@ jobs:
           echo '# project' > "$ROOT/home/project/README.md"
           FAKES="$GITHUB_WORKSPACE/e2e/fakes"
           ( cd "$ROOT/home" && \
-            HOME="$ROOT/home" SHELL=/bin/bash PHONECODE_HOME="$ROOT/state" PHONECODE_JSON=1 \
-            PHONECODE_CLAUDE_BIN="$FAKES/fake-claude.mjs" PHONECODE_CODEX_BIN="$FAKES/fake-codex.mjs" \
-            PHONECODE_GEMINI_BIN="$FAKES/fake-acp.mjs" PHONECODE_ANTIGRAVITY_BIN="$FAKES/fake-acp.mjs" CLAUDE_CONFIG_DIR="$ROOT/home/.claude" \
+            HOME="$ROOT/home" SHELL=/bin/bash WANDR_HOME="$ROOT/state" WANDR_JSON=1 \
+            WANDR_CLAUDE_BIN="$FAKES/fake-claude.mjs" WANDR_CODEX_BIN="$FAKES/fake-codex.mjs" \
+            WANDR_GEMINI_BIN="$FAKES/fake-acp.mjs" WANDR_ANTIGRAVITY_BIN="$FAKES/fake-acp.mjs" CLAUDE_CONFIG_DIR="$ROOT/home/.claude" \
             CODEX_HOME="$ROOT/home/.codex" FAKE_ACP_HOME="$ROOT/fake-acp" FAKE_SPEED=2 \
             nohup bun "$GITHUB_WORKSPACE/packages/daemon/src/cli.ts" --local --port "$DAEMON_PORT" \
               > "$GITHUB_WORKSPACE/daemon-${{ matrix.platform }}.log" 2>&1 & )
@@ -245,12 +245,12 @@ jobs:
           status=0
           # A test that fails is run once more: the runners are slow enough to time out a wait now and then.
           only=""
-          for t in $ONLY_TESTS; do only="$only -only-testing:PhoneCodeUITests/PhoneCodeUITests/$t"; done
+          for t in $ONLY_TESTS; do only="$only -only-testing:WandrUITests/WandrUITests/$t"; done
           TEST_RUNNER_PC_UITEST_DAEMON="http://127.0.0.1:$DAEMON_PORT" \
-          TEST_RUNNER_PC_UITEST_CODE="$PHONECODE_PAIR_CODE" \
+          TEST_RUNNER_PC_UITEST_CODE="$WANDR_PAIR_CODE" \
           TEST_RUNNER_PC_UITEST_HOME="$RUNNER_TEMP/pc/state" \
           xcodebuild test-without-building \
-            -project apple/PhoneCode.xcodeproj -scheme PhoneCode \
+            -project apple/Wandr.xcodeproj -scheme Wandr \
             -destination "${{ steps.dest.outputs.destination }}" \
             -derivedDataPath DerivedData \
             -resultBundlePath "uitests-${{ matrix.platform }}.xcresult" \
@@ -261,7 +261,7 @@ jobs:
           grep -E 'Test Case|error:|failed|passed|\*\*|PCDIAG' uitests-${{ matrix.platform }}.log | head -600 || true
           exit $status
 
-      # The Mac app: the script a developer runs on their own Mac (build, phone-code with the
+      # The Mac app: the script a developer runs on their own Mac (build, wandr with the
       # fake agents, the tests, the screenshots under their names).
       - name: Mac UI tests
         if: matrix.platform == 'macos'

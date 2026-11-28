@@ -1,7 +1,7 @@
 /** Small helpers shared by the agent adapters. Everything here is defensive: agent output is untrusted JSON. */
 import path from 'node:path';
 import os from 'node:os';
-import type { ChatItem, EffortOption, QuestionItem, SessionStatus } from '@phone-code/protocol';
+import type { ChatItem, EffortOption, QuestionItem, SessionStatus } from '@wandr/protocol';
 import type { AgentEvents } from '../types.ts';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };

@@ -11,9 +11,9 @@ import { REPO } from './daemon.ts';
  */
 export default function globalSetup(): () => void {
   if (process.env['E2E_SKIP_BUILD'] !== '1') {
-    execFileSync('bun', ['run', '--filter', '@phone-code/web', 'build'], { cwd: REPO, stdio: 'pipe' });
+    execFileSync('bun', ['run', '--filter', '@wandr/web', 'build'], { cwd: REPO, stdio: 'pipe' });
   }
-  const dir = mkdtempSync(join(tmpdir(), 'phonecode-e2e-web-'));
+  const dir = mkdtempSync(join(tmpdir(), 'wandr-e2e-web-'));
   cpSync(join(REPO, 'packages/web/dist'), dir, { recursive: true });
   process.env['E2E_WEB_DIR'] = dir;
   return () => rmSync(dir, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves every lemma of formal/tamarin/PhoneCode.spthy in every deployment
+# Proves every lemma of formal/tamarin/Wandr.spthy in every deployment
 # variant with the Tamarin prover, and compares each result with the
 # expectation below. Exits non-zero on any unexpected result or timeout.
 #
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-THEORY="$HERE/PhoneCode.spthy"
+THEORY="$HERE/Wandr.spthy"
 TOOLS="$HERE/../.tools"
 TAMARIN_VERSION="1.12.0"
 MAUDE_VERSION="3.5.1"
@@ -121,7 +121,7 @@ setup_tools
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH TAMARIN LEMMA_TIMEOUT THEORY TAMARIN_HEAP
 echo "$("$TAMARIN" --version 2>/dev/null | grep -m1 -o 'tamarin-prover [0-9.]*'), maude $(maude --version)"
 
-OUT="${TAMARIN_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/phonecode-tamarin.XXXXXX")}"
+OUT="${TAMARIN_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/wandr-tamarin.XXXXXX")}"
 mkdir -p "$OUT"
 [[ -z "${TAMARIN_OUT:-}" ]] && trap 'rm -rf "$OUT"' EXIT
 

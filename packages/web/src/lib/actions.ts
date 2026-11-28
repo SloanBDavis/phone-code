@@ -1,4 +1,4 @@
-import type { SessionInfo } from '@phone-code/protocol';
+import type { SessionInfo } from '@wandr/protocol';
 import { alertDialog, toast } from '../ui/overlay';
 import { client } from './client';
 import { closeSession, openChat } from './nav';
@@ -67,7 +67,7 @@ export async function archiveSession(s: SessionInfo, archived = true): Promise<v
     await client.rpc({ t: 'session.archive', sessionId: s.id, archived });
   } catch {
     setArchivedLocally(s.id, !archived);
-    toast('Archiving needs a newer phone-code on your computer', 'warn');
+    toast('Archiving needs a newer wandr on your computer', 'warn');
   }
 }
 

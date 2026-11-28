@@ -2,11 +2,11 @@
 /**
  * Build the release artifacts into release/:
  *
- *   release/phonecode-<os>-<arch>.tar.gz   one per target: phonecode, LICENSE, README.md
+ *   release/wandr-<os>-<arch>.tar.gz       one per target: wandr, LICENSE, README.md
  *   release/SHA256SUMS                      sha256 of every tarball (sha256sum -c format)
  *   release/npm/                            npm packages, ready for `npm publish`:
- *     phone-code/                           launcher (bin: phone-code, phonecode)
- *     <os>-<arch>/                          @phone-code/<os>-<arch>, one binary each
+ *     wandr/                               launcher (bin: wandr)
+ *     <os>-<arch>/                          @wandr/<os>-<arch>, one binary each
  *     *.tgz                                 `npm pack` output of each, when npm is on PATH
  *
  * Every binary embeds the minified web app (packages/web/dist) and the screen
@@ -70,25 +70,25 @@ if (tag?.startsWith('v') === true && tag.slice(1) !== version) {
   process.exit(1);
 }
 
-const repository = { type: 'git', url: 'git+https://github.com/SloanBDavis/phone-code.git' };
+const repository = { type: 'git', url: 'git+https://github.com/SloanBDavis/wandr.git' };
 const common = {
   version,
   license: 'MIT',
   repository,
-  homepage: 'https://github.com/SloanBDavis/phone-code#readme',
+  homepage: 'https://github.com/SloanBDavis/wandr#readme',
 };
 
 await rm(out, { recursive: true, force: true });
 await mkdir(join(out, 'npm'), { recursive: true });
 
-if (!has('skip-web')) await run(['bun', 'run', '--filter', '@phone-code/web', 'build']);
+if (!has('skip-web')) await run(['bun', 'run', '--filter', '@wandr/web', 'build']);
 
 const sums: string[] = [];
 const stage = join(out, 'stage');
 for (const t of targets) {
-  const dir = join(stage, `phonecode-${t.name}`);
+  const dir = join(stage, `wandr-${t.name}`);
   await mkdir(dir, { recursive: true });
-  const binary = join(dir, 'phonecode');
+  const binary = join(dir, 'wandr');
   await run([
     'bun',
     join('packages', 'daemon', 'scripts', 'build.ts'),
@@ -98,31 +98,31 @@ for (const t of targets) {
   await copyFile(join(root, 'LICENSE'), join(dir, 'LICENSE'));
   await copyFile(join(root, 'README.md'), join(dir, 'README.md'));
 
-  const tarball = `phonecode-${t.name}.tar.gz`;
+  const tarball = `wandr-${t.name}.tar.gz`;
   // GNU tar (the release runs on Linux): record root as the owner, not the CI user.
   const owner = process.platform === 'linux' ? ['--owner=0', '--group=0', '--numeric-owner'] : [];
-  await run(['tar', ...owner, '-czf', join(out, tarball), '-C', stage, `phonecode-${t.name}`], root);
+  await run(['tar', ...owner, '-czf', join(out, tarball), '-C', stage, `wandr-${t.name}`], root);
   const hash = new Bun.CryptoHasher('sha256')
     .update(await Bun.file(join(out, tarball)).bytes())
     .digest('hex');
   sums.push(`${hash}  ${tarball}`);
 
-  // npm platform package: @phone-code/<os>-<arch>
+  // npm platform package: @wandr/<os>-<arch>
   const npmDir = join(out, 'npm', t.name);
   await mkdir(join(npmDir, 'bin'), { recursive: true });
-  await copyFile(binary, join(npmDir, 'bin', 'phonecode'));
-  await chmod(join(npmDir, 'bin', 'phonecode'), 0o755);
+  await copyFile(binary, join(npmDir, 'bin', 'wandr'));
+  await chmod(join(npmDir, 'bin', 'wandr'), 0o755);
   await copyFile(join(root, 'LICENSE'), join(npmDir, 'LICENSE'));
   await writeFile(
     join(npmDir, 'package.json'),
     `${JSON.stringify(
       {
-        name: `@phone-code/${t.name}`,
+        name: `@wandr/${t.name}`,
         ...common,
-        description: `The ${t.os} ${t.cpu} phonecode binary. Install phone-code instead.`,
+        description: `The ${t.os} ${t.cpu} wandr binary. Install the wandr package instead.`,
         os: [t.os],
         cpu: [t.cpu],
-        files: ['bin/phonecode'],
+        files: ['bin/wandr'],
         preferUnplugged: true,
       },
       null,
@@ -131,32 +131,32 @@ for (const t of targets) {
   );
   await writeFile(
     join(npmDir, 'README.md'),
-    `# @phone-code/${t.name}\n\nThe ${t.os} ${t.cpu} binary for [phone-code](https://github.com/SloanBDavis/phone-code). Do not install this directly: \`npx phone-code\` or \`bunx phone-code\` picks the right one.\n`,
+    `# @wandr/${t.name}\n\nThe ${t.os} ${t.cpu} binary for [wandr](https://github.com/SloanBDavis/wandr). Do not install this directly: \`npx wandr\` or \`bunx wandr\` picks the right one.\n`,
   );
 }
 await rm(stage, { recursive: true, force: true });
 await writeFile(join(out, 'SHA256SUMS'), `${sums.join('\n')}\n`);
 
-// npm launcher: phone-code
-const launcherDir = join(out, 'npm', 'phone-code');
+// npm launcher: wandr
+const launcherDir = join(out, 'npm', 'wandr');
 await mkdir(join(launcherDir, 'bin'), { recursive: true });
-await copyFile(join(root, 'scripts', 'npm', 'launcher.cjs'), join(launcherDir, 'bin', 'phonecode.cjs'));
-await chmod(join(launcherDir, 'bin', 'phonecode.cjs'), 0o755);
+await copyFile(join(root, 'scripts', 'npm', 'launcher.cjs'), join(launcherDir, 'bin', 'wandr.cjs'));
+await chmod(join(launcherDir, 'bin', 'wandr.cjs'), 0o755);
 await copyFile(join(root, 'LICENSE'), join(launcherDir, 'LICENSE'));
 await copyFile(join(root, 'README.md'), join(launcherDir, 'README.md'));
 await writeFile(
   join(launcherDir, 'package.json'),
   `${JSON.stringify(
     {
-      name: 'phone-code',
+      name: 'wandr',
       ...common,
       description,
       keywords: ['claude-code', 'codex', 'terminal', 'mobile', 'pwa', 'remote'],
-      bin: { 'phone-code': 'bin/phonecode.cjs', phonecode: 'bin/phonecode.cjs' },
-      files: ['bin/phonecode.cjs'],
+      bin: { wandr: 'bin/wandr.cjs' },
+      files: ['bin/wandr.cjs'],
       engines: { node: '>=18' },
       // Every target, even when --targets built fewer: the launcher must list them all.
-      optionalDependencies: Object.fromEntries(ALL.map((t) => [`@phone-code/${t.name}`, version])),
+      optionalDependencies: Object.fromEntries(ALL.map((t) => [`@wandr/${t.name}`, version])),
     },
     null,
     2,
@@ -164,10 +164,10 @@ await writeFile(
 );
 
 if (!has('no-pack') && Bun.which('npm') !== null) {
-  for (const dir of [...targets.map((t) => t.name), 'phone-code']) {
+  for (const dir of [...targets.map((t) => t.name), 'wandr']) {
     await run(['npm', 'pack', '--silent', '--pack-destination', join(out, 'npm')], join(out, 'npm', dir));
   }
 }
 
-console.log(`\nrelease/ for phonecode v${version}:`);
+console.log(`\nrelease/ for wandr v${version}:`);
 for (const line of sums) console.log(`  ${line}`);

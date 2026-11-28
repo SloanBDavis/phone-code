@@ -11,7 +11,7 @@ import type {
   PermissionDecision,
   PermissionMode,
   SessionKind,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 import { isRecord, parseJson } from './util/guards.ts';
 
 class Invalid extends Error {}

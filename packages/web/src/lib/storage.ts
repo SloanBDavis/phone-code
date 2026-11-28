@@ -1,5 +1,5 @@
 import { effect, signal } from '@preact/signals';
-import type { PairResponse } from '@phone-code/protocol';
+import type { PairResponse } from '@wandr/protocol';
 import { isRecord, isString, isStringArray, parseJson } from './guards';
 
 /** localStorage that never throws (private mode, quota, blocked storage), validated on read. */

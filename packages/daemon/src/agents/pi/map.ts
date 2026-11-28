@@ -12,7 +12,7 @@
  *
  * Any other tool (an extension's, an MCP server's) is shown by its name and arguments.
  */
-import type { ToolDetail, ToolItem, ToolStatus } from '@phone-code/protocol';
+import type { ToolDetail, ToolItem, ToolStatus } from '@wandr/protocol';
 import { arr, displayPath, oneLine, rec, str, truncateOutput, type Rec } from '../shared/common.ts';
 import { countPatch, unifiedDiff } from '../shared/diff.ts';
 

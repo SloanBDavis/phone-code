@@ -2,9 +2,9 @@
  * Cursor's desktop app, followed through its agent hooks.
  *
  * Cursor has no API into its app's chats, but it runs hooks (~/.cursor/hooks.json)
- * at each step of an agent turn. phone-code installs a small script as those hooks
+ * at each step of an agent turn. wandr installs a small script as those hooks
  * (cursor/hooks.ts); the script posts every event here (`/_control/cursor/<event>`).
- * Each Cursor conversation becomes a phone-code chat (agent "cursor-app",
+ * Each Cursor conversation becomes a wandr chat (agent "cursor-app",
  * keyed by Cursor's conversation_id):
  *
  *   beforeSubmitPrompt -> UserItem          afterAgentResponse -> TextItem
@@ -22,7 +22,7 @@
  * Once let go, the chat is `idle` and takes no message until the next turn.
  */
 import { homedir } from 'node:os';
-import type { ChatItem, ToolItem } from '@phone-code/protocol';
+import type { ChatItem, ToolItem } from '@wandr/protocol';
 import { log } from '../../log.ts';
 import type { SessionManager } from '../../sessions/manager.ts';
 import { ChatSession } from '../../sessions/chat.ts';
@@ -84,9 +84,9 @@ export class CursorBridge {
   private readonly hasDevices: () => boolean;
 
   constructor(opts: CursorBridgeOptions = {}) {
-    this.holdMs = opts.holdMs ?? envMs('PHONECODE_CURSOR_HOLD_MS') ?? DEFAULT_HOLD_MS;
-    this.awayMs = opts.awayMs ?? envMs('PHONECODE_CURSOR_AWAY_MS') ?? DEFAULT_AWAY_MS;
-    this.pollMs = opts.pollMs ?? envMs('PHONECODE_CURSOR_POLL_MS') ?? DEFAULT_POLL_MS;
+    this.holdMs = opts.holdMs ?? envMs('WANDR_CURSOR_HOLD_MS') ?? DEFAULT_HOLD_MS;
+    this.awayMs = opts.awayMs ?? envMs('WANDR_CURSOR_AWAY_MS') ?? DEFAULT_AWAY_MS;
+    this.pollMs = opts.pollMs ?? envMs('WANDR_CURSOR_POLL_MS') ?? DEFAULT_POLL_MS;
     this.idleMs = opts.idleMs ?? computerIdleMs;
     this.hasDevices = opts.hasDevices ?? (() => false);
   }
@@ -131,7 +131,7 @@ export class CursorBridge {
     return {
       send: async (text) => this.reply(id, text),
       interrupt: async () => {
-        this.notice(id, 'info', 'Stop it in the Cursor app: phone-code can only follow and reply.');
+        this.notice(id, 'info', 'Stop it in the Cursor app: wandr can only follow and reply.');
       },
       resolvePermission: () => {},
       answerQuestion: () => {},
@@ -323,7 +323,7 @@ export class CursorBridge {
     return undefined;
   }
 
-  /** The phone-code chat for a Cursor conversation, created on its first event. */
+  /** The wandr chat for a Cursor conversation, created on its first event. */
   private async ensureSession(id: string, input: Rec): Promise<void> {
     const c = this.conv(id);
     if (c.events !== undefined || this.manager === undefined) return;

@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
- * phonecode CLI.
+ * wandr CLI.
  *
- *   phonecode [--port 7777] [--url https://…] [--tunnel] [--local] [--insecure [--host addr]] [--no-qr]
- *   phonecode pair | devices | revoke <id>
+ *   wandr [--port 7777] [--url https://…] [--tunnel] [--local] [--insecure [--host addr]] [--no-qr]
+ *   wandr pair | devices | revoke <id>
  *
  * Security: the daemon refuses unencrypted transport by default. It binds
  * 127.0.0.1 and only advertises an https URL (tailscale serve, an opt-in
@@ -17,23 +17,24 @@ import { banner, bold, dim, pairingBlock, secureUrlHelp } from './banner.ts';
 import { DAEMON_VERSION, DEFAULT_PORT, envFlag, stateDir, statePaths } from './config.ts';
 import { ControlClient, liveDaemonPid } from './control-client.ts';
 import { startDaemon, type DaemonOptions } from './daemon.ts';
+import { moveLegacyHome } from './legacy.ts';
 import { log } from './log.ts';
 import { isLoopbackHost, isLoopbackUrl, isSecureUrl } from './net/transport.ts';
 import { runSetup, setupHelp } from './setup.ts';
 import { offerUpdate, restart, updateCommand } from './update.ts';
 
-const HELP = `${bold('phonecode')} ${dim(`v${DAEMON_VERSION}`)}: your terminal, Claude Code and Codex on your phone
+const HELP = `${bold('wandr')} ${dim(`v${DAEMON_VERSION}`)}: your terminal, Claude Code and Codex on your phone
 
 Usage
-  phonecode [options]        start the daemon and show a pairing QR code
-  phonecode setup            check what your phone needs to reach this computer (Tailscale or not)
-  phonecode pair             show a fresh pairing QR code (daemon must be running)
-  phonecode devices          list paired devices
-  phonecode revoke <id>      revoke a paired device (id or unique prefix)
-  phonecode cursor connect   follow your Cursor app chats on your phone and reply when a turn ends
-  phonecode cursor disconnect
-                             remove phone-code's hooks from Cursor (keeps your other hooks)
-  phonecode update           install the latest version (phonecode also offers it at startup)
+  wandr [options]        start the daemon and show a pairing QR code
+  wandr setup            check what your phone needs to reach this computer (Tailscale or not)
+  wandr pair             show a fresh pairing QR code (daemon must be running)
+  wandr devices          list paired devices
+  wandr revoke <id>      revoke a paired device (id or unique prefix)
+  wandr cursor connect   follow your Cursor app chats on your phone and reply when a turn ends
+  wandr cursor disconnect
+                             remove wandr's hooks from Cursor (keeps your other hooks)
+  wandr update           install the latest version (wandr also offers it at startup)
 
 Options
   --port <n>     port to listen on (default ${DEFAULT_PORT}, moves up if busy)
@@ -45,7 +46,7 @@ Options
   --host <addr>  bind address (default 127.0.0.1; others need --insecure)
   --no-qr        do not print the QR code
 
-  With no --url/--tunnel, phonecode uses \`tailscale serve\` (Tailscale with
+  With no --url/--tunnel, wandr uses \`tailscale serve\` (Tailscale with
   HTTPS enabled, private to your own devices), else it only listens on this
   computer and explains how to get an https URL. A public tunnel is never
   started unless you pass --tunnel.
@@ -53,11 +54,11 @@ Options
   -h, --help     show this help
 
 Environment
-  PHONECODE_HOME        state directory (default ~/.phonecode)
-  PHONECODE_PORT        port when --port is not given (default 7777)
-  PHONECODE_ECHO_AGENT  1 = use a built-in fake agent (development)
-  PHONECODE_LOG         debug | info | warn | error
-  PHONECODE_NO_UPDATE_CHECK
+  WANDR_HOME        state directory (default ~/.wandr)
+  WANDR_PORT        port when --port is not given (default 7777)
+  WANDR_ECHO_AGENT  1 = use a built-in fake agent (development)
+  WANDR_LOG         debug | info | warn | error
+  WANDR_NO_UPDATE_CHECK
                         1 = do not look for a newer version at startup
 `;
 
@@ -68,7 +69,7 @@ function fmtTime(ms: number): string {
 async function pairCommand(home: string, noQr: boolean): Promise<number> {
   const client = await ControlClient.connect(home);
   if (client === undefined) {
-    process.stderr.write('phonecode is not running. Start it with `phonecode`.\n');
+    process.stderr.write('wandr is not running. Start it with `wandr`.\n');
     return 1;
   }
   const pair = await client.pair();
@@ -102,7 +103,7 @@ async function devicesCommand(home: string): Promise<number> {
 
 async function revokeCommand(home: string, id: string | undefined): Promise<number> {
   if (id === undefined || id === '') {
-    process.stderr.write('Usage: phonecode revoke <device id>\n');
+    process.stderr.write('Usage: wandr revoke <device id>\n');
     return 1;
   }
   const client = await ControlClient.connect(home);
@@ -123,7 +124,7 @@ async function revokeCommand(home: string, id: string | undefined): Promise<numb
   }
   const [target, ...also] = revoked;
   if (target === undefined) {
-    process.stderr.write(`No device matches "${id}" (run \`phonecode devices\`).\n`);
+    process.stderr.write(`No device matches "${id}" (run \`wandr devices\`).\n`);
     return 1;
   }
   process.stdout.write(`Revoked ${target.name} (${target.id}).\n`);
@@ -133,7 +134,7 @@ async function revokeCommand(home: string, id: string | undefined): Promise<numb
 }
 
 async function loadAdapters(): Promise<DaemonOptions['adapters']> {
-  if (envFlag('PHONECODE_ECHO_AGENT')) {
+  if (envFlag('WANDR_ECHO_AGENT')) {
     const { createEchoAdapters } = await import('./dev/echo-agent.ts');
     return createEchoAdapters();
   }
@@ -142,8 +143,8 @@ async function loadAdapters(): Promise<DaemonOptions['adapters']> {
 }
 
 async function serve(values: Record<string, string | boolean | undefined>): Promise<number> {
-  // --port, else PHONECODE_PORT (the Mac app sets it when it runs its own phonecode elsewhere).
-  const portRaw = typeof values['port'] === 'string' ? values['port'] : process.env['PHONECODE_PORT'];
+  // --port, else WANDR_PORT (the Mac app sets it when it runs its own wandr elsewhere).
+  const portRaw = typeof values['port'] === 'string' ? values['port'] : process.env['WANDR_PORT'];
   const portArg = portRaw !== undefined && portRaw !== '' ? Number(portRaw) : undefined;
   if (portArg !== undefined && (!Number.isInteger(portArg) || portArg < 1 || portArg > 65535)) {
     process.stderr.write('--port must be a number between 1 and 65535\n');
@@ -166,7 +167,7 @@ async function serve(values: Record<string, string | boolean | undefined>): Prom
   if (host !== undefined && !insecure && !isLoopbackHost(host)) {
     process.stderr.write(
       `--host ${host} would serve plain http to the network, where anyone could read your token and\n` +
-        'terminal. phone-code listens on 127.0.0.1 and reaches your phone through https instead.\n' +
+        'terminal. wandr listens on 127.0.0.1 and reaches your phone through https instead.\n' +
         'Pass --insecure as well if you really want this.\n',
     );
     return 1;
@@ -180,7 +181,7 @@ async function serve(values: Record<string, string | boolean | undefined>): Prom
     insecure,
     autoTunnel: values['local'] !== true,
   });
-  const json = envFlag('PHONECODE_JSON');
+  const json = envFlag('WANDR_JSON');
   const showQr = values['no-qr'] !== true;
   const interactive = process.stdin.isTTY && !json;
   if (json) {
@@ -190,7 +191,7 @@ async function serve(values: Record<string, string | boolean | undefined>): Prom
       pairCode: daemon.pair.code,
       pairUrl: daemon.pair.pairUrl,
     };
-    process.stdout.write(`PHONECODE_READY ${JSON.stringify(ready)}\n`);
+    process.stdout.write(`WANDR_READY ${JSON.stringify(ready)}\n`);
   } else {
     const help = daemon.phoneReachable || daemon.insecure ? undefined : await setupHelp(daemon.port);
     process.stdout.write(await banner(daemon, showQr, interactive, help));
@@ -258,6 +259,18 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     process.stdout.write(`${DAEMON_VERSION}\n`);
     return 0;
   }
+  const legacy = await moveLegacyHome();
+  if (legacy === 'moved') {
+    process.stderr.write(
+      'wandr was called phone-code: its devices and chats moved from ~/.phonecode to ~/.wandr.\n',
+    );
+  } else if (legacy !== 'none') {
+    process.stderr.write(
+      `phone-code (wandr's old name) is still running (pid ${legacy.running}). Stop it, then start wandr again: ` +
+        'it moves your devices and chats from ~/.phonecode to ~/.wandr.\n',
+    );
+    return 1;
+  }
   const home = stateDir();
   const [command, arg] = positionals;
   switch (command) {
@@ -275,7 +288,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     case 'devices':
       return devicesCommand(home);
     case 'setup': {
-      const r = await runSetup({ json: envFlag('PHONECODE_JSON') });
+      const r = await runSetup({ json: envFlag('WANDR_JSON') });
       return r === 'start' ? serve(values) : r;
     }
     case 'revoke':
@@ -292,20 +305,20 @@ async function cursorCommand(action: string | undefined): Promise<number> {
     if (action === 'connect') {
       await connectCursor();
       process.stdout.write(
-        `Connected. phone-code's hooks are in ${cursorDir()}/hooks.json (your other hooks are kept).\n` +
-          'Your Cursor app chats now show up on your phone while phonecode runs; reply there when Cursor finishes a turn.\n',
+        `Connected. wandr's hooks are in ${cursorDir()}/hooks.json (your other hooks are kept).\n` +
+          'Your Cursor app chats now show up on your phone while wandr runs; reply there when Cursor finishes a turn.\n',
       );
       return 0;
     }
     if (action === 'disconnect') {
       await disconnectCursor();
-      process.stdout.write("Disconnected: phone-code's hooks are removed from Cursor.\n");
+      process.stdout.write("Disconnected: wandr's hooks are removed from Cursor.\n");
       return 0;
     }
     const s = await cursorStatus();
     process.stdout.write(
-      `Cursor: ${s.installed ? 'installed' : 'not found'}; phone-code hooks: ${s.connected ? 'connected' : 'not connected'}\n` +
-        (s.connected ? '' : 'Connect with: phonecode cursor connect\n'),
+      `Cursor: ${s.installed ? 'installed' : 'not found'}; wandr hooks: ${s.connected ? 'connected' : 'not connected'}\n` +
+        (s.connected ? '' : 'Connect with: wandr cursor connect\n'),
     );
     return 0;
   } catch (e) {

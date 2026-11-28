@@ -2,14 +2,7 @@ import { rememberedOptions } from './agents/acp/memory.ts';
 import { cursorStatus } from './cursor/hooks.ts';
 import { execFileSync } from 'node:child_process';
 import { homedir, hostname, userInfo } from 'node:os';
-import type {
-  AgentId,
-  AgentInfo,
-  AgentKind,
-  ConnectionInfo,
-  HostInfo,
-  SlashCommand,
-} from '@phone-code/protocol';
+import type { AgentId, AgentInfo, AgentKind, ConnectionInfo, HostInfo, SlashCommand } from '@wandr/protocol';
 import { agentDisplayName, listAdapters, type AdapterRegistry, type AgentAdapter } from './agents/types.ts';
 import { DAEMON_VERSION } from './config.ts';
 import { log } from './log.ts';

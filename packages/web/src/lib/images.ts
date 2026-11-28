@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ImageRef } from '@phone-code/protocol';
+import type { ImageRef } from '@wandr/protocol';
 import { client } from './client';
 
 /**

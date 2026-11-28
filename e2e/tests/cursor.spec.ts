@@ -1,6 +1,6 @@
 /**
  * Cursor's desktop app, followed through its hooks. The tests play Cursor:
- * they run the hook script phone-code installs, as Cursor would (the event as
+ * they run the hook script wandr installs, as Cursor would (the event as
  * its argument, JSON on stdin, JSON answer on stdout), against the real daemon,
  * and follow and answer the chat from the phone.
  */
@@ -24,13 +24,13 @@ import {
 } from '../lib/ui.ts';
 
 // Cursor counts as installed when its folder exists; hooks.json goes there.
-const CURSOR_DIR = mkdtempSync(join(tmpdir(), 'phonecode-e2e-cursor-'));
+const CURSOR_DIR = mkdtempSync(join(tmpdir(), 'wandr-e2e-cursor-'));
 const HOOKS = join(CURSOR_DIR, 'hooks.json');
 // How long the computer has gone without keyboard or mouse input (ms): 0 is someone at the desk.
 const IDLE = join(CURSOR_DIR, 'idle');
 const AWAY = '600000';
 writeFileSync(IDLE, '0');
-// Someone else's hooks are already there: phone-code must keep them.
+// Someone else's hooks are already there: wandr must keep them.
 const FOREIGN = {
   version: 1,
   hooks: { sessionStart: [{ command: 'other-tool session' }], stop: [{ command: 'other-tool stop' }] },
@@ -42,10 +42,10 @@ test.afterAll(() => rmSync(CURSOR_DIR, { recursive: true, force: true }));
 test.use({
   daemonOptions: {
     env: {
-      PHONECODE_CURSOR_DIR: CURSOR_DIR,
-      PHONECODE_CURSOR_HOLD_MS: '20000',
-      PHONECODE_CURSOR_POLL_MS: '150',
-      PHONECODE_IDLE_FILE: IDLE,
+      WANDR_CURSOR_DIR: CURSOR_DIR,
+      WANDR_CURSOR_HOLD_MS: '20000',
+      WANDR_CURSOR_POLL_MS: '150',
+      WANDR_IDLE_FILE: IDLE,
     },
   },
 });
@@ -378,7 +378,7 @@ test('This computer: the switch stops following Cursor (only its hook goes), and
   expect(commands(h['sessionStart'])).toEqual(['other-tool session']);
   expect(h['afterAgentResponse']).toBeUndefined();
 
-  // A hooks.json phone-code cannot read is never overwritten: the switch says so and stays off.
+  // A hooks.json wandr cannot read is never overwritten: the switch says so and stays off.
   const good = readFileSync(HOOKS, 'utf8');
   writeFileSync(HOOKS, '{ not json');
   await toggle.click();

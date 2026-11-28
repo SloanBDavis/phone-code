@@ -100,7 +100,7 @@ export class DemoShell {
   }
 
   private complete(): void {
-    const words = ['git status', 'git log', 'ls', 'npm test', 'help', 'colors', 'phonecode', 'clear'];
+    const words = ['git status', 'git log', 'ls', 'npm test', 'help', 'colors', 'wandr', 'clear'];
     const hit = words.find((w) => w.startsWith(this.line) && w !== this.line);
     if (!hit) return;
     this.emit(hit.slice(this.line.length));
@@ -131,7 +131,7 @@ export class DemoShell {
             `  ${cyan('git log')}     recent commits`,
             `  ${cyan('npm test')}    run a (fake) test suite`,
             `  ${cyan('colors')}      256-color palette`,
-            `  ${cyan('phonecode')}   about this app`,
+            `  ${cyan('wandr')}   about this app`,
             `  ${cyan('echo')}, ${cyan('pwd')}, ${cyan('cd')}, ${cyan('date')}, ${cyan('whoami')}, ${cyan('clear')}`,
             '',
           ].join('\r\n'),
@@ -235,13 +235,13 @@ export class DemoShell {
         this.emit(`${s}${E}0m\r\n`);
         break;
       }
-      case 'phonecode':
+      case 'wandr':
       case 'neofetch':
         this.emit(
           [
             `   ${green('╭──────╮')}    ${bold('maya')}@${bold('studio')}`,
             `   ${green('│')} ${pink('›_')}   ${green('│')}    ${dim('─────────────')}`,
-            `   ${green('│')}      ${green('│')}    ${cyan('App')}      phone-code 0.1.0`,
+            `   ${green('│')}      ${green('│')}    ${cyan('App')}      wandr 0.1.0`,
             `   ${green('│')}  ${dim('──')}  ${green('│')}    ${cyan('Host')}     macOS 15.4 (arm64)`,
             `   ${green('╰──────╯')}    ${cyan('Shell')}    zsh 5.9`,
             `               ${cyan('Agents')}   Claude Code, Codex`,

@@ -11,7 +11,7 @@ import { REPO } from '../lib/daemon.ts';
 import { lastText, newChat, searchAll, send, shot, waitTurn } from '../lib/ui.ts';
 
 const FAKE = join(REPO, 'e2e/fakes/fake-acp.mjs');
-test.use({ daemonOptions: { env: { PHONECODE_ANTIGRAVITY_BIN: FAKE } } });
+test.use({ daemonOptions: { env: { WANDR_ANTIGRAVITY_BIN: FAKE } } });
 
 test('a plan is a document: its card and its link open it, and Proceed answers it', async ({ phone }) => {
   await newChat(phone, 'antigravity');
@@ -222,7 +222,7 @@ test('a new chat offers the commands and models of earlier sessions, even before
   await expect(palette.getByTestId('slash-item').filter({ hasText: 'review' })).toHaveCount(1);
   await phone.page.keyboard.press('Escape');
 
-  // Nothing remembered (a first run of phone-code), but past Antigravity sessions on the
+  // Nothing remembered (a first run of wandr), but past Antigravity sessions on the
   // computer: one is reopened in the background to learn what a new chat can pick.
   rmSync(join(daemon.home, 'acp-options.json'), { force: true });
   phone.allowConsole(/WebSocket connection to .* failed/);

@@ -1,5 +1,5 @@
 import { signal, type Signal } from '@preact/signals';
-import type { ChatItem, HostInfo, SessionInfo, ToolDetail } from '@phone-code/protocol';
+import type { ChatItem, HostInfo, SessionInfo, ToolDetail } from '@wandr/protocol';
 import type { TransportStatus } from './transport';
 
 /**

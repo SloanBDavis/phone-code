@@ -1,29 +1,29 @@
 /**
- * What the page can ask the Mac app it runs in for (apple/PhoneCode/Mac/WebShell.swift),
- * and its answers. Outside the Mac app (a phone, a browser) there is no `phonecode`
+ * What the page can ask the Mac app it runs in for (apple/Wandr/Mac/WebShell.swift),
+ * and its answers. Outside the Mac app (a phone, a browser) there is no `wandr`
  * message handler, and none of this shows.
  */
 import { isRecord, isString } from './guards';
 
 declare global {
   interface Window {
-    webkit?: { messageHandlers?: { phonecode?: { postMessage: (message: unknown) => unknown } } };
-    /** Set by the Mac app: phone-code runs on this Mac (the app can pair phones with it). */
-    __phonecodeLocal?: boolean;
-    __phonecodeShell?: string;
+    webkit?: { messageHandlers?: { wandr?: { postMessage: (message: unknown) => unknown } } };
+    /** Set by the Mac app: wandr runs on this Mac (the app can pair phones with it). */
+    __wandrLocal?: boolean;
+    __wandrShell?: string;
   }
 }
 
-const handler = () => window.webkit?.messageHandlers?.phonecode;
+const handler = () => window.webkit?.messageHandlers?.wandr;
 
 /** Inside the Mac app (one that answers: 0.5.4 and later). */
-export const inMacApp = (): boolean => window['__phonecodeShell'] === 'mac' && handler() !== undefined;
+export const inMacApp = (): boolean => window['__wandrShell'] === 'mac' && handler() !== undefined;
 
 /**
- * Inside the Mac app, with phone-code running on this Mac: it can pair a phone. (An older
+ * Inside the Mac app, with wandr running on this Mac: it can pair a phone. (An older
  * app adds its handler only then, and does not say.)
  */
-export const canPairPhone = (): boolean => handler() !== undefined && window['__phonecodeLocal'] !== false;
+export const canPairPhone = (): boolean => handler() !== undefined && window['__wandrLocal'] !== false;
 
 /** The Mac app shows the QR code a phone scans (its own sheet, over the page). */
 export function pairPhone(): void {
@@ -42,7 +42,7 @@ async function ask(message: { type: string } & Record<string, unknown>): Promise
   return r instanceof Promise ? ((await r) as unknown) : undefined;
 }
 
-/** A device paired with this Mac's phone-code. */
+/** A device paired with this Mac's wandr. */
 export interface PairedDevice {
   id: string;
   name: string;
@@ -57,7 +57,7 @@ function isDevice(x: unknown): x is PairedDevice {
   return isRecord(x) && isString(x['id']) && isString(x['name']) && typeof x['lastSeenAt'] === 'number';
 }
 
-/** The devices paired with phone-code on this Mac, most recently seen first. */
+/** The devices paired with wandr on this Mac, most recently seen first. */
 export async function pairedDevices(): Promise<PairedDevice[] | undefined> {
   const r = await ask({ type: 'devices' });
   return Array.isArray(r) ? r.filter(isDevice) : undefined;

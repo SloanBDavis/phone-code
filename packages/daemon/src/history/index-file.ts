@@ -1,7 +1,7 @@
 /**
  * Incremental on-disk index of conversation files, for "All chats".
  *
- * One index per source (Claude Code projects, Codex rollouts, phone-code's
+ * One index per source (Claude Code projects, Codex rollouts, wandr's
  * own transcripts), stored as JSON lines in `<state>/index/<name>.jsonl`.
  * Each file is keyed by path and remembered with its mtime and size: a
  * refresh only stats the files and re-reads the ones that changed, so after

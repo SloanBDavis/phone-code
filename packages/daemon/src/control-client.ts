@@ -1,4 +1,4 @@
-/** CLI side of the local control endpoint (`phonecode pair|devices|revoke`). */
+/** CLI side of the local control endpoint (`wandr pair|devices|revoke`). */
 import type { PublicDevice } from './auth/devices.ts';
 import { statePaths } from './config.ts';
 import type { ControlFile, PairCode } from './daemon.ts';
@@ -57,7 +57,7 @@ export class ControlClient {
   private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
     const res = await fetch(`http://127.0.0.1:${this.file.port}${path}`, {
       method,
-      headers: { 'x-phonecode-control': this.file.token, 'content-type': 'application/json' },
+      headers: { 'x-wandr-control': this.file.token, 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(3000),
     });

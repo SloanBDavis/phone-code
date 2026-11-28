@@ -69,13 +69,13 @@ jobs:
         working-directory: release
         run: |
           for target in darwin-arm64 darwin-x64; do
-            tar -xzf "phonecode-$target.tar.gz"
-            codesign --force --sign - "phonecode-$target/phonecode"
-            codesign --verify --verbose=2 "phonecode-$target/phonecode"
-            tar -czf "phonecode-$target.tar.gz" "phonecode-$target"
-            rm -rf "phonecode-$target"
+            tar -xzf "wandr-$target.tar.gz"
+            codesign --force --sign - "wandr-$target/wandr"
+            codesign --verify --verbose=2 "wandr-$target/wandr"
+            tar -czf "wandr-$target.tar.gz" "wandr-$target"
+            rm -rf "wandr-$target"
           done
-          shasum -a 256 phonecode-*.tar.gz > SHA256SUMS
+          shasum -a 256 wandr-*.tar.gz > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -109,16 +109,27 @@ jobs:
           path: release
       # Exercises install.sh end to end: platform detection, checksum, install, --version.
       - name: Install with install.sh
-        run: PHONECODE_BASE_URL="file://$PWD/release" PHONECODE_INSTALL="$RUNNER_TEMP/bin" sh install.sh
+        run: WANDR_BASE_URL="file://$PWD/release" WANDR_INSTALL="$RUNNER_TEMP/bin" sh install.sh
       - name: Verify the macOS code signature
         if: runner.os == 'macOS'
-        run: codesign --verify --verbose=2 "$RUNNER_TEMP/bin/phonecode"
+        run: codesign --verify --verbose=2 "$RUNNER_TEMP/bin/wandr"
       - name: Pair and run a terminal
-        run: bun scripts/smoke-binary.ts "$RUNNER_TEMP/bin/phonecode"
-      - name: Update with phonecode update
-        run: bun scripts/smoke-update.ts "$RUNNER_TEMP/bin/phonecode" "$PWD/release"
+        run: bun scripts/smoke-binary.ts "$RUNNER_TEMP/bin/wandr"
+      - name: Update with wandr update
+        run: bun scripts/smoke-update.ts "$RUNNER_TEMP/bin/wandr" "$PWD/release"
+      # Before 0.6.0 wandr was phone-code: `phonecode update` runs install.sh with
+      # PHONECODE_* names, and `phonecode` must go on working (it runs wandr).
+      - name: Update from phonecode (the old name)
+        run: |
+          old="$RUNNER_TEMP/old-bin"
+          mkdir -p "$old"
+          printf '#!/bin/sh\necho 0.5.4\n' >"$old/phonecode"
+          chmod 755 "$old/phonecode"
+          PHONECODE_BASE_URL="file://$PWD/release" PHONECODE_INSTALL="$old" PHONECODE_QUIET=1 sh install.sh --cli
+          test "$("$old/wandr" --version)" = "$("$RUNNER_TEMP/bin/wandr" --version)"
+          test "$("$old/phonecode" --version 2>/dev/null)" = "$("$RUNNER_TEMP/bin/wandr" --version)"
 
-  # The Mac app (apple/), with its own phonecode inside. Ad hoc signed, not notarized:
+  # The Mac app (apple/), with its own wandr inside. Ad hoc signed, not notarized:
   # install.sh installs it with curl, which macOS does not hold back.
   mac-app:
     name: Build the Mac app
@@ -136,18 +147,29 @@ jobs:
           path: DerivedData/mac-release
           key: mac-app-${{ runner.os }}-${{ hashFiles('apple/**', 'packages/**', 'bun.lock') }}
           restore-keys: mac-app-${{ runner.os }}-
-      - name: Build and zip PhoneCode.app
+      - name: Build and zip Wandr.app
         run: apple/scripts/package-mac.sh "$PWD/release-app"
       - name: Install with install.sh --app
         run: |
-          PHONECODE_BASE_URL="file://$PWD/release-app" PHONECODE_APP_DIR="$RUNNER_TEMP/Applications" sh install.sh --app
-          "$RUNNER_TEMP/Applications/PhoneCode.app/Contents/Helpers/phonecode" --version
+          WANDR_BASE_URL="file://$PWD/release-app" WANDR_APP_DIR="$RUNNER_TEMP/Applications" sh install.sh --app
+          "$RUNNER_TEMP/Applications/Wandr.app/Contents/Helpers/wandr" --version
+      # The PhoneCode app (before 0.6.0) updating itself: PHONECODE_* names, and
+      # PhoneCode.app gives way to Wandr.app.
+      - name: Update from PhoneCode.app (the old name)
+        run: |
+          apps="$RUNNER_TEMP/OldApplications"
+          mkdir -p "$apps/PhoneCode.app/Contents"
+          PHONECODE_BASE_URL="file://$PWD/release-app" PHONECODE_APP_DIR="$apps" PHONECODE_WAIT_PID=999999 \
+            PHONECODE_READY_FILE="$RUNNER_TEMP/ready" PHONECODE_QUIET=1 sh install.sh --app
+          test -f "$RUNNER_TEMP/ready"
+          test -d "$apps/Wandr.app"
+          test ! -e "$apps/PhoneCode.app"
       - uses: actions/upload-artifact@v4
         with:
           name: mac-app
           path: |
-            release-app/PhoneCode-mac.zip
-            release-app/PhoneCode-mac.zip.sha256
+            release-app/Wandr-mac.zip
+            release-app/Wandr-mac.zip.sha256
           if-no-files-found: error
 
   publish:
@@ -173,8 +195,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
         run: |
-          test -f release/PhoneCode-mac.zip
-          files="release/*.tar.gz release/SHA256SUMS release/PhoneCode-mac.zip release/PhoneCode-mac.zip.sha256"
+          test -f release/Wandr-mac.zip
+          files="release/*.tar.gz release/SHA256SUMS release/Wandr-mac.zip release/Wandr-mac.zip.sha256"
           # A run for a version that is already released completes it (same files, replaced).
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" $files --repo "$GITHUB_REPOSITORY" --clobber

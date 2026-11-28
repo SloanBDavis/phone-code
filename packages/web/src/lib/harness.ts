@@ -7,7 +7,7 @@ import {
   type EffortOption,
   type PermissionMode,
   type SessionInfo,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 import { toast } from '../ui/overlay';
 import { CLASSIC_MODES, agentCatalog, currentModel, modelOptions } from './agents';
 import { client, uid } from './client';

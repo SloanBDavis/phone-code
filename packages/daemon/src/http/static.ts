@@ -46,9 +46,9 @@ function respond(req: Request, path: string, asset: Asset): Response {
 }
 
 const PLACEHOLDER = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>phone-code</title><body style="font:16px system-ui;padding:24px;background:#111;color:#eee">
-<h1>phone-code</h1><p>The daemon is running, but the web app has not been built.</p>
-<p>Run <code>bun run --filter @phone-code/web build</code> and reload.</p></body>`;
+<title>wandr</title><body style="font:16px system-ui;padding:24px;background:#111;color:#eee">
+<h1>wandr</h1><p>The daemon is running, but the web app has not been built.</p>
+<p>Run <code>bun run --filter @wandr/web build</code> and reload.</p></body>`;
 
 /** Serve a GET/HEAD for the web app, with SPA fallback to index.html. */
 export function serveStatic(req: Request, pathname: string, assets: WebAssets): Response {
@@ -114,8 +114,8 @@ export async function serveManifest(url: URL, assets: WebAssets): Promise<Respon
     }
   }
   const manifest: Record<string, unknown> = {
-    name: 'phone-code',
-    short_name: 'phone-code',
+    name: 'wandr',
+    short_name: 'wandr',
     description: 'Your terminal, Claude Code and Codex on your phone.',
     display: 'standalone',
     background_color: '#0b0b0c',

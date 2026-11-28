@@ -58,7 +58,7 @@ test('plain http: said once, and explained on This computer', async ({ newPhone,
   await expect(phone.testId('works-chat')).toHaveAttribute('data-ok', 'true');
   for (const id of ['works-notifications', 'works-offline', 'works-scanner'])
     await expect(phone.testId(id)).toHaveAttribute('data-ok', 'false');
-  await expect(phone.testId('connection-fix')).toContainText('npx phone-code setup');
+  await expect(phone.testId('connection-fix')).toContainText('npx wandr setup');
   await expect(phone.testId('notifications-note')).toContainText('https');
   await shot(phone, 'computer-http');
 });

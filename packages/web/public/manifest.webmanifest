@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "phone-code",
-  "short_name": "phone-code",
+  "name": "wandr",
+  "short_name": "wandr",
   "description": "Your terminal, Claude Code and Codex from your phone.",
   "start_url": "/",
   "scope": "/",

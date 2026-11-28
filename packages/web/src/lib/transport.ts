@@ -1,4 +1,4 @@
-import type { ClientMessage, ServerMessage } from '@phone-code/protocol';
+import type { ClientMessage, ServerMessage } from '@wandr/protocol';
 
 /**
  * connecting    first attempt, nothing received yet

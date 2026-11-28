@@ -7,7 +7,7 @@
  *   tool             the tool_use id
  *   plan text        `plan:${toolUseId}`
  */
-import type { ChatItem, ImageRef, TextItem, ThinkingItem, ToolItem, ToolStatus } from '@phone-code/protocol';
+import type { ChatItem, ImageRef, TextItem, ThinkingItem, ToolItem, ToolStatus } from '@wandr/protocol';
 import type { AgentEvents } from '../types.ts';
 import { arr, isRec, num, rec, str, truncateOutput, type Rec } from '../shared/common.ts';
 import { tailFile } from '../shared/tail.ts';
@@ -595,7 +595,7 @@ interface BackgroundTask {
   stop: () => void;
 }
 
-const BACKGROUND_POLL_MS = Number(process.env['PHONECODE_BACKGROUND_POLL_MS']) || 1000;
+const BACKGROUND_POLL_MS = Number(process.env['WANDR_BACKGROUND_POLL_MS']) || 1000;
 const BACKGROUND_MAX_MS = 12 * 60 * 60_000;
 
 /**

@@ -14,7 +14,7 @@ import { record } from '../lib/json.ts';
 import { callFails, lastText, list, newChat, turn } from '../lib/protocol.ts';
 import { WsClient } from '../lib/ws.ts';
 
-test.use({ daemonOptions: { env: { PHONECODE_GEMINI_BIN: join(REPO, 'e2e/fakes/fake-acp.mjs') } } });
+test.use({ daemonOptions: { env: { WANDR_GEMINI_BIN: join(REPO, 'e2e/fakes/fake-acp.mjs') } } });
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
   let c = n;

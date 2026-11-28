@@ -1,7 +1,7 @@
 import type { JSX } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import type { Signal } from '@preact/signals';
-import type { ChatItem, ToolDetail, ToolItem } from '@phone-code/protocol';
+import type { ChatItem, ToolDetail, ToolItem } from '@wandr/protocol';
 import { ansiToHtml } from '../../lib/ansi';
 import { childrenOf, type ChatState } from '../../lib/state';
 import { picsOf } from '../../lib/images';

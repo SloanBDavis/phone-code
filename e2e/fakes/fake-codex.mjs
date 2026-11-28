@@ -78,7 +78,7 @@ function threadObj() {
     path: thread.file,
     cwd: thread.cwd,
     cliVersion: '0.171.0',
-    originator: 'phone_code',
+    originator: 'wandr',
     source: 'vscode',
     threadSource: null,
     agentNickname: null,
@@ -215,7 +215,7 @@ function onMessage(msg) {
           session_id: id,
           timestamp: d.toISOString(),
           cwd: thread.cwd,
-          originator: 'phone_code',
+          originator: 'wandr',
           cli_version: '0.171.0',
           source: 'vscode',
           model_provider: 'openai',
@@ -233,7 +233,7 @@ function onMessage(msg) {
         .filter(Boolean)
         .map((l) => JSON.parse(l));
       const meta = lines.find((l) => l.type === 'session_meta')?.payload ?? {};
-      const turns = lines.filter((l) => l.type === 'phonecode_fake_turn').map((l) => l.payload);
+      const turns = lines.filter((l) => l.type === 'wandr_fake_turn').map((l) => l.payload);
       const firstUser = turns[0]?.items?.find((i) => i.type === 'userMessage')?.content?.[0]?.text ?? '';
       thread = {
         id: p.threadId,
@@ -578,7 +578,7 @@ scenario(/crash/i, async (c) => {
 
 scenario(/hello/i, async (c) => {
   await c.message(
-    "Hello! I'm a **fake Codex** used by the phone-code test suite.\n\n- I stream markdown\n- I run commands with approval\n- I edit files with `apply_patch`",
+    "Hello! I'm a **fake Codex** used by the wandr test suite.\n\n- I stream markdown\n- I run commands with approval\n- I edit files with `apply_patch`",
   );
 });
 
@@ -940,7 +940,7 @@ async function runTurn(turn, input) {
   c.usage(1500, 120);
   turn.completedAt = nowS();
   turn.durationMs = Date.now() - started;
-  appendRollout({ type: 'phonecode_fake_turn', payload: turn });
+  appendRollout({ type: 'wandr_fake_turn', payload: turn });
   thread.turns.push(turn);
   current = null;
   notify('thread/status/changed', { threadId: thread.id, status: { type: 'idle' } });

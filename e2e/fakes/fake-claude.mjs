@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Scripted stand-in for the `claude` CLI in stream-json mode (see README.md).
-// Speaks the same stdio protocol phone-code's adapter (and the Agent SDK) use:
+// Speaks the same stdio protocol wandr's adapter (and the Agent SDK) use:
 //   claude --output-format stream-json --verbose --input-format stream-json
 //          --include-partial-messages --permission-prompt-tool stdio
 //          [--model m] [--effort e] [--permission-mode m] [--session-id id | --resume id]
@@ -755,7 +755,7 @@ scenario(/crash/i, async (t) => {
 scenario(/hello/i, async (t) => {
   t.newMessage();
   await t.text(
-    "Hello! I'm a **fake Claude** used by the phone-code test suite.\n\nI can:\n\n- stream markdown like this\n- run `tests` with permission\n- edit files\n\nWhat should we build?",
+    "Hello! I'm a **fake Claude** used by the wandr test suite.\n\nI can:\n\n- stream markdown like this\n- run `tests` with permission\n- edit files\n\nWhat should we build?",
   );
   t.endMessage('end_turn');
   return 'Hello!';
@@ -856,7 +856,7 @@ scenario(/edit file/i, async (t) => {
     ? 'hello world'
     : (original.split('\n').find((l) => l.trim()) ?? original);
   const newString =
-    oldString === 'hello world' ? 'hello phone-code\nedited by the fake agent' : `${oldString} (edited)`;
+    oldString === 'hello world' ? 'hello wandr\nedited by the fake agent' : `${oldString} (edited)`;
   const input = { file_path: file, old_string: oldString, new_string: newString, replace_all: false };
   const id = await t.toolUse('Edit', input);
   const g = await gate(t, 'Edit', input, id, [
@@ -882,7 +882,7 @@ scenario(/edit file/i, async (t) => {
       replaceAll: false,
     },
   });
-  await t.text('Done: the greeting in `notes.md` now says **hello phone-code**.');
+  await t.text('Done: the greeting in `notes.md` now says **hello wandr**.');
   t.endMessage('end_turn');
   return 'edited';
 });

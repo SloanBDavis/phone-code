@@ -1,5 +1,5 @@
 /**
- * phone-code wire protocol (v1).
+ * wandr wire protocol (v1).
  *
  * One WebSocket at `/ws` carries JSON text frames between the phone client and
  * the host daemon. This file is the single source of truth for both sides.
@@ -63,7 +63,7 @@ export interface AgentInfo {
    * default, acceptEdits, plan and bypassPermissions.
    */
   permissionModes?: PermissionMode[];
-  /** Built into phone-code, or defined by the user in `agents.json`. */
+  /** Built into wandr, or defined by the user in `agents.json`. */
   source?: 'builtin' | 'config';
   /**
    * Why the agent is not usable and what to do about it, in one short line the
@@ -194,7 +194,7 @@ export interface SessionInfo {
 export interface CursorStatus {
   /** Cursor is installed (or its settings folder exists). */
   installed: boolean;
-  /** phone-code's hooks are in Cursor's hooks.json. */
+  /** wandr's hooks are in Cursor's hooks.json. */
   connected: boolean;
 }
 
@@ -214,7 +214,7 @@ export interface HostInfo {
   agentCatalog?: AgentInfo[];
   /**
    * Cursor's desktop app on this computer: whether it is there, and whether
-   * phone-code's hooks are installed so its chats can be followed and answered
+   * wandr's hooks are installed so its chats can be followed and answered
    * (`cursor.connect`). Absent from older daemons.
    */
   cursor?: CursorStatus;
@@ -440,7 +440,7 @@ export type ClientMessage =
   /** Directory listing for the "pick a folder" UI. Result: FsListResult */
   | { t: 'fs.list'; id: string; path?: string }
   /**
-   * Installs (or removes) phone-code's hooks in Cursor's user hooks
+   * Installs (or removes) wandr's hooks in Cursor's user hooks
    * (~/.cursor/hooks.json, keeping every other hook). Answered with the new
    * `HostInfo.cursor`.
    */
@@ -519,11 +519,11 @@ export interface ResumableSession {
   /** Display name of `agent`. */
   agentName?: string;
   /**
-   * Set when this conversation already is a phone-code session (in the sidebar
+   * Set when this conversation already is a wandr session (in the sidebar
    * or archived): open that session instead of creating a new one. (A
    * `session.create` with this entry's resumeId also returns that session,
-   * un-archived. For a phone-code session whose agent has not reported its own
-   * id yet, resumeId is the phone-code session id.)
+   * un-archived. For a wandr session whose agent has not reported its own
+   * id yet, resumeId is the wandr session id.)
    */
   sessionId?: string;
   archived?: boolean;

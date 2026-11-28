@@ -1,5 +1,5 @@
 #!/bin/sh
-# The Mac app's UI tests, on this Mac: builds the app, starts phone-code with the
+# The Mac app's UI tests, on this Mac: builds the app, starts wandr with the
 # fake agents the browser tests use, runs the tests against it and leaves the
 # screenshots in apple/build/ui-tests/screenshots. CI runs this same script.
 #
@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${OUT:-$ROOT/apple/build/ui-tests}"
 PORT="${DAEMON_PORT:-7787}"
 CODE="UITEST-PAIR-01"
-SIGNING="CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO PC_BUNDLE_ID_PREFIX=dev.phonecode.ci"
+SIGNING="CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO PC_BUNDLE_ID_PREFIX=dev.wandr.ci"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/home/project" "$OUT/state" "$OUT/screenshots"
@@ -25,7 +25,7 @@ echo "Building the app and its tests..."
 status=0
 # shellcheck disable=SC2086
 xcodebuild build-for-testing \
-  -project "$ROOT/apple/PhoneCode.xcodeproj" -scheme PhoneCode \
+  -project "$ROOT/apple/Wandr.xcodeproj" -scheme Wandr \
   -destination "platform=macOS" -derivedDataPath "$ROOT/DerivedData" \
   -skipPackagePluginValidation -skipMacroValidation $SIGNING \
   >"$OUT/build.log" 2>&1 || status=$?
@@ -35,10 +35,10 @@ show '(error|warning):|BUILD|\*\*' "$OUT/build.log"
 FAKES="$ROOT/e2e/fakes"
 (
   cd "$OUT/home"
-  HOME="$OUT/home" SHELL=/bin/bash PHONECODE_HOME="$OUT/state" PHONECODE_JSON=1 \
-    PHONECODE_PAIR_CODE="$CODE" PHONECODE_NO_UPDATE_CHECK=1 \
-    PHONECODE_CLAUDE_BIN="$FAKES/fake-claude.mjs" PHONECODE_CODEX_BIN="$FAKES/fake-codex.mjs" \
-    PHONECODE_GEMINI_BIN="$FAKES/fake-acp.mjs" PHONECODE_ANTIGRAVITY_BIN="$FAKES/fake-acp.mjs" CLAUDE_CONFIG_DIR="$OUT/home/.claude" \
+  HOME="$OUT/home" SHELL=/bin/bash WANDR_HOME="$OUT/state" WANDR_JSON=1 \
+    WANDR_PAIR_CODE="$CODE" WANDR_NO_UPDATE_CHECK=1 \
+    WANDR_CLAUDE_BIN="$FAKES/fake-claude.mjs" WANDR_CODEX_BIN="$FAKES/fake-codex.mjs" \
+    WANDR_GEMINI_BIN="$FAKES/fake-acp.mjs" WANDR_ANTIGRAVITY_BIN="$FAKES/fake-acp.mjs" CLAUDE_CONFIG_DIR="$OUT/home/.claude" \
     CODEX_HOME="$OUT/home/.codex" FAKE_ACP_HOME="$OUT/fake-acp" FAKE_SPEED=2 \
     exec bun "$ROOT/packages/daemon/src/cli.ts" --local --port "$PORT" >"$OUT/daemon.log" 2>&1
 ) &
@@ -48,14 +48,14 @@ n=0
 until curl -sf "http://127.0.0.1:$PORT/api/health" >/dev/null; do
   n=$((n + 1))
   [ "$n" -lt 60 ] || {
-    echo "phone-code did not start; see $OUT/daemon.log" >&2
+    echo "wandr did not start; see $OUT/daemon.log" >&2
     exit 1
   }
   sleep 1
 done
 
 only=""
-for t in "$@"; do only="$only -only-testing:PhoneCodeUITests/PhoneCodeUITests/$t"; done
+for t in "$@"; do only="$only -only-testing:WandrUITests/WandrUITests/$t"; done
 
 echo "Running the UI tests..."
 status=0
@@ -64,7 +64,7 @@ TEST_RUNNER_PC_UITEST_DAEMON="http://127.0.0.1:$PORT" \
   TEST_RUNNER_PC_UITEST_CODE="$CODE" \
   TEST_RUNNER_PC_UITEST_HOME="$OUT/state" \
   xcodebuild test-without-building \
-  -project "$ROOT/apple/PhoneCode.xcodeproj" -scheme PhoneCode \
+  -project "$ROOT/apple/Wandr.xcodeproj" -scheme Wandr \
   -destination "platform=macOS" -derivedDataPath "$ROOT/DerivedData" \
   -resultBundlePath "$OUT/uitests.xcresult" $only \
   -retry-tests-on-failure -test-iterations 2 $SIGNING \

@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import type { Signal } from '@preact/signals';
-import type { ChatItem, ToolDetail } from '@phone-code/protocol';
+import type { ChatItem, ToolDetail } from '@wandr/protocol';
 import { client } from '../../lib/client';
 import { findDocument, sessions, type ChatState } from '../../lib/state';
 import { haptic } from '../../lib/util';

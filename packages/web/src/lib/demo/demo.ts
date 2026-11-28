@@ -10,7 +10,7 @@ import {
   type TextItem,
   type ThinkingItem,
   type ToolItem,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 import type { Transport, TransportEvents } from '../transport';
 import {
   buildDemo,

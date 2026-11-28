@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { useEffect } from 'preact/hooks';
-import type { SessionInfo } from '@phone-code/protocol';
+import type { SessionInfo } from '@wandr/protocol';
 import { archiveSession, copyLastResponse, deleteSession, renameSession } from '../lib/actions';
 import { ALT, MOD, SHIFT, isTyping, keyOf, plain, withMod } from '../lib/keys';
 import { MAX_PANES, closePane, focusPane, focused, openBeside, openNew, panes, route } from '../lib/nav';
@@ -14,7 +14,7 @@ import { openComputer } from './sidebar';
  * Keyboard shortcuts: one table, read both by the key handler and by the list the
  * app shows (⌘/). What a shortcut does in "the chat" is done to the focused tile, by
  * pressing its own control, so a key and a click behave the same. The Mac app's menu
- * runs the same commands (`window.phonecodeCommand`, see Mac/WebShell.swift).
+ * runs the same commands (`window.wandrCommand`, see Mac/WebShell.swift).
  */
 
 type Group = 'General' | 'Chats' | 'In a chat' | 'Tiles' | 'Approvals and questions' | 'Lists and menus';
@@ -159,7 +159,7 @@ export function runCommand(name: string): void {
 declare global {
   interface Window {
     /** For the Mac app's menu (Mac/WebShell.swift). */
-    phonecodeCommand?: (name: string) => void;
+    wandrCommand?: (name: string) => void;
   }
 }
 
@@ -410,10 +410,10 @@ function onKey(e: KeyboardEvent): void {
 export function useShortcuts(): void {
   useEffect(() => {
     addEventListener('keydown', onKey);
-    window.phonecodeCommand = runCommand;
+    window.wandrCommand = runCommand;
     return () => {
       removeEventListener('keydown', onKey);
-      delete window.phonecodeCommand;
+      delete window.wandrCommand;
     };
   }, []);
 }

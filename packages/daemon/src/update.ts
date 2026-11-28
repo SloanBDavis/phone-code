@@ -1,5 +1,5 @@
 /**
- * Updates: `phonecode update`, and the question at startup when a newer
+ * Updates: `wandr update`, and the question at startup when a newer
  * release is out.
  *
  * The latest version is read from where GitHub sends
@@ -16,7 +16,7 @@ import { liveDaemonPid } from './control-client.ts';
 import { readJson, writeFileAtomic } from './util/files.ts';
 import { isRecord } from './util/guards.ts';
 
-const REPO = 'SloanBDavis/phone-code';
+const REPO = 'SloanBDavis/wandr';
 const LATEST_URL = `https://github.com/${REPO}/releases/latest`;
 const SCRIPT_URL = `https://raw.githubusercontent.com/${REPO}/main/install.sh`;
 const CHECK_EVERY_MS = 12 * 60 * 60_000;
@@ -43,7 +43,7 @@ export function isNewer(candidate: string, current: string): boolean {
 /** The latest release's version, without the `v`. */
 export async function latestVersion(timeoutMs = CHECK_TIMEOUT_MS): Promise<string | undefined> {
   try {
-    const res = await fetch(process.env['PHONECODE_LATEST_URL'] || LATEST_URL, {
+    const res = await fetch(process.env['WANDR_LATEST_URL'] || LATEST_URL, {
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -54,7 +54,7 @@ export async function latestVersion(timeoutMs = CHECK_TIMEOUT_MS): Promise<strin
   }
 }
 
-/** How this phonecode got here, which decides how it is updated. */
+/** How this wandr got here, which decides how it is updated. */
 export type InstallKind =
   | { kind: 'standalone'; path: string }
   | { kind: 'app'; path: string }
@@ -75,13 +75,13 @@ export function installKind(): InstallKind {
 }
 
 const HOW: Record<Exclude<InstallKind['kind'], 'standalone'>, string> = {
-  app: 'This phonecode is inside the Mac app: update the app (PhoneCode > Check for Updates).',
-  npm: 'This phonecode was installed with npm: run `npm install -g phone-code@latest`.',
-  source: 'This phonecode runs from source: `git pull` updates it.',
+  app: 'This wandr is inside the Mac app: update the app (Wandr > Check for Updates).',
+  npm: 'This wandr was installed with npm: run `npm install -g wandr@latest`.',
+  source: 'This wandr runs from source: `git pull` updates it.',
 };
 
 async function installScript(): Promise<string> {
-  const local = process.env['PHONECODE_INSTALL_SCRIPT'];
+  const local = process.env['WANDR_INSTALL_SCRIPT'];
   if (local) return Bun.file(local).text();
   const res = await fetch(SCRIPT_URL, { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`could not download the installer (${res.status})`);
@@ -97,15 +97,15 @@ async function install(path: string, version: string): Promise<boolean> {
     stderr: 'inherit',
     env: {
       ...process.env,
-      PHONECODE_INSTALL: dirname(path),
-      PHONECODE_VERSION: `v${version}`,
-      PHONECODE_QUIET: '1',
+      WANDR_INSTALL: dirname(path),
+      WANDR_VERSION: `v${version}`,
+      WANDR_QUIET: '1',
     },
   });
   return (await proc.exited) === 0;
 }
 
-/** `phonecode update`: 0 when up to date or updated. */
+/** `wandr update`: 0 when up to date or updated. */
 export async function updateCommand(home: string): Promise<number> {
   const how = installKind();
   const latest = await latestVersion(15_000);
@@ -114,10 +114,10 @@ export async function updateCommand(home: string): Promise<number> {
     return 1;
   }
   if (!isNewer(latest, DAEMON_VERSION)) {
-    process.stdout.write(`phonecode ${DAEMON_VERSION} is the latest version.\n`);
+    process.stdout.write(`wandr ${DAEMON_VERSION} is the latest version.\n`);
     return 0;
   }
-  process.stdout.write(`phonecode ${latest} is available (this is ${DAEMON_VERSION}).\n`);
+  process.stdout.write(`wandr ${latest} is available (this is ${DAEMON_VERSION}).\n`);
   if (how.kind !== 'standalone') {
     process.stdout.write(`${HOW[how.kind]}\n`);
     return 1;
@@ -129,9 +129,7 @@ export async function updateCommand(home: string): Promise<number> {
     return 1;
   }
   if ((await liveDaemonPid(home)) !== undefined) {
-    process.stdout.write(
-      'phonecode is running: stop it (Ctrl+C) and start it again to use the new version.\n',
-    );
+    process.stdout.write('wandr is running: stop it (Ctrl+C) and start it again to use the new version.\n');
   }
   return 0;
 }
@@ -159,7 +157,7 @@ async function ask(question: string): Promise<string> {
  * check cannot reach GitHub quickly.
  */
 export async function offerUpdate(home: string): Promise<boolean> {
-  if (envFlag('PHONECODE_NO_UPDATE_CHECK') || envFlag('PHONECODE_JSON') || envFlag('CI')) return false;
+  if (envFlag('WANDR_NO_UPDATE_CHECK') || envFlag('WANDR_JSON') || envFlag('CI')) return false;
   if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
   const how = installKind();
   if (how.kind !== 'standalone') return false;
@@ -183,18 +181,16 @@ export async function offerUpdate(home: string): Promise<boolean> {
   const latest = state.latest;
   if (latest === undefined || !isNewer(latest, DAEMON_VERSION)) return false;
   if (state.declined === latest) {
-    process.stdout.write(`phonecode ${latest} is available: run \`phonecode update\`.\n\n`);
+    process.stdout.write(`wandr ${latest} is available: run \`wandr update\`.\n\n`);
     return false;
   }
-  const answer = (
-    await ask(`phonecode ${latest} is available (this is ${DAEMON_VERSION}). Update now? [Y/n] `)
-  )
+  const answer = (await ask(`wandr ${latest} is available (this is ${DAEMON_VERSION}). Update now? [Y/n] `))
     .trim()
     .toLowerCase();
   if (answer !== '' && answer !== 'y' && answer !== 'yes') {
     state.declined = latest;
     await writeFileAtomic(file, JSON.stringify(state)).catch(() => undefined);
-    process.stdout.write('Not now. Later: `phonecode update`.\n\n');
+    process.stdout.write('Not now. Later: `wandr update`.\n\n');
     return false;
   }
   try {
@@ -214,7 +210,7 @@ export async function restart(argv: string[]): Promise<number> {
     stdin: 'inherit',
     stdout: 'inherit',
     stderr: 'inherit',
-    env: { ...process.env, PHONECODE_NO_UPDATE_CHECK: '1' },
+    env: { ...process.env, WANDR_NO_UPDATE_CHECK: '1' },
   });
   // Ctrl+C at the terminal reaches both processes: the new one shuts down and this
   // one waits for it. A signal sent to this process alone is passed on.

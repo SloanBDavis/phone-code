@@ -8,7 +8,7 @@ import {
   type ResumableSession,
   type SessionInfo,
   type SlashCommand,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 import { agentDisplayName, listAdapters, type AdapterRegistry } from '../agents/types.ts';
 import type { StatePaths } from '../config.ts';
 import { assertDirectory, expandPath } from '../fs-list.ts';
@@ -44,11 +44,11 @@ function isPersisted(v: unknown): v is PersistedSession {
 function childEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && !k.startsWith('PHONECODE_')) env[k] = v;
+    if (v !== undefined && !k.startsWith('WANDR_')) env[k] = v;
   }
   env['TERM'] = 'xterm-256color';
   env['COLORTERM'] = 'truecolor';
-  env['TERM_PROGRAM'] = 'phone-code';
+  env['TERM_PROGRAM'] = 'wandr';
   env['LANG'] ??= 'en_US.UTF-8';
   return env;
 }
@@ -151,7 +151,7 @@ export class SessionManager implements SessionHost {
     return this.sessions.get(id);
   }
 
-  /** The phone-code session that already is this agent conversation, if any. */
+  /** The wandr session that already is this agent conversation, if any. */
   private findResumed(agent: AgentId, resumeId: string): ChatSession | undefined {
     for (const s of this.sessions.values()) {
       if (!(s instanceof ChatSession) || s.info.agent !== agent) continue;
@@ -162,7 +162,7 @@ export class SessionManager implements SessionHost {
 
   async create(params: CreateSessionParams): Promise<SessionInfo> {
     if (params.kind === 'agent' && params.resumeId !== undefined) {
-      // Continuing a chat that is already a phone-code session (in the sidebar or
+      // Continuing a chat that is already a wandr session (in the sidebar or
       // archived) opens that session instead of making a duplicate.
       const existing = this.findResumed(params.agent ?? DEFAULT_AGENT, params.resumeId);
       if (existing !== undefined) {
@@ -239,9 +239,9 @@ export class SessionManager implements SessionHost {
 
   /**
    * With a `query` (even `{}`): "All chats" across every agent, merged with
-   * phone-code's own sessions (history/service.ts). Without one, the older
+   * wandr's own sessions (history/service.ts). Without one, the older
    * resume picker: native agents only (or the one asked for), each entry that
-   * already is a phone-code session marked with its `sessionId`.
+   * already is a wandr session marked with its `sessionId`.
    */
   async history(agent: AgentId | undefined, query?: HistoryQuery): Promise<ResumableSession[]> {
     if (query !== undefined) return this.historyIndex.query(agent, query, this.known());

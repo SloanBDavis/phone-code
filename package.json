@@ -1,5 +1,5 @@
 {
-  "name": "phone-code-monorepo",
+  "name": "wandr-monorepo",
   "private": true,
   "license": "MIT",
   "workspaces": [
@@ -8,7 +8,7 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "bun run --filter @phone-code/web build && bun run --filter phone-code build",
+    "build": "bun run --filter @wandr/web build && bun run --filter wandr build",
     "release": "bun scripts/build-release.ts",
     "screenshots": "bun scripts/screenshots.ts",
     "docs:protocol": "bun scripts/protocol-doc.ts",

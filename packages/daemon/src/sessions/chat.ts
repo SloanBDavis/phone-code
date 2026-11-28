@@ -15,7 +15,7 @@ import {
   type SessionStatus,
   type SlashCommand,
   type UserItem,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 import {
   agentDisplayName,
   type AdapterRegistry,
@@ -175,7 +175,7 @@ export class ChatSession implements LiveSession {
     const info: SessionInfo = { ...rec.info, status };
     if (info.agent !== undefined && info.agentName === undefined)
       info.agentName = agentDisplayName(deps.adapters, info.agent);
-    // Followed chats from before phone-code knew which were opened: none counts as opened.
+    // Followed chats from before wandr knew which were opened: none counts as opened.
     if (
       info.agent !== undefined &&
       deps.adapters[info.agent]?.external === true &&
@@ -220,7 +220,7 @@ export class ChatSession implements LiveSession {
     if (adapter === undefined) {
       this.notice(
         'error',
-        `${this.info.agentName ?? kind} is not set up on this computer any more (no agent "${kind}" in phone-code's agent list).`,
+        `${this.info.agentName ?? kind} is not set up on this computer any more (no agent "${kind}" in wandr's agent list).`,
       );
       this.setStatus('error');
       return undefined;

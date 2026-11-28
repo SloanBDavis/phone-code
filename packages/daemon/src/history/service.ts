@@ -1,8 +1,8 @@
 /**
  * "All chats" (`history.list` with a `query`): one newest-first list of every
- * conversation the host knows, from every harness, merged with phone-code's
+ * conversation the host knows, from every harness, merged with wandr's
  * own sessions (archived ones included) and de-duplicated, so a conversation
- * that already is a phone-code session appears once, with `sessionId` set.
+ * that already is a wandr session appears once, with `sessionId` set.
  *
  * Sources, all queried in parallel:
  *   - Harnesses with a `history` source (Claude Code, Codex): incremental
@@ -12,14 +12,14 @@
  *   - Other ACP agents that can list sessions (session/list): each needs its own
  *     process, so each gets ACP_WAIT_MS; a slow one is left out of this answer
  *     (its result is cached for the next query) and never holds up the rest.
- *   - phone-code's own transcripts (also indexed), for sessions of any agent.
+ *   - wandr's own transcripts (also indexed), for sessions of any agent.
  *
  * Searching walks the in-memory index in chunks, yielding to the event loop
  * between them, so a large index never stalls the daemon.
  */
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentId, HistoryQuery, ResumableSession, SessionInfo } from '@phone-code/protocol';
+import type { AgentId, HistoryQuery, ResumableSession, SessionInfo } from '@wandr/protocol';
 import { agentDisplayName, listAdapters, type AdapterRegistry } from '../agents/types.ts';
 import type { StatePaths } from '../config.ts';
 import { log } from '../log.ts';
@@ -33,7 +33,7 @@ const MAX_LIMIT = 200;
 const CHUNK = 250;
 const SNIPPET = 140;
 
-/** A phone-code session as the history needs it. */
+/** A wandr session as the history needs it. */
 export interface KnownSession {
   info: SessionInfo;
   /** The agent's own id for the conversation (what resumeId is for that agent). */
@@ -94,7 +94,7 @@ export class HistoryService {
     }
     this.transcripts = new ConversationIndex(
       paths.index,
-      'phonecode',
+      'wandr',
       () => listTranscriptFiles(paths.transcripts),
       extractTranscript,
     );
@@ -112,7 +112,7 @@ export class HistoryService {
   stats(): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const [id, index] of this.indexes) out[id] = index.lastRefresh;
-    out['phonecode'] = this.transcripts.lastRefresh;
+    out['wandr'] = this.transcripts.lastRefresh;
     return out;
   }
 
@@ -193,7 +193,7 @@ export class HistoryService {
         if (prev === undefined || prev.entry.updatedAt < c.entry.updatedAt) byKey.set(key, c);
       }
     }
-    // Overlay phone-code's own sessions: the same conversation appears once.
+    // Overlay wandr's own sessions: the same conversation appears once.
     for (const s of sessions) {
       const a = s.info.agent;
       if (s.info.kind !== 'agent' || a === undefined || !want(a)) continue;

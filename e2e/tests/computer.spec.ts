@@ -6,7 +6,7 @@
 import { expect, test } from '../lib/fixtures.ts';
 import { openComputer, shot } from '../lib/ui.ts';
 
-test.use({ daemonOptions: { env: { PHONECODE_CODEX_BIN: '/nonexistent/codex' } } });
+test.use({ daemonOptions: { env: { WANDR_CODEX_BIN: '/nonexistent/codex' } } });
 
 test('an unavailable harness is dimmed with what to run on the computer', async ({ phone }) => {
   await phone.testId('composer-harness').click();

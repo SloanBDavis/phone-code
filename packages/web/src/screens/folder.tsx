@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import type { FsListResult } from '@phone-code/protocol';
+import type { FsListResult } from '@wandr/protocol';
 import '../styles/folder.css';
 import { client } from '../lib/client';
 import { host } from '../lib/state';

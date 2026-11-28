@@ -18,7 +18,7 @@ function AppMark({ size = 88 }: { size?: number }): JSX.Element {
 async function handleInput(input: string, setError: (e: string | null) => void): Promise<boolean> {
   const p = parsePairing(input);
   if (!p) {
-    setError('That does not look like a phone-code link or pairing code.');
+    setError('That does not look like a wandr link or pairing code.');
     return false;
   }
   if (p.origin && p.origin !== location.origin) {
@@ -63,7 +63,7 @@ function AutoPair({ code }: { code: string }): JSX.Element {
       <h1 class="pair-title">Couldn't pair</h1>
       <p class="pair-text">{error}</p>
       <p class="pair-text small">
-        Run <code class="cmd">npx phone-code</code> on your computer again and scan the new QR code.
+        Run <code class="cmd">npx wandr</code> on your computer again and scan the new QR code.
       </p>
       <button
         type="button"
@@ -114,7 +114,7 @@ function ManualPair(): JSX.Element {
     <div class="pair-scroll" data-testid="pair-manual">
       <div class="pair-hero">
         <AppMark size={96} />
-        <h1 class="pair-title">phone-code</h1>
+        <h1 class="pair-title">wandr</h1>
         <p class="pair-text">Your terminal, Claude Code and Codex, on your phone.</p>
       </div>
       {pairReason.value && (
@@ -128,7 +128,7 @@ function ManualPair(): JSX.Element {
           <span class="step-n">1</span>
           <span>
             On your computer, run
-            <code class="cmd block">npx phone-code</code>
+            <code class="cmd block">npx wandr</code>
           </span>
         </li>
         <li>
@@ -213,8 +213,8 @@ export function InstallCoach(): JSX.Element {
         <h1 class="pair-title">Paired with {name}</h1>
         <p class="pair-text">
           {secure
-            ? 'Add phone-code to your Home Screen for full screen, notifications and instant launch.'
-            : 'Add phone-code to your Home Screen for full screen and instant launch.'}
+            ? 'Add wandr to your Home Screen for full screen, notifications and instant launch.'
+            : 'Add wandr to your Home Screen for full screen and instant launch.'}
         </p>
       </div>
       {!secure && (
@@ -248,7 +248,7 @@ export function InstallCoach(): JSX.Element {
           <span class="coach-icon is-app">
             <img src="/icons/icon.svg" alt="" width={30} height={30} />
           </span>
-          <span>Open phone-code from your Home Screen. It signs itself in.</span>
+          <span>Open wandr from your Home Screen. It signs itself in.</span>
         </li>
       </ol>
       {!handoffCode.value && isIOS() && (

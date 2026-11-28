@@ -1,12 +1,12 @@
 /**
- * ACP (Agent Client Protocol v1) payloads -> phone-code ChatItems.
+ * ACP (Agent Client Protocol v1) payloads -> wandr ChatItems.
  *
  * Shapes follow schema/v1/schema.json of @agentclientprotocol/sdk 2.8.0 and
  * the spec repo at v1.20.0 (agentclientprotocol/agent-client-protocol).
  * Everything here is defensive: an agent's JSON is untrusted, fields may be
  * missing, and unknown variants must never throw.
  */
-import type { PermissionMode, ToolDetail, ToolItem, ToolStatus } from '@phone-code/protocol';
+import type { PermissionMode, ToolDetail, ToolItem, ToolStatus } from '@wandr/protocol';
 import {
   arr,
   displayPath,
@@ -484,7 +484,7 @@ export function selectValues(options: unknown): AcpChoice[] {
 }
 
 /**
- * Map an agent's own modes onto phone-code's PermissionMode, only where the
+ * Map an agent's own modes onto wandr's PermissionMode, only where the
  * meaning is clear from the id/name/description:
  *   bypassPermissions  yolo, bypass…, full access, auto-approves all, dangerous
  *   acceptEdits        accept edits, auto edit, auto-approves edit(s)

@@ -11,9 +11,9 @@ import { waitForUrl, type Tunnel } from './tunnel.ts';
 
 const MAC_TAILSCALE = '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
 
-/** The macOS app's bundled CLI (PHONECODE_TAILSCALE_APP overrides it, for tests on any OS). */
+/** The macOS app's bundled CLI (WANDR_TAILSCALE_APP overrides it, for tests on any OS). */
 export function macAppCli(): string | undefined {
-  const override = process.env['PHONECODE_TAILSCALE_APP'];
+  const override = process.env['WANDR_TAILSCALE_APP'];
   if (override !== undefined && override !== '') return existsSync(override) ? override : undefined;
   return process.platform === 'darwin' && existsSync(MAC_TAILSCALE) ? MAC_TAILSCALE : undefined;
 }
@@ -22,7 +22,7 @@ export function tailscaleBin(): string | undefined {
   return Bun.which('tailscale') ?? macAppCli();
 }
 
-/** Why the last `tailscale serve` did not give us a URL (shown by `phonecode setup`). */
+/** Why the last `tailscale serve` did not give us a URL (shown by `wandr setup`). */
 export let lastServeError: string | undefined;
 
 interface TailscaleInfo {

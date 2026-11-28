@@ -1,6 +1,6 @@
 import { appendFile, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatItem } from '@phone-code/protocol';
+import type { ChatItem } from '@wandr/protocol';
 import { log } from '../log.ts';
 import { writeFileAtomic } from '../util/files.ts';
 import { isRecord, parseJson } from '../util/guards.ts';

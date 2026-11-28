@@ -5,8 +5,8 @@
  *   bytes, so the same picture is stored once per session.
  * - The media type comes from the bytes (sniff.ts); anything that is not
  *   PNG, JPEG, GIF or WebP is refused.
- * - Caps: one image (PHONECODE_IMAGE_MAX_MB, default 10 MB), one session
- *   (default 200 MB) and a total disk budget (PHONECODE_IMAGE_BUDGET_MB,
+ * - Caps: one image (WANDR_IMAGE_MAX_MB, default 10 MB), one session
+ *   (default 200 MB) and a total disk budget (WANDR_IMAGE_BUDGET_MB,
  *   default 1024 MB) enforced by deleting the least recently used images,
  *   thumbnails included. Transcripts keep their refs; an evicted image
  *   answers 404.
@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ImageRef } from '@phone-code/protocol';
+import type { ImageRef } from '@wandr/protocol';
 import { log } from '../log.ts';
 import { sniffImage, type Sniffed } from './sniff.ts';
 
@@ -74,9 +74,9 @@ export class ImageStore {
   private readonly entries = new Map<string, Entry>();
   private total = 0;
   private readonly loaded: Promise<void>;
-  readonly maxImage = envMb('PHONECODE_IMAGE_MAX_MB', 10 * MB);
-  readonly maxSession = envMb('PHONECODE_IMAGE_SESSION_MB', 200 * MB);
-  readonly budget = envMb('PHONECODE_IMAGE_BUDGET_MB', 1024 * MB);
+  readonly maxImage = envMb('WANDR_IMAGE_MAX_MB', 10 * MB);
+  readonly maxSession = envMb('WANDR_IMAGE_SESSION_MB', 200 * MB);
+  readonly budget = envMb('WANDR_IMAGE_BUDGET_MB', 1024 * MB);
 
   constructor(readonly root: string) {
     this.loaded = this.scan().catch((err: unknown) => log.warn('image store scan failed', err));

@@ -1,4 +1,4 @@
-/* phone-code service worker.
+/* wandr service worker.
  *
  * - App shell (index + hashed assets) is precached, so launch is instant and
  *   works offline; navigations are served cache-first and refreshed in the
@@ -11,7 +11,7 @@
 
 const SHELL = SHELL_PLACEHOLDER;
 const BUILD = BUILD_PLACEHOLDER;
-const CACHE = `phone-code-${BUILD}`;
+const CACHE = `wandr-${BUILD}`;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -27,9 +27,7 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(
-          keys.filter((k) => k.startsWith('phone-code-') && k !== CACHE).map((k) => caches.delete(k)),
-        ),
+        Promise.all(keys.filter((k) => k.startsWith('wandr-') && k !== CACHE).map((k) => caches.delete(k))),
       )
       .then(() => self.clients.claim()),
   );
@@ -98,9 +96,9 @@ self.addEventListener('push', (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch {
-    data = { title: 'phone-code', body: event.data ? event.data.text() : '' };
+    data = { title: 'wandr', body: event.data ? event.data.text() : '' };
   }
-  const title = data.title || 'phone-code';
+  const title = data.title || 'wandr';
   event.waitUntil(
     self.registration.showNotification(title, {
       body: data.body || '',

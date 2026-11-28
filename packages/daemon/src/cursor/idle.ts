@@ -15,7 +15,7 @@ export function parseHidIdle(out: string): number | undefined {
 
 export async function computerIdleMs(): Promise<number | undefined> {
   // Test hook: a file holding the idle time in milliseconds.
-  const file = process.env['PHONECODE_IDLE_FILE'];
+  const file = process.env['WANDR_IDLE_FILE'];
   if (file) {
     try {
       const ms = Number((await readFile(file, 'utf8')).trim());

@@ -1,7 +1,7 @@
 /**
  * PairingAuth bug 5 (formal/README.md): while the daemon is starting it already
  * serves HTTP and the websocket, but control.json has no port yet. An offline
- * `phonecode revoke` used to edit devices.json under it; the daemon kept the
+ * `wandr revoke` used to edit devices.json under it; the daemon kept the
  * device in memory and wrote it back. The CLI must refuse instead.
  *
  * A fake `tailscale` holds the daemon in that window: `status` reports a

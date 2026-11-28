@@ -45,7 +45,7 @@ jobs:
       - run: bun run check
       - run: bun run build
       - name: Smoke-test the compiled binary
-        run: bun scripts/smoke-binary.ts packages/daemon/dist/phonecode
+        run: bun scripts/smoke-binary.ts packages/daemon/dist/wandr
       - name: Playwright version
         id: pw
         working-directory: e2e

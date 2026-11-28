@@ -35,7 +35,7 @@ export interface DaemonOptions {
   insecure?: boolean;
   /** With no --url/--tunnel/--insecure, try tailscale serve then cloudflared. Default true. */
   autoTunnel?: boolean;
-  /** State directory; defaults to PHONECODE_HOME or ~/.phonecode. */
+  /** State directory; defaults to WANDR_HOME or ~/.wandr. */
   home?: string;
 }
 
@@ -69,7 +69,7 @@ export interface ControlFile {
 async function loadWebAssets(): Promise<WebAssets> {
   const here = import.meta.dir;
   const candidates = [
-    process.env['PHONECODE_WEB_DIR'],
+    process.env['WANDR_WEB_DIR'],
     // Compiled executable: embedded next to the entrypoint (/$bunfs/root/web).
     Bun.isStandaloneExecutable ? join(dirname(Bun.main), 'web') : undefined,
     join(here, '..', '..', 'web', 'dist'), // monorepo dev: packages/web/dist
@@ -88,7 +88,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   await mkdir(home, { recursive: true, mode: 0o700 });
   const controlToken = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
   // Claim the state dir before reading devices.json: from here on an offline
-  // `phonecode revoke` sees a live daemon and refuses to edit the file under it.
+  // `wandr revoke` sees a live daemon and refuses to edit the file under it.
   const starting: ControlFile = { pid: process.pid, port: 0, token: controlToken };
   await writeFileAtomic(paths.control, JSON.stringify(starting));
 
@@ -110,7 +110,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   await manager.ensureDirs();
 
   cursor.attachManager(manager);
-  // A Cursor connected by an older phone-code: its hook script and timeout follow this version.
+  // A Cursor connected by an older wandr: its hook script and timeout follow this version.
   void refreshCursor().catch((err: unknown) => log.warn('could not update the Cursor hooks', err));
   const host = new HostInfoProvider(adapters);
   manager.catalogCommands = (agent) => host.commandsFor(agent);
@@ -124,7 +124,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   // The link carries the long form of the code (never rate limited); the banner shows the typed form.
   const pairUrlFor = (link: string): string => `${publicUrl}/#/pair?c=${encodeURIComponent(link)}`;
   // Test hook: a shorter pairing code lifetime (the e2e suite checks expiry).
-  const pairTtl = Number(process.env['PHONECODE_PAIR_TTL_MS']);
+  const pairTtl = Number(process.env['WANDR_PAIR_TTL_MS']);
   const newPairCode = (): PairCode => {
     const { code, link, expiresAt } = pairing.create('pair', pairTtl > 0 ? pairTtl : undefined);
     return { code, expiresAt, pairUrl: pairUrlFor(link) };
@@ -180,11 +180,11 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   host.setConnection(connectionInfo(resolved));
   manager.historyIndex.warm();
 
-  const fixed = process.env['PHONECODE_PAIR_CODE'];
+  const fixed = process.env['WANDR_PAIR_CODE'];
   let pair: PairCode;
   if (fixed !== undefined && fixed !== '') {
     const code = pairing.addFixed(fixed);
-    log.warn('PHONECODE_PAIR_CODE is set: that pairing code never expires and can be reused (testing only)');
+    log.warn('WANDR_PAIR_CODE is set: that pairing code never expires and can be reused (testing only)');
     pair = { code, expiresAt: Number.POSITIVE_INFINITY, pairUrl: pairUrlFor(code) };
   } else {
     pair = newPairCode();

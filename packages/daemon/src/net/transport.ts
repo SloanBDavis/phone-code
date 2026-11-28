@@ -1,5 +1,5 @@
 /**
- * Transport security rules. By default phone-code refuses plain HTTP beyond
+ * Transport security rules. By default wandr refuses plain HTTP beyond
  * loopback: the pairing code, the device token and the whole terminal would
  * otherwise cross the network readable by anyone on it.
  */
@@ -85,11 +85,11 @@ export function arrivedOverHttps(req: Request, ip: string, publicUrl: string | u
  */
 export function transportRefusal(req: Request, ip: string): string | undefined {
   if (!isLoopbackIp(ip)) {
-    return 'phone-code refuses unencrypted connections from the network. Use the https URL the daemon prints, or restart it with --insecure.';
+    return 'wandr refuses unencrypted connections from the network. Use the https URL the daemon prints, or restart it with --insecure.';
   }
   const proto = forwardedProto(req) ?? cfScheme(req);
   if (proto !== undefined && proto !== 'https') {
-    return 'This request reached phone-code through a proxy over plain http. Use the https URL.';
+    return 'This request reached wandr through a proxy over plain http. Use the https URL.';
   }
   return undefined;
 }

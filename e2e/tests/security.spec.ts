@@ -94,7 +94,7 @@ test('authenticated HTTP endpoints and the control API refuse strangers', async 
   expect((await post('/api/handoff', { authorization: 'Bearer nope-nope-nope-nope-nope' })).status).toBe(401);
   expect((await post('/api/unpair')).status).toBe(401);
   expect((await post('/_control/pair')).status).toBe(403);
-  expect((await post('/_control/pair', { 'x-phonecode-control': 'guess' })).status).toBe(403);
+  expect((await post('/_control/pair', { 'x-wandr-control': 'guess' })).status).toBe(403);
   expect((await post('/api/pair', { 'content-type': 'application/json' })).status).toBe(400);
 });
 

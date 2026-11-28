@@ -110,7 +110,7 @@ export async function diagnoseTailscale(
   const app = macAppCli();
   const cliNote =
     onPath === null && app !== undefined
-      ? `The \`tailscale\` command is not on your PATH; phone-code uses the app's own CLI at ${app}. ` +
+      ? `The \`tailscale\` command is not on your PATH; wandr uses the app's own CLI at ${app}. ` +
         'To use it in a terminal too, choose "Install CLI" in the Tailscale app\'s settings (standalone app), ' +
         `or add: alias tailscale="${app}"`
       : undefined;
@@ -133,7 +133,7 @@ export async function diagnoseTailscale(
       state: 'no-answer',
       summary: `Tailscale did not answer within ${Math.round(timeoutMs / 100) / 10} s (\`tailscale status\` hung).`,
       next: [
-        `${restart}, then run \`phonecode setup\` again.`,
+        `${restart}, then run \`wandr setup\` again.`,
         'If it keeps hanging, update Tailscale. Meanwhile you can use one of the routes below.',
       ],
     });
@@ -156,7 +156,7 @@ export async function diagnoseTailscale(
     return withNote({
       state: 'daemon-down',
       summary: `Tailscale answered with an error: ${(res.stderr || res.stdout).trim().split('\n')[0] ?? ''}`,
-      next: [`${restart}, then run \`phonecode setup\` again.`],
+      next: [`${restart}, then run \`wandr setup\` again.`],
     });
   }
   const backend = typeof st['BackendState'] === 'string' ? st['BackendState'] : '';
@@ -191,7 +191,7 @@ export async function diagnoseTailscale(
     return withNote({
       state: 'starting',
       summary: `Tailscale is still starting (state ${backend || 'unknown'}).`,
-      next: ['Wait a few seconds and run `phonecode setup` again.'],
+      next: ['Wait a few seconds and run `wandr setup` again.'],
     });
   const tailnet = isRecord(st['CurrentTailnet']) ? st['CurrentTailnet'] : {};
   if (tailnet['MagicDNSEnabled'] !== true)
@@ -200,7 +200,7 @@ export async function diagnoseTailscale(
       summary: 'MagicDNS is turned off for your tailnet, so there is no https name for this computer.',
       next: [
         `Open ${DNS_ADMIN}, turn on MagicDNS, and under "HTTPS Certificates" click Enable HTTPS.`,
-        'Then run `phonecode setup` again.',
+        'Then run `wandr setup` again.',
       ],
     });
   const certs: unknown = st['CertDomains'];
@@ -211,7 +211,7 @@ export async function diagnoseTailscale(
       summary: 'HTTPS certificates are not enabled for your tailnet.',
       next: [
         `Open ${DNS_ADMIN}, and under "HTTPS Certificates" click Enable HTTPS.`,
-        'Then run `phonecode setup` again.',
+        'Then run `wandr setup` again.',
       ],
     });
   if (lastServeError !== undefined)
@@ -224,7 +224,7 @@ export async function diagnoseTailscale(
   return withNote({
     state: 'ready',
     summary: `Tailscale is ready: phones on your tailnet will open https://${domain}`,
-    next: ['Start phone-code: phonecode (it runs `tailscale serve` and shows the QR code).'],
+    next: ['Now run `wandr`: it starts `tailscale serve` and shows the QR code.'],
     domain,
   });
 }
@@ -233,15 +233,15 @@ export async function diagnoseTailscale(
 export function otherRoutes(port: number): string[] {
   return [
     'Without Tailscale:',
-    '  Same Wi-Fi: phonecode --insecure',
+    '  Same Wi-Fi: wandr --insecure',
     '    Plain http on your local network. It only works while the phone is on the same network,',
     '    and anyone else on that network can read the pairing code, your device token, your',
     '    terminal and your chats, and could take over the session. The browser also treats the',
     '    page as insecure, so notifications, a proper Home Screen app and the in-app QR scanner',
     '    do not work. Use it only on a network you trust, never on public Wi-Fi.',
-    '  Public tunnel: phonecode --tunnel',
+    '  Public tunnel: wandr --tunnel',
     '    A public https address through a Cloudflare quick tunnel (needs cloudflared). Anyone who',
     '    learns the address reaches the pairing page; the pairing code and device tokens still protect it.',
-    `  Your own https reverse proxy to localhost:${port}: phonecode --url https://your.host`,
+    `  Your own https reverse proxy to localhost:${port}: wandr --url https://your.host`,
   ];
 }

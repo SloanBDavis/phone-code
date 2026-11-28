@@ -16,5 +16,5 @@ DerivedData/
 xcuserdata/
 *.xcresult
 apple/Config/Signing.local.xcconfig
-apple/PhoneCodeCore/.swiftpm/
+apple/WandrCore/.swiftpm/
 apple/build/

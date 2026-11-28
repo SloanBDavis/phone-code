@@ -81,7 +81,7 @@ const SHOTS: Shot[] = [
 
 async function startDaemon(home: string): Promise<{ url: string; stop: () => Promise<void> }> {
   const proc = Bun.spawn(['bun', join(root, 'packages', 'daemon', 'src', 'cli.ts'), '--local', '--no-qr'], {
-    env: { ...process.env, PHONECODE_HOME: home, PHONECODE_JSON: '1', PHONECODE_ECHO_AGENT: '1' },
+    env: { ...process.env, WANDR_HOME: home, WANDR_JSON: '1', WANDR_ECHO_AGENT: '1' },
     stdout: 'pipe',
     stderr: 'inherit',
     stdin: 'ignore',
@@ -93,7 +93,7 @@ async function startDaemon(home: string): Promise<{ url: string; stop: () => Pro
     const { value, done } = await reader.read();
     if (done) throw new Error(`daemon exited before it was ready:\n${buf}`);
     buf += decoder.decode(value);
-    const m = /PHONECODE_READY (\{.*\})\n/.exec(buf);
+    const m = /WANDR_READY (\{.*\})\n/.exec(buf);
     if (m?.[1] !== undefined) {
       const ready: unknown = JSON.parse(m[1]);
       const port = typeof ready === 'object' && ready !== null && 'port' in ready ? ready.port : undefined;
@@ -111,7 +111,7 @@ async function startDaemon(home: string): Promise<{ url: string; stop: () => Pro
 }
 
 if (!process.argv.includes('--skip-build')) {
-  const build = Bun.spawn(['bun', 'run', '--filter', '@phone-code/web', 'build'], {
+  const build = Bun.spawn(['bun', 'run', '--filter', '@wandr/web', 'build'], {
     cwd: root,
     stdout: 'ignore',
     stderr: 'inherit',
@@ -120,7 +120,7 @@ if (!process.argv.includes('--skip-build')) {
 }
 
 mkdirSync(outDir, { recursive: true });
-const home = mkdtempSync(join(tmpdir(), 'phonecode-shots-'));
+const home = mkdtempSync(join(tmpdir(), 'wandr-shots-'));
 const daemon = await startDaemon(home);
 const browser = await pw.chromium.launch();
 const iphone = pw.devices['iPhone 15 Pro'];

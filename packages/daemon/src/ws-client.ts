@@ -5,7 +5,7 @@ import {
   type ErrorCode,
   type HostInfo,
   type ServerMessage,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 import type { DeviceRecord, DeviceStore } from './auth/devices.ts';
 import { connectCursor, cursorStatus, disconnectCursor } from './cursor/hooks.ts';
 import { listDirectory } from './fs-list.ts';

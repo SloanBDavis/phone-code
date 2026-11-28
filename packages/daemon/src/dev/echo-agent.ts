@@ -1,13 +1,13 @@
 /**
  * A fake agent for developing the daemon and the web app without Claude Code
- * or Codex installed. Enabled with PHONECODE_ECHO_AGENT=1.
+ * or Codex installed. Enabled with WANDR_ECHO_AGENT=1.
  *
  * It streams back what you send. Magic words in the message:
  *   "perm"  asks for permission before a fake Bash tool call
  *   "ask"   asks a multiple-choice question
  *   "slow"  streams slowly (try interrupting)
  */
-import type { AgentKind, PermissionDecision, PermissionMode } from '@phone-code/protocol';
+import type { AgentKind, PermissionDecision, PermissionMode } from '@wandr/protocol';
 import type { AdapterRegistry, AgentAdapter, AgentEvents, AgentSession } from '../agents/types.ts';
 import { randomId } from '../util/files.ts';
 

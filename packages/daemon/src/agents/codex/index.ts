@@ -40,7 +40,7 @@ import type {
   ToolItem,
   TurnItem,
   ToolStatus,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 import type {
   AgentAdapter,
   AgentAttachment,
@@ -74,7 +74,7 @@ const DEFAULT_MODELS: ModelOption[] = [{ id: 'gpt-5-codex' }, { id: 'gpt-5' }];
 
 /**
  * The app-server has no slash commands of its own (they are a TUI feature),
- * so phone-code maps these onto its stable methods. Skills reported by
+ * so wandr maps these onto its stable methods. Skills reported by
  * `skills/list` are added per session and sent the way the TUI's composer
  * does, as a `$skill` mention in the text.
  */
@@ -105,7 +105,7 @@ function dataUrlBytes(url: string | undefined): string | undefined {
 }
 
 export function codexBin(env: NodeJS.ProcessEnv = process.env): string {
-  return env.PHONECODE_CODEX_BIN || 'codex';
+  return env.WANDR_CODEX_BIN || 'codex';
 }
 
 let discoveredModels: ModelOption[] | undefined;
@@ -189,7 +189,7 @@ class CodexSession implements AgentSession {
   private threadId: string | undefined;
   private turnId: string | undefined;
   private model: string | undefined;
-  /** Thinking level chosen on phone-code (sent with the next turn/start). */
+  /** Thinking level chosen on wandr (sent with the next turn/start). */
   private effort: string | undefined;
   private mode: PermissionMode;
   private readonly items = new Map<string, ChatItem>();
@@ -251,7 +251,7 @@ class CodexSession implements AgentSession {
     void proc.exited.then((info) => this.onExit(proc, info));
     try {
       await this.call('initialize', {
-        clientInfo: { name: 'phone_code', title: 'phone-code', version: CLIENT_VERSION },
+        clientInfo: { name: 'wandr', title: 'wandr', version: CLIENT_VERSION },
         capabilities: { experimentalApi: false, requestAttestation: false },
       });
       this.notify('initialized');
@@ -421,7 +421,7 @@ class CodexSession implements AgentSession {
   ): void {
     let text: string;
     if (info.error && /ENOENT/.test(info.error.message)) {
-      text = `Codex CLI not found (${codexBin(this.opts.env ?? process.env)}). Install it with \`npm i -g @openai/codex\` or set PHONECODE_CODEX_BIN.`;
+      text = `Codex CLI not found (${codexBin(this.opts.env ?? process.env)}). Install it with \`npm i -g @openai/codex\` or set WANDR_CODEX_BIN.`;
     } else {
       const tail = oneLine(proc.stderrTail().trim().split('\n').slice(-3).join(' '), 300);
       text = `Codex exited unexpectedly (${info.signal ?? `code ${info.code ?? '?'}`})${tail ? `: ${tail}` : ''}`;
@@ -434,7 +434,7 @@ class CodexSession implements AgentSession {
     if (this.proc !== proc || this.disposed) return;
     this.lost(
       proc,
-      'Codex stopped reading its input, so phone-code stopped it. Send your message again to restart it.',
+      'Codex stopped reading its input, so wandr stopped it. Send your message again to restart it.',
     );
     void proc.kill();
   }
@@ -954,11 +954,11 @@ class CodexSession implements AgentSession {
       }
       case 'mcpServer/elicitation/request':
         this.reply(rpcId, { action: 'decline', content: null });
-        this.notice('info', 'An MCP server asked for input; phone-code declined it (not supported yet).');
+        this.notice('info', 'An MCP server asked for input; wandr declined it (not supported yet).');
         return;
       default:
         // item/tool/call, account/chatgptAuthTokens/refresh, attestation/generate, future requests
-        this.replyError(rpcId, `phone-code does not handle ${method}`);
+        this.replyError(rpcId, `wandr does not handle ${method}`);
         return;
     }
   }
@@ -1219,7 +1219,7 @@ async function probeModels(): Promise<ModelOption[] | undefined> {
     id: 1,
     method: 'initialize',
     params: {
-      clientInfo: { name: 'phone_code', title: 'phone-code', version: CLIENT_VERSION },
+      clientInfo: { name: 'wandr', title: 'wandr', version: CLIENT_VERSION },
       capabilities: null,
     },
   });

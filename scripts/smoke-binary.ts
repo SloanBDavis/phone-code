@@ -1,16 +1,16 @@
 #!/usr/bin/env bun
 /**
- * End-to-end smoke test of a compiled phonecode binary, run from an empty
+ * End-to-end smoke test of a compiled wandr binary, run from an empty
  * temporary directory so nothing from the repo can leak in:
  *
- *   1. start it with --local and a throwaway PHONECODE_HOME
+ *   1. start it with --local and a throwaway WANDR_HOME
  *   2. load the pairing page and one hashed asset (embedded web app)
  *   3. pair over HTTP, open the websocket, start a terminal running /bin/sh,
  *      type a command and see its output (pty)
  *   4. resubscribe and check the snapshot contains that output (screen worker)
  *   5. stop it with SIGINT and expect exit code 0
  *
- * Usage: bun scripts/smoke-binary.ts path/to/phonecode
+ * Usage: bun scripts/smoke-binary.ts path/to/wandr
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,11 +18,11 @@ import { join, resolve } from 'node:path';
 
 const arg = process.argv[2];
 if (arg === undefined) {
-  console.error('usage: bun scripts/smoke-binary.ts path/to/phonecode');
+  console.error('usage: bun scripts/smoke-binary.ts path/to/wandr');
   process.exit(2);
 }
 const bin = resolve(arg);
-const dir = mkdtempSync(join(tmpdir(), 'phonecode-smoke-'));
+const dir = mkdtempSync(join(tmpdir(), 'wandr-smoke-'));
 
 function check(ok: boolean, what: string): void {
   if (!ok) throw new Error(`FAILED: ${what}`);
@@ -33,7 +33,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 const proc = Bun.spawn([bin, '--local', '--no-qr', '--port', '17999'], {
   cwd: dir,
-  env: { ...process.env, PHONECODE_HOME: join(dir, 'home'), PHONECODE_JSON: '1' },
+  env: { ...process.env, WANDR_HOME: join(dir, 'home'), WANDR_JSON: '1' },
   stdout: 'pipe',
   stderr: 'inherit',
   stdin: 'ignore',
@@ -45,9 +45,9 @@ async function readyLine(): Promise<{ port: number; pairCode: string }> {
   let buf = '';
   for (;;) {
     const { value, done } = await reader.read();
-    if (done) throw new Error(`phonecode exited before it was ready:\n${buf}`);
+    if (done) throw new Error(`wandr exited before it was ready:\n${buf}`);
     buf += decoder.decode(value);
-    const m = /PHONECODE_READY (\{.*\})\n/.exec(buf);
+    const m = /WANDR_READY (\{.*\})\n/.exec(buf);
     if (m?.[1] === undefined) continue;
     reader.releaseLock();
     const ready: unknown = JSON.parse(m[1]);

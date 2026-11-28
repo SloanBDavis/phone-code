@@ -1,14 +1,14 @@
 {
-  "name": "phone-code",
+  "name": "wandr",
   "version": "0.5.4",
   "private": true,
-  "description": "Host daemon for phone-code: your terminal, Claude Code and Codex as a native-feeling chat on your phone.",
+  "description": "Host daemon for wandr: your terminal, Claude Code and Codex as a native-feeling chat on your phone.",
   "license": "MIT",
   "bin": {
-    "phonecode": "./dist/phonecode"
+    "wandr": "./dist/wandr"
   },
   "files": [
-    "dist/phonecode"
+    "dist/wandr"
   ],
   "type": "module",
   "scripts": {
@@ -17,7 +17,7 @@
     "typecheck": "tsgo -p . --noEmit"
   },
   "dependencies": {
-    "@phone-code/protocol": "workspace:*",
+    "@wandr/protocol": "workspace:*",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/headless": "^6.0.0",
     "qrcode-terminal": "^0.12.0",

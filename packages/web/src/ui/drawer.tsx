@@ -334,7 +334,7 @@ export function Shell({
 export const PaneContext = createContext(0);
 
 /** What a chat row dragged out of the sidebar carries: the session's id. */
-export const SESSION_DRAG = 'application/x-phonecode-session';
+export const SESSION_DRAG = 'application/x-wandr-session';
 
 /**
  * The buttons every main pane has. On a phone: the chats drawer and a new

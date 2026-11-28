@@ -7,7 +7,7 @@ import {
   type ModelOption,
   type PermissionMode,
   type SessionInfo,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 
 /** Names for daemons that send no `agentCatalog` (or no `shortName` in it). */
 const NATIVE_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' };

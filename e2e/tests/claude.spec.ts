@@ -85,14 +85,14 @@ test('Edit shows a diff and really changes the file', async ({ phone, daemon }) 
   const perm2 = phone.testId('chat-item-permission').last();
   await expect(perm2).toHaveAttribute('data-status', 'pending');
   await expect(perm2.getByTestId('diff-view')).toBeVisible();
-  await expect(perm2.getByTestId('diff-view')).toContainText('hello phone-code');
+  await expect(perm2.getByTestId('diff-view')).toContainText('hello wandr');
   await perm2.getByTestId('permission-allow').click();
   await waitTurn(phone, 2);
-  expect(readFileSync(file, 'utf8')).toContain('hello phone-code');
+  expect(readFileSync(file, 'utf8')).toContain('hello wandr');
   const edit = phone.page.locator('[data-testid="chat-item-tool"][data-tool="Edit"]').last();
   await expect(edit).toHaveAttribute('data-status', 'done');
   await edit.locator('.tool-head').click();
-  await expect(edit.getByTestId('diff-view')).toContainText('hello phone-code');
+  await expect(edit.getByTestId('diff-view')).toContainText('hello wandr');
   await shot(phone, 'chat-diff');
 });
 

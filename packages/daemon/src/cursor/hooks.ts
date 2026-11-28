@@ -1,8 +1,8 @@
 /**
- * Connecting Cursor's desktop app: a hook script in phone-code's state folder,
+ * Connecting Cursor's desktop app: a hook script in wandr's state folder,
  * listed in Cursor's user hooks (~/.cursor/hooks.json) next to whatever is
  * already there. The script posts each hook event to the running daemon
- * (agents/cursor-app/index.ts) and prints the daemon's answer; when phone-code is not
+ * (agents/cursor-app/index.ts) and prints the daemon's answer; when wandr is not
  * running it prints `{}` at once, so Cursor carries on as if it were not there.
  */
 import { existsSync } from 'node:fs';
@@ -10,12 +10,12 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stateDir } from '../config.ts';
-import type { CursorStatus } from '@phone-code/protocol';
+import type { CursorStatus } from '@wandr/protocol';
 import { UserError } from '../util/errors.ts';
 import { isRecord } from '../util/guards.ts';
 import { writeFileAtomic } from '../util/files.ts';
 
-/** The hook events phone-code listens to. */
+/** The hook events wandr listens to. */
 export const CURSOR_EVENTS = [
   'beforeSubmitPrompt',
   'afterAgentThought',
@@ -35,7 +35,7 @@ const SCRIPT_NAME = 'cursor-hook.sh';
 const STOP_TIMEOUT_S = 8 * 60 * 60 + 5 * 60;
 
 export function cursorDir(): string {
-  return process.env['PHONECODE_CURSOR_DIR'] || join(homedir(), '.cursor');
+  return process.env['WANDR_CURSOR_DIR'] || join(homedir(), '.cursor');
 }
 
 const hooksFile = (): string => join(cursorDir(), 'hooks.json');
@@ -51,9 +51,9 @@ export async function cursorInstalled(): Promise<boolean> {
 // POSIX sh + curl only. The control file sits next to the script; the daemon
 // answers /_control/* on loopback to requests carrying its token.
 const SCRIPT = `#!/bin/sh
-# phone-code: forwards Cursor agent hooks to phone-code so you can follow your
+# wandr: forwards Cursor agent hooks to wandr so you can follow your
 # Cursor chats on your phone and reply when a turn ends. Installed by
-# \`phonecode cursor connect\`; remove with \`phonecode cursor disconnect\`.
+# \`wandr cursor connect\`; remove with \`wandr cursor disconnect\`.
 EVENT="$1"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 CONTROL="$DIR/control.json"
@@ -71,7 +71,7 @@ if [ -z "$PORT" ] || [ "$PORT" = "0" ] || [ -z "$TOKEN" ]; then
 fi
 MAX=10
 [ "$EVENT" = "stop" ] && MAX=${STOP_TIMEOUT_S - 30}
-OUT=$(curl -s -m "$MAX" -X POST -H "x-phonecode-control: $TOKEN" -H 'content-type: application/json' \\
+OUT=$(curl -s -m "$MAX" -X POST -H "x-wandr-control: $TOKEN" -H 'content-type: application/json' \\
   --data-binary @- "http://127.0.0.1:$PORT/_control/cursor/$EVENT" 2>/dev/null)
 case "$OUT" in
   \\{*) echo "$OUT" ;;
@@ -121,7 +121,7 @@ async function readHooks(): Promise<HooksFile> {
   throw new UserError(`${hooksFile()} is not valid JSON; fix it (or move it away) and connect again.`);
 }
 
-/** Whether phone-code's hooks are installed. */
+/** Whether wandr's hooks are installed. */
 export async function cursorConnected(): Promise<boolean> {
   try {
     const f = await readHooks();
@@ -131,12 +131,12 @@ export async function cursorConnected(): Promise<boolean> {
   }
 }
 
-/** What clients show: Cursor installed, phone-code connected. */
+/** What clients show: Cursor installed, wandr connected. */
 export async function cursorStatus(): Promise<CursorStatus> {
   return { installed: await cursorInstalled(), connected: await cursorConnected() };
 }
 
-/** Installs the script and adds phone-code's hooks, keeping every other hook. Idempotent. */
+/** Installs the script and adds wandr's hooks, keeping every other hook. Idempotent. */
 export async function connectCursor(): Promise<void> {
   const f = await readHooks();
   await mkdir(stateDir(), { recursive: true, mode: 0o700 });
@@ -170,11 +170,13 @@ export async function refreshCursor(): Promise<void> {
   if (mine.length === 0) return;
   const script = await readFile(scriptPath(), 'utf8').catch(() => '');
   const stop = (f.hooks['stop'] ?? []).find(ours);
-  if (script === SCRIPT && stop?.['timeout'] === STOP_TIMEOUT_S) return;
+  // A command still pointing elsewhere: the state folder moved (~/.phonecode before 0.6.0).
+  const here = mine.every((h) => String(h['command']).startsWith(`"${scriptPath()}"`));
+  if (script === SCRIPT && stop?.['timeout'] === STOP_TIMEOUT_S && here) return;
   await connectCursor();
 }
 
-/** Removes phone-code's hooks (and only those). */
+/** Removes wandr's hooks (and only those). */
 export async function disconnectCursor(): Promise<void> {
   if (!existsSync(hooksFile())) return;
   const f = await readHooks();

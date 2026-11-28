@@ -1,5 +1,5 @@
 import { batch } from '@preact/signals';
-import type { Attachment, ClientMessage, RpcResults, ServerMessage } from '@phone-code/protocol';
+import type { Attachment, ClientMessage, RpcResults, ServerMessage } from '@wandr/protocol';
 import {
   applySessions,
   appendDelta,

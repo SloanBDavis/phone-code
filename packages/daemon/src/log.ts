@@ -5,7 +5,7 @@
 type Level = 'debug' | 'info' | 'warn' | 'error';
 
 const order: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
-const envLevel = process.env['PHONECODE_LOG'];
+const envLevel = process.env['WANDR_LOG'];
 const threshold =
   envLevel === 'debug' || envLevel === 'info' || envLevel === 'warn' || envLevel === 'error'
     ? order[envLevel]

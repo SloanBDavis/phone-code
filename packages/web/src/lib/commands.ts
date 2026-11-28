@@ -1,5 +1,5 @@
 import { signal, type Signal } from '@preact/signals';
-import type { SlashCommand } from '@phone-code/protocol';
+import type { SlashCommand } from '@wandr/protocol';
 import { client } from './client';
 
 /**

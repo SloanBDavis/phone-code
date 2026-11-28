@@ -33,7 +33,7 @@ import type {
   ResumableSession,
   SlashCommand,
   TurnItem,
-} from '@phone-code/protocol';
+} from '@wandr/protocol';
 import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions } from '../types.ts';
 import { ClaudeMapper } from './map.ts';
 import { describeTool } from './tools.ts';
@@ -69,7 +69,7 @@ const BASE_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassP
 const DROP_ENV = ['CLAUDECODE', 'CLAUDE_CODE_SSE_PORT', 'NODE_OPTIONS'];
 
 export function claudeBin(env: NodeJS.ProcessEnv = process.env): string {
-  return env.PHONECODE_CLAUDE_BIN || 'claude';
+  return env.WANDR_CLAUDE_BIN || 'claude';
 }
 
 let discoveredModels: ModelOption[] | undefined;
@@ -172,7 +172,7 @@ class ClaudeSession implements AgentSession {
   private readonly control = new Map<string, ControlWaiter>();
   private sessionId: string | undefined;
   private model: string | undefined;
-  /** Thinking level chosen on phone-code; undefined: the user's Claude Code setting. */
+  /** Thinking level chosen on wandr; undefined: the user's Claude Code setting. */
   private effort: string | undefined;
   private modelOptions: ModelOption[] = discoveredModels ?? [];
   private mode: PermissionMode;
@@ -328,7 +328,7 @@ class ClaudeSession implements AgentSession {
       const effort = str(rec(res.applied).effort);
       if (effort) this.events.meta({ effort });
     } catch {
-      // Older CLIs have no get_settings; the session keeps the level phone-code chose, if any.
+      // Older CLIs have no get_settings; the session keeps the level wandr chose, if any.
     }
   }
 
@@ -339,7 +339,7 @@ class ClaudeSession implements AgentSession {
     const tail = oneLine(proc.stderrTail().trim().split('\n').slice(-3).join(' '), 300);
     let text: string;
     if (info.error && /ENOENT/.test(info.error.message)) {
-      text = `Claude Code CLI not found (${claudeBin(this.opts.env ?? process.env)}). Install it with \`npm i -g @anthropic-ai/claude-code\` or set PHONECODE_CLAUDE_BIN.`;
+      text = `Claude Code CLI not found (${claudeBin(this.opts.env ?? process.env)}). Install it with \`npm i -g @anthropic-ai/claude-code\` or set WANDR_CLAUDE_BIN.`;
     } else {
       text = `Claude Code exited unexpectedly (${info.signal ?? `code ${info.code ?? '?'}`})${tail ? `: ${tail}` : ''}`;
     }
@@ -351,7 +351,7 @@ class ClaudeSession implements AgentSession {
     if (this.proc !== proc || this.disposed) return;
     this.lost(
       proc,
-      'Claude Code stopped reading its input, so phone-code stopped it. Send your message again to restart it.',
+      'Claude Code stopped reading its input, so wandr stopped it. Send your message again to restart it.',
     );
     void proc.kill();
   }

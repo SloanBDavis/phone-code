@@ -25,7 +25,7 @@ If the agent has an ACP mode, you don't need any new code.
 - **For everyone:** add a line to `ACP_PRESETS` in `acp/config.ts` with its
   id, display name, command and arguments (take them from the agent's entry
   in the [ACP registry](https://github.com/agentclientprotocol/registry)).
-- **On one computer:** add an entry to `~/.phonecode/agents.json` (format in
+- **On one computer:** add an entry to `~/.wandr/agents.json` (format in
   the header of `acp/config.ts`). An entry with a preset's id overrides that
   preset, and `"disabled": true` hides it.
 
@@ -42,13 +42,13 @@ or when its own protocol gives a much better chat.
    `listResumable` are required. The optional fields are each picked up by
    the core:
 
-   | Field           | Used for                                                      |
-   | --------------- | ------------------------------------------------------------- |
-   | `shortName`     | "Message Claude", "Claude wants to…" (absent: `name`)         |
-   | `monogram`      | the two letters on its glyph (absent: the id's first two)     |
-   | `history`       | "All chats" text search over its own conversation files       |
-   | `artifactRoots` | folders it saves generated images to, shown in the chat       |
-   | `external`      | its chats start outside phone-code; not offered for new chats |
+   | Field           | Used for                                                  |
+   | --------------- | --------------------------------------------------------- |
+   | `shortName`     | "Message Claude", "Claude wants to…" (absent: `name`)     |
+   | `monogram`      | the two letters on its glyph (absent: the id's first two) |
+   | `history`       | "All chats" text search over its own conversation files   |
+   | `artifactRoots` | folders it saves generated images to, shown in the chat   |
+   | `external`      | its chats start outside wandr; not offered for new chats  |
 
    `detect()` must be cheap and must not throw. When the agent is missing or
    logged out, return `available: false` or a `setupHint`.
@@ -56,7 +56,7 @@ or when its own protocol gives a much better chat.
 3. **Register it** by adding its factory to `NATIVE_HARNESSES` in `index.ts`.
    The order of that list is the order the phone shows harnesses in. Its id is
    then reserved: an `agents.json` entry with the same id is ignored.
-4. **Test it with a fake.** Read the binary from `PHONECODE_<ID>_BIN` (see
+4. **Test it with a fake.** Read the binary from `WANDR_<ID>_BIN` (see
    `binEnvName` in `acp/config.ts`), add a scripted fake under `e2e/fakes/`
    that speaks the agent's protocol, and point the e2e daemon at it in
    `e2e/lib/daemon.ts`.

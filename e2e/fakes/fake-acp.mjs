@@ -487,7 +487,7 @@ async function editFile(c) {
   const newText =
     oldText === null
       ? '# Notes\n\nhello world\n'
-      : `${oldText.replace('hello world', 'hello phone-code')}one more line\n`;
+      : `${oldText.replace('hello world', 'hello wandr')}one more line\n`;
   const id = `call_${randomUUID().slice(0, 8)}`;
   const toolCall = {
     toolCallId: id,

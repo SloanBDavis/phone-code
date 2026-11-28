@@ -48,7 +48,7 @@ else
   CONFIGS=("${DEFAULT[@]}")
 fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/phonecode-tlc.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/wandr-tlc.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 failures=0
 

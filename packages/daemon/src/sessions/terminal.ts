@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { ServerMessage, SessionInfo } from '@phone-code/protocol';
+import type { ServerMessage, SessionInfo } from '@wandr/protocol';
 import { log } from '../log.ts';
 import { UserError } from '../util/errors.ts';
 import { readJson, writeFileAtomic } from '../util/files.ts';

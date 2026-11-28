@@ -1,6 +1,6 @@
 /**
  * Reading conversation files for the "All chats" indexes: helpers a harness's
- * own `history` source uses (agents/<harness>/search.ts), and phone-code's
+ * own `history` source uses (agents/<harness>/search.ts), and wandr's
  * own transcripts.
  */
 import { readdir, stat } from 'node:fs/promises';
@@ -42,7 +42,7 @@ export async function filesIn(dir: string, test: (name: string) => boolean): Pro
   }
 }
 
-// ------------------------------------------------------ phone-code itself
+// ------------------------------------------------------ wandr itself
 
 /** `<state>/transcripts/<sessionId>.jsonl` */
 export async function listTranscriptFiles(dir: string): Promise<FileStat[]> {
@@ -57,7 +57,7 @@ export async function extractTranscript(f: FileStat): Promise<Conversation | und
     if (id === undefined) return;
     if (e.kind === 'user' || e.kind === 'text') texts.set(id, str(e.text) ?? '');
   });
-  // resumeId is the phone-code session id here; cwd and title come from sessions.json.
+  // resumeId is the wandr session id here; cwd and title come from sessions.json.
   return {
     resumeId: path.basename(f.path, '.jsonl'),
     cwd: '',

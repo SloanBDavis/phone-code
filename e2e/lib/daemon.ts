@@ -1,5 +1,5 @@
 /**
- * Spawns and controls a real phone-code daemon for one test file: its own
+ * Spawns and controls a real wandr daemon for one test file: its own
  * temp state directory, HOME, project folder and the scripted fake agents.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -44,7 +44,7 @@ export interface LaunchOptions {
 
 export class Daemon {
   readonly root: string;
-  /** PHONECODE_HOME */
+  /** WANDR_HOME */
   readonly home: string;
   /** HOME of the daemon and its children. */
   readonly userHome: string;
@@ -60,7 +60,7 @@ export class Daemon {
   output = '';
 
   private constructor(private readonly opts: DaemonOptions) {
-    this.root = mkdtempSync(join(tmpdir(), 'phonecode-e2e-'));
+    this.root = mkdtempSync(join(tmpdir(), 'wandr-e2e-'));
     this.home = join(this.root, 'state');
     this.userHome = join(this.root, 'home');
     this.project = join(this.userHome, 'project');
@@ -81,7 +81,7 @@ export class Daemon {
   env(): Record<string, string> {
     const base: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) {
-      if (v !== undefined && !k.startsWith('PHONECODE_') && !k.startsWith('CLAUDE') && !k.startsWith('CODEX'))
+      if (v !== undefined && !k.startsWith('WANDR_') && !k.startsWith('CLAUDE') && !k.startsWith('CODEX'))
         base[k] = v;
     }
     return {
@@ -89,16 +89,16 @@ export class Daemon {
       HOME: this.userHome,
       SHELL: '/bin/bash',
       USER: 'tester',
-      PHONECODE_HOME: this.home,
-      PHONECODE_JSON: '1',
-      PHONECODE_CLAUDE_BIN: join(FAKES, 'fake-claude.mjs'),
-      PHONECODE_CODEX_BIN: join(FAKES, 'fake-codex.mjs'),
-      PHONECODE_PI_BIN: join(FAKES, 'fake-pi.mjs'),
+      WANDR_HOME: this.home,
+      WANDR_JSON: '1',
+      WANDR_CLAUDE_BIN: join(FAKES, 'fake-claude.mjs'),
+      WANDR_CODEX_BIN: join(FAKES, 'fake-codex.mjs'),
+      WANDR_PI_BIN: join(FAKES, 'fake-pi.mjs'),
       CLAUDE_CONFIG_DIR: join(this.userHome, '.claude'),
       CODEX_HOME: join(this.userHome, '.codex'),
       FAKE_SPEED: '2',
       FAKE_ACP_HOME: join(this.root, 'fake-acp'),
-      ...(process.env['E2E_WEB_DIR'] === undefined ? {} : { PHONECODE_WEB_DIR: process.env['E2E_WEB_DIR'] }),
+      ...(process.env['E2E_WEB_DIR'] === undefined ? {} : { WANDR_WEB_DIR: process.env['E2E_WEB_DIR'] }),
       ...this.opts.env,
     };
   }
@@ -120,7 +120,7 @@ export class Daemon {
         const s = chunk.toString();
         this.output += s;
         buf += s;
-        const m = /PHONECODE_READY (\{.*\})\n/.exec(buf);
+        const m = /WANDR_READY (\{.*\})\n/.exec(buf);
         if (m?.[1] !== undefined) {
           clearTimeout(timer);
           ok(parse(m[1]));
@@ -168,7 +168,7 @@ export class Daemon {
 
   /**
    * Stop, then start with different options on the same port and state. The
-   * returned promise resolves at PHONECODE_READY; the process is already
+   * returned promise resolves at WANDR_READY; the process is already
    * running (and may already serve HTTP) before that.
    */
   async relaunch(opts: LaunchOptions): Promise<{ ready: Promise<void> }> {
@@ -192,14 +192,14 @@ export class Daemon {
     const c = this.control();
     const res = await fetch(`http://127.0.0.1:${c.port}${path}`, {
       method,
-      headers: { 'x-phonecode-control': c.token, 'content-type': 'application/json' },
+      headers: { 'x-wandr-control': c.token, 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!res.ok) throw new Error(`control ${path}: ${res.status}`);
     return res.json();
   }
 
-  /** A fresh single-use pairing code, like `phonecode pair`. */
+  /** A fresh single-use pairing code, like `wandr pair`. */
   async newPairCode(): Promise<{ code: string; pairUrl: string }> {
     const r = await this.call('POST', '/_control/pair');
     return { code: str(r, 'code'), pairUrl: str(r, 'pairUrl') };
@@ -210,7 +210,7 @@ export class Daemon {
     return (Array.isArray(list) ? list : []).map((d) => ({ id: str(d, 'id'), name: str(d, 'name') }));
   }
 
-  /** Runs the real CLI (`phonecode <args>`) against this daemon's state. */
+  /** Runs the real CLI (`wandr <args>`) against this daemon's state. */
   cli(...args: string[]): Promise<{ code: number | null; out: string }> {
     return this.cliWith({}, ...args);
   }
