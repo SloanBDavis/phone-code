@@ -212,8 +212,15 @@ class AcpSession implements AgentSession {
   private replayUser: { item: UserItem; messageId: string | undefined } | undefined;
   private replayAgentSinceUser = false;
 
-  private readonly queue: Array<{ text: string; attachments: Attachment[] | undefined }> = [];
+  /** Prompts to send, in order; `started` when one went out before the turn ended (see handOver). */
+  private readonly queue: Array<{
+    text: string;
+    attachments: Attachment[] | undefined;
+    started?: { res: Promise<unknown>; rpcId: number };
+  }> = [];
   private prompting = false;
+  /** The main agent spoke last, with no call of its own open: the turn is waiting on sub-agents. */
+  private mainIdle = false;
   private turnSeq = 0;
   private turnStartedAt = 0;
   private cancelRequested = false;
@@ -604,7 +611,10 @@ class AcpSession implements AgentSession {
           return;
         }
         if (this.replay === 'history') this.replayAgentSinceUser = true;
-        if (kind === 'agent_message_chunk' && text.trim() !== '') this.finishSubagents(true);
+        if (kind === 'agent_message_chunk' && text.trim() !== '') {
+          this.finishSubagents(true);
+          if (this.replay === 'none') this.mainIdle = true;
+        }
         this.appendText(kind === 'agent_message_chunk' ? 'text' : 'thinking', text, str(u.messageId));
         return;
       }
@@ -843,6 +853,7 @@ class AcpSession implements AgentSession {
     }
     this.tools.set(id, state);
     this.renderTool(id);
+    if (this.subagentOf(id) === undefined) this.mainIdle = false;
   }
 
   private toolItemId(toolCallId: string): string {
@@ -1174,6 +1185,7 @@ class AcpSession implements AgentSession {
 
   private beginTurn(): void {
     this.turnSeq += 1;
+    this.mainIdle = false;
     this.held = undefined;
     this.errorReply = undefined;
     if (this.proc) this.status.crashed = false;
@@ -1185,7 +1197,8 @@ class AcpSession implements AgentSession {
   }
 
   private emitTurn(outcome: TurnItem['outcome'], error?: string, usage?: Rec): void {
-    this.finishSubagents(false);
+    // Handed over (see handOver), the sub-agents carry on into the next turn.
+    if (this.queue[0]?.started === undefined) this.finishSubagents(false);
     const live = this.replay === 'none';
     const cost =
       live && this.costNow !== undefined && this.costAtTurnStart !== undefined
@@ -1254,7 +1267,7 @@ class AcpSession implements AgentSession {
         const next = this.queue.shift();
         if (!next) break;
         // oxlint-disable-next-line no-await-in-loop -- prompts run one after another
-        await this.runPrompt(next.text, next.attachments);
+        await this.runPrompt(next.text, next.attachments, next.started);
       }
     } finally {
       this.prompting = false;
@@ -1264,8 +1277,16 @@ class AcpSession implements AgentSession {
     }
   }
 
-  private async runPrompt(text: string, attachments: Attachment[] | undefined): Promise<void> {
+  private async runPrompt(
+    text: string,
+    attachments: Attachment[] | undefined,
+    started?: { res: Promise<unknown>; rpcId: number },
+  ): Promise<void> {
     this.beginTurn();
+    if (started) {
+      await this.awaitPrompt(started.res, started.rpcId);
+      return;
+    }
     if (!this.proc) this.ready = this.boot(this.sessionId, 'drop');
     try {
       await this.ready;
@@ -1288,16 +1309,26 @@ class AcpSession implements AgentSession {
     }
     this.status.crashed = false;
     this.status.emit();
-    const prompt = this.buildPrompt(text, attachments);
+    let rpcId = 0;
+    const res = this.call(
+      'session/prompt',
+      { sessionId, prompt: this.buildPrompt(text, attachments) },
+      0,
+      (id) => {
+        rpcId = id;
+      },
+    );
+    await this.awaitPrompt(res, rpcId);
+  }
+
+  /** The rest of a turn: its session/prompt answered, then the turn's end reported. */
+  private async awaitPrompt(pending: Promise<unknown>, rpcId: number): Promise<void> {
+    this.promptRpcId = rpcId;
     let outcome: TurnItem['outcome'] = 'completed';
     let error: string | undefined;
     let usage: Rec | undefined;
     try {
-      const res = rec(
-        await this.call('session/prompt', { sessionId, prompt }, 0, (id) => {
-          this.promptRpcId = id;
-        }),
-      );
+      const res = rec(await pending);
       usage = rec(res.usage);
       const stop = str(res.stopReason);
       if (stop === 'cancelled' || this.cancelRequested) outcome = 'interrupted';
@@ -1328,7 +1359,8 @@ class AcpSession implements AgentSession {
       this.promptRpcId = undefined;
       this.clearCancelTimer();
     }
-    this.cancelAllPending();
+    // Handed over: what is still asked belongs to the sub-agents, which go on.
+    if (this.queue[0]?.started === undefined) this.cancelAllPending();
     this.settleHeld(true);
     if (outcome === 'completed' && this.errorReply?.last) {
       // The agent reported a failure as its reply (errorReplyPrefix) and ended the turn.
@@ -1350,8 +1382,40 @@ class AcpSession implements AgentSession {
       this.status.turnActive = true;
       this.status.emit();
     }
+    this.handOver();
     void this.pump();
     return Promise.resolve();
+  }
+
+  /**
+   * Antigravity keeps a turn open while sub-agents it started run in the background (up
+   * to their own time limit), long after the agent said its piece, and ends it when the
+   * next prompt comes in. So a message sent then goes out at once instead of waiting in
+   * the queue for a turn that would only end when the sub-agents do. Only when the agent
+   * itself is done: it spoke last and has no call of its own open.
+   */
+  private handOver(): void {
+    const next = this.queue[0];
+    const sessionId = this.sessionId;
+    if (!this.prompting || !this.mainIdle || next === undefined || next.started !== undefined) return;
+    if (sessionId === undefined || !this.proc || this.cancelRequested) return;
+    if (![...this.subagents.values()].some((s) => !s.done)) return;
+    for (const [id, t] of this.tools) {
+      const open = t.status === 'pending' || t.status === 'in_progress';
+      if (open && ![...this.subagents.values()].some((s) => s.calls.has(id))) return;
+    }
+    let rpcId = 0;
+    const res = this.call(
+      'session/prompt',
+      { sessionId, prompt: this.buildPrompt(next.text, next.attachments) },
+      0,
+      (id) => {
+        rpcId = id;
+      },
+    );
+    // Awaited when its turn begins, right after this one ends.
+    res.catch(() => undefined);
+    next.started = { res, rpcId };
   }
 
   async interrupt(): Promise<void> {

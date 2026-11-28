@@ -111,6 +111,30 @@ test('a sub-agent: named by its role above the composer and in the chat, its ste
   await shot(phone, 'agy-subagent-done');
 });
 
+test('a sub-agent left working in the background does not hold up the next message', async ({ phone }) => {
+  await newChat(phone, 'antigravity');
+  await send(phone, 'start a worker in the background');
+  await expect(lastText(phone)).toContainText('Started a background worker.');
+  // agy keeps that turn open while the worker runs: the next message goes out anyway,
+  // which ends it, and is answered while the worker is still at it.
+  const chip = phone.testId('running-chip');
+  await expect(chip).toHaveText(/Background Worker/);
+  await expect(chip).not.toContainText('(self)');
+  await send(phone, 'are you there');
+  await expect(lastText(phone)).toContainText('You said: are you there', { timeout: 4000 });
+  await expect(phone.testId('chat-item-turn')).toHaveCount(1);
+  await expect(chip).toBeVisible();
+  await shot(phone, 'agy-background-reply');
+  // The worker finishes later, on its own, and with it the turn.
+  await waitTurn(phone, 2);
+  await expect(phone.testId('running-strip')).toHaveCount(0);
+  await expect(phone.testId('transcript').getByTestId('chat-item-task')).toHaveAttribute(
+    'data-status',
+    'done',
+  );
+  await expect(phone.testId('transcript')).toContainText('The background worker finished.');
+});
+
 test('"All chats" searches the text of Antigravity\'s own conversations', async ({ phone, daemon }) => {
   // A conversation started at the computer: only Antigravity's own files have it.
   const id = '7f4c2a10-0000-4000-8000-000000000001';

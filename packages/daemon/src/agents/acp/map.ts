@@ -270,7 +270,8 @@ export function subagentView(t: AcpToolState): { title: string; prompt?: string 
   const name = role ?? (prompt === undefined ? undefined : oneLine(prompt, 60)) ?? 'Sub-agent';
   return {
     title:
-      type && type !== 'general' && !name.toLowerCase().includes(type.toLowerCase())
+      // "general" and "self" (agy's copy of itself) say nothing about the job.
+      type && !['general', 'self'].includes(type) && !name.toLowerCase().includes(type.toLowerCase())
         ? `${name} (${type})`
         : name,
     ...(prompt === undefined ? {} : { prompt }),

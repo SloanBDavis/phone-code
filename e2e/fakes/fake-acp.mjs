@@ -297,6 +297,55 @@ async function delegate(c) {
   await c.say('The subagent found main.js and math.js.');
 }
 
+/**
+ * A sub-agent left working in the background, the way agy 1.5.18 does it: the agent says
+ * it started one and is done, but its session/prompt stays open while the sub-agent
+ * works, and is answered when the sub-agent finishes or as soon as the next prompt comes
+ * in (seen with the real agy).
+ */
+async function background(c) {
+  const id = `call_${randomUUID().slice(0, 8)}`;
+  const rawInput = { Prompt: 'Run sleep 6 and report back.', Role: 'Background Worker', TypeName: 'self' };
+  c.tool(id, {
+    name: 'invoke_subagent',
+    title: 'Run invoke_subagent',
+    kind: 'other',
+    status: 'in_progress',
+    rawInput,
+  });
+  c.toolUpdate(id, { name: 'invoke_subagent', status: 'completed', rawInput });
+  await c.say('Started a background worker.');
+  const s = c.s;
+  backgroundWork = (async () => {
+    const call = `${randomUUID()}:call_${randomUUID().slice(0, 8)}`;
+    const input = { CommandLine: 'sleep 6', toolSummary: 'sleep 6' };
+    update(s, {
+      sessionUpdate: 'tool_call',
+      toolCallId: call,
+      title: 'sleep 6',
+      kind: 'execute',
+      status: 'in_progress',
+      rawInput: input,
+    });
+    await sleep(6000);
+    update(s, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: call,
+      status: 'completed',
+      rawOutput: { output: '', exit_code: 0 },
+    });
+    update(s, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: randomUUID(),
+      content: { type: 'text', text: 'The background worker finished.' },
+    });
+    backgroundWork = null;
+  })();
+}
+
+/** A sub-agent at work in the background (see `background`): every turn waits for it. */
+let backgroundWork = null;
+
 /** agy's transcript of the conversation (what "All chats" searches). */
 function logTranscript(s, type, content) {
   if (!AGY) return;
@@ -665,6 +714,7 @@ const SCENARIOS = [
   [/read outside/i, readOutside],
   [/terminal/i, terminal],
   [/delegate/i, delegate],
+  [/in the background/i, background],
   [/write a plan/i, writePlan],
   [/update the task list/i, updateTasks],
   [/list files/i, listFiles],
@@ -699,7 +749,11 @@ const SCENARIOS = [
 async function prompt(id, params) {
   const s = sessions.get(params.sessionId);
   if (!s) return rpcError(id, -32002, 'Session not found');
-  if (current) return rpcError(id, -32600, 'A prompt is already running');
+  if (current?.handOver) {
+    // agy answers the open prompt first, then starts on this one.
+    current.handOver();
+    await sleep(20);
+  } else if (current) return rpcError(id, -32600, 'A prompt is already running');
   const text = (params.prompt ?? [])
     .map((b) => (b.type === 'text' ? b.text : b.type === 'resource' ? (b.resource?.text ?? '') : ''))
     .join('');
@@ -709,7 +763,8 @@ async function prompt(id, params) {
     content: { type: 'text', text },
   });
   if (s.title === '') s.title = text.slice(0, 60);
-  current = { sessionId: s.id, aborted: false };
+  const mine = { sessionId: s.id, aborted: false };
+  current = mine;
   said = [];
   logTranscript(
     s,
@@ -727,15 +782,17 @@ async function prompt(id, params) {
         `You said: ${text}${images.length ? ` [with ${images.length} image(s): ${images.join(', ')}]` : ''}`,
       );
     }
-    if (current.aborted) stopReason = 'cancelled';
+    if (backgroundWork)
+      await Promise.race([backgroundWork, new Promise((resolve) => (mine.handOver = resolve))]);
+    if (mine.aborted) stopReason = 'cancelled';
   } catch (e) {
     if (e instanceof Aborted) stopReason = 'cancelled';
     else {
-      current = null;
+      if (current === mine) current = null;
       return rpcError(id, -32603, `Internal error: ${e?.message ?? e}`);
     }
   }
-  current = null;
+  if (current === mine) current = null;
   if (said.length > 0) logTranscript(s, 'PLANNER_RESPONSE', said.join(''));
   s.updatedAt = new Date().toISOString();
   save(s);
