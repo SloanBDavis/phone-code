@@ -159,13 +159,19 @@ export function runQuick(
   args: string[],
   timeoutMs = 5000,
   evenOnExitCode = false,
+  env?: NodeJS.ProcessEnv,
 ): Promise<string | undefined> {
   return new Promise((resolve) => {
     try {
-      execFile(bin, args, { timeout: timeoutMs, encoding: 'utf8' }, (err, stdout) => {
-        const exitedNonZero = err !== null && typeof err.code === 'number' && !err.killed;
-        resolve(err && !(evenOnExitCode && exitedNonZero) ? undefined : stdout.trim());
-      });
+      execFile(
+        bin,
+        args,
+        { timeout: timeoutMs, encoding: 'utf8', ...(env ? { env } : {}) },
+        (err, stdout) => {
+          const exitedNonZero = err !== null && typeof err.code === 'number' && !err.killed;
+          resolve(err && !(evenOnExitCode && exitedNonZero) ? undefined : stdout.trim());
+        },
+      );
     } catch {
       resolve(undefined);
     }

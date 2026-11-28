@@ -306,7 +306,8 @@ class PiSession implements AgentSession {
     let text: string;
     if (info.error && /ENOENT/.test(info.error.message))
       text = `Pi was not found (${piBin(env)}). Install it: curl -fsSL https://pi.dev/install.sh | sh`;
-    else if (/createZstdDecompress|SyntaxError: Unexpected token|engines/i.test(tail)) text = NODE_HINT;
+    else if (/createZstdDecompress|reading 'bind'|SyntaxError: Unexpected token|engines/i.test(tail))
+      text = NODE_HINT;
     else {
       const last = oneLine(tail.trim().split('\n').slice(-3).join(' '), 300);
       text = `Pi exited unexpectedly (${info.signal ?? `code ${info.code ?? '?'}`})${last ? `: ${last}` : ''}`;
@@ -820,12 +821,21 @@ export function createPiAdapter(): AgentAdapter {
     history: piHistory(),
     async detect() {
       const bin = piBin();
-      const [version, node] = await Promise.all([runQuick(bin, ['--version'], 10_000), piPath()]);
+      // With the Node pi runs on: on an older one, pi 1.7 fails even to say its version.
+      const node = await piPath();
+      const version = await runQuick(bin, ['--version'], 10_000, false, {
+        ...process.env,
+        ...(node.path === undefined ? {} : { PATH: node.path }),
+      });
       if (version === undefined)
         return {
           available: false,
           permissionModes: [],
-          setupHint: 'Not installed. On your computer run: curl -fsSL https://pi.dev/install.sh | sh',
+          // Without a new enough Node, an installed pi cannot even say its version.
+          setupHint:
+            node.path === undefined && existsSync(bin)
+              ? `${NODE_HINT}${node.found ? ` (This computer has ${node.found}.)` : ''}`
+              : 'Not installed. On your computer run: curl -fsSL https://pi.dev/install.sh | sh',
         };
       if (node.path === undefined)
         return {
