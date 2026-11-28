@@ -1,5 +1,9 @@
 import XCTest
 
+#if os(iOS)
+  import UIKit
+#endif
+
 /// Drives the app against a real phone-code daemon with the scripted fake
 /// agents (CI starts it: see .github/workflows/apple.yml). Every main screen is
 /// captured as a screenshot attachment that the workflow exports.
@@ -216,9 +220,13 @@ final class PhoneCodeUITests: XCTestCase {
     press(image)
     wait("image-viewer")
     shot("14-image-viewer")
-    // Copy puts the image itself on the clipboard.
+    // Copy puts the image itself on the clipboard (the simulator's, which this runner shares;
+    // hasImages does not ask to paste).
+    UIPasteboard.general.items = []
     press(wait("image-viewer-copy"))
-    XCTAssertTrue(wait("image-viewer-copy").waitForLabel("Copied", timeout: 5), "Copy did not say it copied")
+    let copied = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in UIPasteboard.general.hasImages }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [copied], timeout: 10), .completed, "Copy did not put the image on the clipboard")
     press(wait("image-viewer-close"))
   }
 
