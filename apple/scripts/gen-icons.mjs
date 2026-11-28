@@ -1,5 +1,5 @@
-// Renders the Apple app's icon (apple/scripts/icon.svg, the Graphite design:
-// a near-black square with a white prompt) into the Apple app icon set: a full-bleed 1024 square for iOS (the system masks it) and
+// Renders the Apple app's icon (apple/scripts/icon.svg: wandr's "w" on flat
+// black, its last stroke lifting off into mint) into the Apple app icon set: a full-bleed 1024 square for iOS (the system masks it) and
 // the macOS sizes, drawn on the standard macOS grid (an 824 pt rounded square
 // inside 1024, transparent margin). Needs Playwright's Chromium, like the web
 // app's icon script: `node apple/scripts/gen-icons.mjs` from the repo root
@@ -34,7 +34,7 @@ async function render(file, px, mode) {
   const svg = (mode === 'mac' ? macBody : square).replace('<svg ', `<svg width="${inner}" height="${inner}" `);
   const shadow = mode === 'mac' ? 'filter:drop-shadow(0 ' + px / 100 + 'px ' + px / 50 + 'px rgba(0,0,0,.35));' : '';
   await page.setContent(
-    `<html><body style="margin:0;background:${mode === 'mac' ? 'transparent' : '#0c0c0e'}">` +
+    `<html><body style="margin:0;background:${mode === 'mac' ? 'transparent' : '#0b0b0c'}">` +
       `<div style="position:absolute;left:${off}px;top:${off}px;width:${inner}px;height:${inner}px;${shadow}">${svg}</div></body></html>`,
   );
   await page.screenshot({ path: resolve(out, file), omitBackground: mode === 'mac' });
@@ -55,7 +55,7 @@ const imageSet = resolve(repo, 'apple/Wandr/Assets.xcassets/AppIconImage.imagese
 mkdirSync(imageSet, { recursive: true });
 const page = await browser.newPage({ deviceScaleFactor: 1, viewport: { width: 256, height: 256 } });
 await page.setContent(
-  `<html><body style="margin:0;background:#0c0c0e">${square.replace('<svg ', '<svg width="256" height="256" ')}</body></html>`,
+  `<html><body style="margin:0;background:#0b0b0c">${square.replace('<svg ', '<svg width="256" height="256" ')}</body></html>`,
 );
 await page.screenshot({ path: resolve(imageSet, 'app-icon-256.png') });
 await page.close();

@@ -1,5 +1,5 @@
-// Renders scripts/icon.svg (the Graphite mark: a near-black square with a
-// white prompt, the same artwork as apple/scripts/icon.svg) into the PNG sizes
+// Renders scripts/icon.svg (wandr's "w" on flat black, its last stroke
+// lifting off into mint; the same artwork as apple/scripts/icon.svg) into the PNG sizes
 // the PWA and iOS need.
 // Usage: bun run icons   (needs Playwright's Chromium; set PLAYWRIGHT_PATH if
 // `playwright` is not resolvable from here, PLAYWRIGHT_CHROMIUM=<path> to use
@@ -43,7 +43,7 @@ async function render(t) {
   const off = t.pad ? t.size * t.pad : 0;
   const page = await browser.newPage({ deviceScaleFactor: 1, viewport: { width: t.size, height: t.size } });
   await page.setContent(
-    `<html><body style="margin:0;background:${t.transparent ? 'transparent' : '#0c0c0e'}">` +
+    `<html><body style="margin:0;background:${t.transparent ? 'transparent' : '#0b0b0c'}">` +
       `<div style="position:absolute;left:${off}px;top:${off}px;width:${inner}px;height:${inner}px">${t.svg.replace('<svg ', `<svg width="${inner}" height="${inner}" `)}</div>` +
       `</body></html>`,
   );
