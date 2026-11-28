@@ -13,6 +13,7 @@ agents/
   shared/         helpers any harness can use (process spawning, diffs, guards)
   claude/         Claude Code (stream-json over stdio)
   codex/          Codex (app-server JSON-RPC)
+  pi/             Pi (its RPC mode: JSON records over stdio)
   acp/            the generic Agent Client Protocol adapter and its presets
   cursor-app/     Cursor's desktop app, followed through its hooks
 ```

@@ -93,6 +93,7 @@ export class Daemon {
       PHONECODE_JSON: '1',
       PHONECODE_CLAUDE_BIN: join(FAKES, 'fake-claude.mjs'),
       PHONECODE_CODEX_BIN: join(FAKES, 'fake-codex.mjs'),
+      PHONECODE_PI_BIN: join(FAKES, 'fake-pi.mjs'),
       CLAUDE_CONFIG_DIR: join(this.userHome, '.claude'),
       CODEX_HOME: join(this.userHome, '.codex'),
       FAKE_SPEED: '2',

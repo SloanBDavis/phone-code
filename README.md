@@ -72,7 +72,7 @@ It checks your computer and tells you the one next step.
 - Open a real terminal when you need one.
 - Follow chats from the Cursor desktop app and reply when a turn ends.
 
-Works with Claude Code, Codex, Antigravity, Gemini CLI, OpenCode and other agents that speak the Agent Client Protocol. Claude Code is the most tested; see [which agents work how well](docs/guide.md#agent-support).
+Works with Claude Code, Codex, Antigravity, Pi, Gemini CLI, OpenCode and other agents that speak the Agent Client Protocol. Claude Code is the most tested; see [which agents work how well](docs/guide.md#agent-support).
 
 Want to look before installing? The app has a built-in demo: tap "Try the demo" on its first screen.
 

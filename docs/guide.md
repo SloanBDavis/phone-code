@@ -87,14 +87,15 @@ Notifications (Settings, Notifications) tell you when an agent finishes a turn o
 
 ## Agent support
 
-| Agent                                                          | Status       | Notes                                                                                                                                                                                                                          |
-| -------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Claude Code (`claude`)                                         | Works        | Verified against the real CLI. phone-code speaks the CLI's stream-json control protocol directly (the same one the Agent SDK uses), so permissions, modes, models, interrupts and resume map one to one.                       |
-| Codex (`codex`)                                                | Experimental | Implemented against the `codex app-server` JSON-RPC schema. Exercised against the real binary only up to login; full model turns have not been run yet, so expect rough edges and please report them.                          |
-| Antigravity (`agy`)                                            | Works        | Runs through Antigravity's own ACP server (`agy acp`). Verified against the real CLI 1.5.18 with real model turns: edits, commands, approvals, Plan mode, its plans and walkthroughs, search. See [Antigravity](#antigravity). |
-| Gemini CLI, OpenCode, Qwen Code (ACP)                          | Experimental | Generic [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol) adapter. Handshake, login path, modes and models checked against the real CLIs; full model turns only against a scripted fake.   |
-| Goose, Kimi, Copilot, Cursor, Auggie, Cline, Qoder, Vibe (ACP) | Untested     | Presets taken from the ACP registry; never run.                                                                                                                                                                                |
-| Any other ACP agent                                            | Experimental | Add it to `agents.json` in the state directory: `{"agents":[{"id":"my-agent","name":"My Agent","command":"my-agent","args":["acp"]}]}`. Read at daemon start.                                                                  |
+| Agent                                                          | Status       | Notes                                                                                                                                                                                                                                         |
+| -------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code (`claude`)                                         | Works        | Verified against the real CLI. phone-code speaks the CLI's stream-json control protocol directly (the same one the Agent SDK uses), so permissions, modes, models, interrupts and resume map one to one.                                      |
+| Codex (`codex`)                                                | Experimental | Implemented against the `codex app-server` JSON-RPC schema. Exercised against the real binary only up to login; full model turns have not been run yet, so expect rough edges and please report them.                                         |
+| Antigravity (`agy`)                                            | Works        | Runs through Antigravity's own ACP server (`agy acp`). Verified against the real CLI 1.5.18 with real model turns: edits, commands, approvals, Plan mode, its plans and walkthroughs, search. See [Antigravity](#antigravity).                |
+| Pi (`pi`)                                                      | Experimental | Runs through Pi's own RPC mode (`pi --mode rpc`). Checked against the real Pi 1.1.0 up to the model call (its models, thinking levels, commands, sessions, a provider's error); full model turns only against a scripted fake. See [Pi](#pi). |
+| Gemini CLI, OpenCode, Qwen Code (ACP)                          | Experimental | Generic [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol) adapter. Handshake, login path, modes and models checked against the real CLIs; full model turns only against a scripted fake.                  |
+| Goose, Kimi, Copilot, Cursor, Auggie, Cline, Qoder, Vibe (ACP) | Untested     | Presets taken from the ACP registry; never run.                                                                                                                                                                                               |
+| Any other ACP agent                                            | Experimental | Add it to `agents.json` in the state directory: `{"agents":[{"id":"my-agent","name":"My Agent","command":"my-agent","args":["acp"]}]}`. Read at daemon start.                                                                                 |
 
 The terminal works with anything, so you can always run an agent's own TUI there.
 
@@ -108,6 +109,17 @@ Install the [Antigravity CLI](https://github.com/google-antigravity/antigravity-
 - **Images** you attach are sent to it; screenshots and images it links to from its artifact folder are shown in the chat.
 
 Its approvals offer Allow and Deny only (Antigravity has no "always allow").
+
+### Pi
+
+Install [Pi](https://pi.dev) (`curl -fsSL https://pi.dev/install.sh | sh`) and set up a model once on the computer (run `pi`, then `/login`); phone-code finds it on your PATH or in `~/.local/bin`.
+
+- **Pick on the bar:** every model Pi has a key for (by provider) and the model's thinking levels. There is no permissions chip: Pi runs its tools without asking. A Pi extension that asks you something (a choice, a yes or no, some text) asks it as a question card.
+- **In the chat:** its thinking, answers, commands with their output and exit code, edits as diffs, and what it read. Its prompt templates, skills and extension commands are in the `/` menu.
+- **Search:** "All chats" searches every Pi session, including the ones you had at the computer, and continues any of them.
+- **A message sent while it works** waits and goes out when Pi is done.
+
+Pi needs Node.js 22.19 or newer. When the first `node` on your PATH is older, phone-code runs Pi with a newer one it finds (Homebrew's, or nvm's); without one, Pi shows what to install.
 
 ### Cursor desktop app
 

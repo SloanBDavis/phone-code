@@ -3,6 +3,7 @@ import { createAcpAdapter } from './acp/index.ts';
 import { loadAcpAgents } from './acp/config.ts';
 import { createClaudeAdapter } from './claude/index.ts';
 import { createCodexAdapter } from './codex/index.ts';
+import { createPiAdapter } from './pi/index.ts';
 import { log } from '../log.ts';
 
 export type {
@@ -18,7 +19,11 @@ export type {
  * The harnesses with their own adapter, in the order the phone lists them.
  * Adding one is a folder under agents/ and a line here (agents/README.md).
  */
-export const NATIVE_HARNESSES: ReadonlyArray<() => AgentAdapter> = [createClaudeAdapter, createCodexAdapter];
+export const NATIVE_HARNESSES: ReadonlyArray<() => AgentAdapter> = [
+  createClaudeAdapter,
+  createCodexAdapter,
+  createPiAdapter,
+];
 
 /**
  * Build the adapter registry: the native harnesses, then one ACP adapter per

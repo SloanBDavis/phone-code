@@ -147,6 +147,31 @@ turn with one `contextCompaction` item), `codex login status`
 images it got (`localImage png 1234b` when the file exists, or `image png`).
 `skills/list` and `thread/compact/start` shapes were not checked against a real binary.
 
+## fake-pi.mjs
+
+It speaks `pi --mode rpc` (pi 1.1.0): JSON records over stdio, commands with an
+`id` answered by `{type:"response", command, success, data}`, session events
+(`agent_start`, `message_start/update/end` with text and thinking deltas,
+`tool_execution_start/update/end`, `agent_settled`) and extension UI requests.
+The shapes follow pi's docs (`rpc.md`, `rpc-commands.md`, `json.md`) and its
+tools' code; the real Pi 1.1.0 was run up to the model call (no working
+provider key).
+
+Commands: `get_state`, `get_available_models` (`anthropic/fake-sonnet` with
+thinking levels, `openrouter/fake/mini` without), `get_available_thinking_levels`,
+`get_commands`, `set_model`, `set_thinking_level`, `get_session_stats`,
+`prompt` (refused while a run goes on, as pi does without `streamingBehavior`),
+`abort` and `extension_ui_response`. With `--session-id` it keeps a session file
+like pi's under `$PI_CODING_AGENT_DIR` or `~/.pi/agent/sessions/`.
+
+| prompt contains      | what happens                                                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `run tests` / `edit` | `bash npm test` (a partial result, then exit code 1), `edit src/math.js` with its unified patch, `read src/math.js`, a summary |
+| `ask me`             | an extension's `select` (Postgres or SQLite), then says what was picked                                                        |
+| `long`               | a 100-word answer, slowly (for stop and for a message sent meanwhile)                                                          |
+| `fail` / `broken`    | an assistant message with `stopReason: "error"` and a provider's 402, JSON inside JSON                                         |
+| anything else        | thinking (unless the level is `off`), then `You said: <prompt>`                                                                |
+
 ## fake-acp.mjs
 
 It speaks the Agent Client Protocol (ACP v1): JSON-RPC 2.0 over stdio, one
