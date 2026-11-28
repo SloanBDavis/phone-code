@@ -70,8 +70,8 @@
                   .help("Show the QR code your phone scans")
                   .accessibilityIdentifier("pair-phone")
               }
-              SettingsLink {
-                Label("This computer", systemImage: "desktopcomputer")
+              Button("Settings", systemImage: "gearshape") {
+                NotificationCenter.default.post(name: .shellCommand, object: "thisComputer")
               }
               .accessibilityIdentifier("open-computer")
             }
@@ -539,6 +539,10 @@
         Button("Check for Updates…") {
           Task { await Updater.shared.check(userAsked: true) }
         }
+      }
+      // The page's Settings: this computer first, then this Mac's phones and updates.
+      CommandGroup(replacing: .appSettings) {
+        page("Settings…", "thisComputer", ",")
       }
       CommandGroup(replacing: .newItem) {
         page("New Chat", "newChat", "n")

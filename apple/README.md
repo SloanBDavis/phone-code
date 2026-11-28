@@ -19,7 +19,7 @@ No Xcode needed. On a Mac with Apple silicon and macOS 26 or newer, paste this i
 curl -fsSL https://raw.githubusercontent.com/SloanBDavis/phone-code/main/install.sh | sh
 ```
 
-It installs the latest release's `PhoneCode.app` into `/Applications`. The app looks for a newer version when it opens and updates itself (**PhoneCode > Check for Updates…**, or **Settings > Updates**). It is not notarized (there is no Apple Developer account behind it), which is why it comes through `curl` and not a download link: macOS holds back an app downloaded in a browser until you allow it in **System Settings > Privacy & Security**.
+It installs the latest release's `PhoneCode.app` into `/Applications`. The app looks for a newer version when it opens and updates itself (**PhoneCode > Check for Updates…**, or **Updates** in Settings, ⌘,). It is not notarized (there is no Apple Developer account behind it), which is why it comes through `curl` and not a download link: macOS holds back an app downloaded in a browser until you allow it in **System Settings > Privacy & Security**.
 
 The rest of this page is for building the apps yourself, which is the only way to get the iPhone app.
 
@@ -55,9 +55,9 @@ The rest of this page is for building the apps yourself, which is the only way t
    phone-code is installed but not running, the app offers **Start
    phone-code**; if it is not installed, it shows the install command.
 8. Pair your phone from the Mac: click the QR-code button at the top of the
-   sidebar, next to New chat (**Pair a phone**; also in **This computer**
-   and **File > Pair a Phone…**, ⇧⌘P), and scan it with the iPhone app.
-   **Settings > Phones** lists paired devices and revokes them.
+   sidebar, next to New chat (**Pair a phone**; also in Settings, ⌘,, and
+   **File > Pair a Phone…**, ⇧⌘P), and scan it with the iPhone app.
+   **Paired devices** in Settings lists them and revokes them.
 
 The Mac app is not sandboxed: it reads `~/.phonecode` and can launch
 `phonecode`. To drive phone-code on a *different* computer instead, use
@@ -114,8 +114,9 @@ The Mac app is not sandboxed: it reads `~/.phonecode` and can launch
   | ⌘↩ | Send |
 
 - **This computer** (iPhone: the computer icon in the sidebar; Mac: Settings,
-  ⌘,): the connection, which agents are ready and how to set up the others,
-  notifications, and unpairing.
+  ⌘,, the same page as the computer's name in the sidebar): the connection,
+  which agents are ready and how to set up the others, notifications, and
+  unpairing. On the Mac also the devices paired with it and the app's updates.
 
 ## Notifications
 

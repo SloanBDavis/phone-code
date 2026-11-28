@@ -120,3 +120,20 @@
 .footnote.error {
   color: var(--danger);
 }
+
+/* A button at the end of a row (Revoke, Check now). */
+.cell-action {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--selection);
+  color: var(--ink);
+  font: 600 13.5px/1 var(--font);
+  cursor: pointer;
+}
+
+.cell-action.destructive {
+  color: var(--danger);
+}

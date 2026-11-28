@@ -17,7 +17,7 @@
     var body: some View {
       Group {
         if let creds = model.creds {
-          WebShell(creds: creds, canPair: model.hub.isLocal(creds))
+          WebShell(creds: creds, canPair: model.hub.isLocal(creds), stateDir: model.hub.stateDir)
             // Another computer or a new pairing: a fresh page with that pairing.
             .id("\(creds.baseURL.absoluteString)|\(creds.token)")
         }
@@ -47,21 +47,27 @@
 
   struct WebShell: NSViewRepresentable {
     let creds: HostCredentials
-    /// phone-code runs on this Mac: the page gets a "Pair a phone" button that asks the app for its QR code.
+    /// phone-code runs on this Mac: the page can pair a phone (the app's QR code) and list
+    /// and revoke the devices paired with it (through its local control endpoint).
     var canPair = false
+    /// Where this Mac's phone-code keeps its state (its control endpoint), when `canPair`.
+    var stateDir: URL?
 
     static let dragStripHeight: CGFloat = 28
 
-    func makeCoordinator() -> Coordinator { Coordinator(base: creds.baseURL) }
+    func makeCoordinator() -> Coordinator {
+      Coordinator(base: creds.baseURL, local: canPair ? stateDir : nil, deviceId: creds.deviceId)
+    }
 
     func makeNSView(context: Context) -> WKWebView {
       let config = WKWebViewConfiguration()
       config.websiteDataStore = .default()
       config.userContentController.addUserScript(
-        WKUserScript(source: Self.bootScript(creds), injectionTime: .atDocumentStart, forMainFrameOnly: true))
-      // What the page asks the app for (packages/web/src/lib/shell.ts): only main-frame pages
-      // of this app's own phone-code reach it (the coordinator checks).
-      if canPair { config.userContentController.add(context.coordinator, name: Coordinator.handlerName) }
+        WKUserScript(source: Self.bootScript(creds, local: canPair), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      // What the page asks the app for (packages/web/src/lib/shell.ts), and the answer: only
+      // main-frame pages of this app's own phone-code reach it (the coordinator checks).
+      config.userContentController.addScriptMessageHandler(
+        context.coordinator, contentWorld: .page, name: Coordinator.handlerName)
       let web = WKWebView(frame: .zero, configuration: config)
       web.navigationDelegate = context.coordinator
       web.uiDelegate = context.coordinator
@@ -89,14 +95,15 @@
     func updateNSView(_ web: WKWebView, context: Context) {}
 
     static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
-      web.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.handlerName)
+      web.configuration.userContentController.removeScriptMessageHandler(
+        forName: Coordinator.handlerName, contentWorld: .page)
       coordinator.detach()
     }
 
     /// Runs before the page's own code: the pairing this app already has
     /// becomes the web app's (its `pc.creds`), and the page learns it is
     /// inside the Mac app (`html.mac-app`).
-    static func bootScript(_ creds: HostCredentials) -> String {
+    static func bootScript(_ creds: HostCredentials, local: Bool) -> String {
       let payload: [String: Any] = [
         "token": creds.token,
         "deviceId": creds.deviceId,
@@ -114,6 +121,7 @@
             if (want && (!have || have.token !== want.token)) localStorage.setItem('pc.creds', JSON.stringify(want));
           } catch (e) {}
           window.__phonecodeShell = 'mac';
+          window.__phonecodeLocal = \(local);
           var mark = function () { document.documentElement.classList.add('mac-app'); };
           if (document.documentElement) mark();
           else new MutationObserver(function (_, o) {
@@ -126,14 +134,23 @@
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply,
+      WKDownloadDelegate
+    {
       static let handlerName = "phonecode"
       private let base: URL
+      /// This Mac's phone-code (its state folder), when the app runs it: devices, pairing.
+      private let local: URL?
+      private let deviceId: String
       private weak var web: WKWebView?
       private var observers: [NSObjectProtocol] = []
       private var retry: Task<Void, Never>?
 
-      init(base: URL) { self.base = base }
+      init(base: URL, local: URL?, deviceId: String) {
+        self.base = base
+        self.local = local
+        self.deviceId = deviceId
+      }
 
       func attach(_ web: WKWebView) {
         self.web = web
@@ -246,14 +263,86 @@
 
       // MARK: what the page asks the app for
 
-      /// `webkit.messageHandlers.phonecode.postMessage({ type: 'pairPhone' })`: the QR code sheet.
-      func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+      /// `await webkit.messageHandlers.phonecode.postMessage({ type, … })`: the QR code sheet
+      /// (`pairPhone`), the devices paired with this Mac's phone-code (`devices`,
+      /// `revokeDevice`), the app's updates (`update`, `checkForUpdates`, `installUpdate`).
+      func userContentController(
+        _ controller: WKUserContentController, didReceive message: WKScriptMessage
+      ) async -> (Any?, String?) {
         let origin = message.frameInfo.securityOrigin
         guard message.frameInfo.isMainFrame, origin.protocol == base.scheme, origin.host == base.host,
           origin.port == (base.port ?? 0)
-        else { return }
-        guard let body = message.body as? [String: Any], body["type"] as? String == "pairPhone" else { return }
-        NotificationCenter.default.post(name: .pairPhone, object: nil)
+        else { return (nil, "not this app's page") }
+        guard let body = message.body as? [String: Any], let type = body["type"] as? String else {
+          return (nil, "no type")
+        }
+        let updater = Updater.shared
+        switch type {
+        case "pairPhone":
+          guard local != nil else { return (nil, "phone-code does not run on this Mac") }
+          NotificationCenter.default.post(name: .pairPhone, object: nil)
+          return (true, nil)
+        case "devices":
+          guard let local, let daemon = await LocalDaemon.find(in: local) else {
+            return (nil, "phone-code is not running on this Mac")
+          }
+          do {
+            let list = try await daemon.devices().sorted { $0.lastSeenAt > $1.lastSeenAt }
+            return (
+              list.map { d in
+                [
+                  "id": d.id, "name": d.name, "lastSeenAt": d.lastSeenAt, "createdAt": d.createdAt,
+                  "current": d.id == deviceId,
+                ] as [String: Any]
+              }, nil
+            )
+          } catch {
+            return (nil, "\(error)")
+          }
+        case "revokeDevice":
+          guard let id = body["id"] as? String, id != deviceId else { return (nil, "not that one") }
+          guard let local, let daemon = await LocalDaemon.find(in: local) else {
+            return (nil, "phone-code is not running on this Mac")
+          }
+          do {
+            try await daemon.revoke(id)
+            return (true, nil)
+          } catch {
+            return (nil, "\(error)")
+          }
+        case "update":
+          return (Self.update(updater), nil)
+        case "checkForUpdates":
+          await updater.check(userAsked: true)
+          // The page shows the answer: no alert over it as well.
+          updater.alert = nil
+          return (Self.update(updater), nil)
+        case "installUpdate":
+          if case .available(let version) = updater.state { updater.install(version) }
+          return (Self.update(updater), nil)
+        default:
+          return (nil, "unknown request \(type)")
+        }
+      }
+
+      /// The app's version and where its updates are, for the page.
+      static func update(_ u: Updater) -> [String: Any] {
+        var out: [String: Any] = ["current": u.current, "selfUpdating": u.selfUpdating]
+        switch u.state {
+        case .idle: out["state"] = "idle"
+        case .checking: out["state"] = "checking"
+        case .upToDate: out["state"] = "upToDate"
+        case .available(let v):
+          out["state"] = "available"
+          out["version"] = v
+        case .installing(let v):
+          out["state"] = "installing"
+          out["version"] = v
+        case .failed(let m):
+          out["state"] = "failed"
+          out["message"] = m
+        }
+        return out
       }
 
       /// A link that opens a new window (target="_blank"): the browser's.

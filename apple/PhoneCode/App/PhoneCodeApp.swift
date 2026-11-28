@@ -24,14 +24,6 @@ struct PhoneCodeApp: App {
         AppCommands(model: model)
       }
     #endif
-
-    #if os(macOS)
-      Settings {
-        SettingsView()
-          .environment(model)
-          .frame(width: 520, height: 560)
-      }
-    #endif
   }
 }
 

@@ -168,41 +168,6 @@ struct CursorToggle: View {
   }
 }
 
-#if os(macOS)
-  struct SettingsView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-      @Bindable var model = model
-      TabView {
-        Tab("Computer", systemImage: "desktopcomputer") {
-          if model.isPaired {
-            ComputerView()
-          } else {
-            ContentUnavailableView("Not connected", systemImage: "link", description: Text("Start phone-code from the main window."))
-          }
-        }
-        if model.hub.isLocal(model.creds) {
-          Tab("Phones", systemImage: "iphone") {
-            PhonesView()
-          }
-        }
-        Tab("Terminal", systemImage: "apple.terminal") {
-          Form {
-            Slider(value: $model.termFontSize, in: 9...24, step: 1) {
-              Text("Font size: \(Int(model.termFontSize)) pt")
-            }
-          }
-          .formStyle(.grouped)
-        }
-        Tab("Updates", systemImage: "arrow.down.circle") {
-          UpdatesView()
-        }
-      }
-    }
-  }
-#endif
-
 /// Pick the folder a new chat runs in: recent folders, then browse with `fs.list`.
 struct FolderPicker: View {
   @Environment(AppModel.self) private var model

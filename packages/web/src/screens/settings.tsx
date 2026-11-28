@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import '../styles/settings.css';
 import { setCursorConnected } from '../lib/actions';
 import { CURSOR_APP } from '../lib/agents';
@@ -7,7 +7,18 @@ import { exitDemo, unpairDevice } from '../lib/boot';
 import { connectionOf } from '../lib/connection';
 import { harnessList } from '../lib/harness';
 import { pushSupport, disablePush, enablePush } from '../lib/push';
-import { canPairPhone, pairPhone } from '../lib/shell';
+import {
+  appUpdate,
+  canPairPhone,
+  checkForUpdates,
+  inMacApp,
+  installUpdate,
+  pairPhone,
+  pairedDevices,
+  revokeDevice,
+  type AppUpdate,
+  type PairedDevice,
+} from '../lib/shell';
 import { conn, host, isDemo } from '../lib/state';
 import { creds, settings, updateSettings, type ThemePref } from '../lib/storage';
 import { haptic, isStandalone } from '../lib/util';
@@ -132,6 +143,153 @@ function CursorSection({ connected }: { connected: boolean }): JSX.Element {
   );
 }
 
+/** "3 minutes ago": when a device was last seen. */
+function ago(ms: number): string {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  const fmt = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  if (s < 60) return 'just now';
+  if (s < 3600) return fmt.format(-Math.round(s / 60), 'minute');
+  if (s < 86_400) return fmt.format(-Math.round(s / 3600), 'hour');
+  return fmt.format(-Math.round(s / 86_400), 'day');
+}
+
+/** The Mac app: the devices paired with phone-code on this Mac, each one revocable. */
+function DevicesSection(): JSX.Element | null {
+  const [devices, setDevices] = useState<PairedDevice[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = async (): Promise<void> => {
+    try {
+      const list = await pairedDevices();
+      if (list) setDevices(list);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+  if (devices === null && error === null) return null;
+  const revoke = (d: PairedDevice): void => {
+    void alertDialog({
+      title: `Revoke ${d.name}?`,
+      message: 'It is signed out right away, along with any device paired through it.',
+      confirm: 'Revoke',
+      destructive: true,
+      testid: 'revoke-dialog',
+    }).then(async (ok) => {
+      if (!ok) return ok;
+      try {
+        await revokeDevice(d.id);
+        toast(`${d.name} is signed out`, 'check');
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'Could not revoke it', 'warn');
+      }
+      await load();
+      return ok;
+    });
+  };
+  return (
+    <section class="section" data-testid="paired-devices">
+      <h2 class="section-head">Paired devices</h2>
+      <div class="list">
+        {(devices ?? []).map((d) => (
+          <div class="cell static" key={d.id} data-testid="device-row">
+            <span class="cell-icon">
+              <Icon name={d.current ? 'laptop' : 'device'} size={17} stroke={2} />
+            </span>
+            <span class="cell-main">
+              <span class="cell-title">
+                {d.name}
+                {d.current ? ' (this app)' : ''}
+              </span>
+              <span class="cell-sub">Last seen {ago(d.lastSeenAt)}</span>
+            </span>
+            {!d.current && (
+              <button
+                type="button"
+                class="cell-action destructive"
+                onClick={() => revoke(d)}
+                data-testid="device-revoke"
+              >
+                Revoke
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {error && (
+        <p class="footnote error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The Mac app: its version and updates. */
+function UpdatesSection(): JSX.Element | null {
+  const [u, setU] = useState<AppUpdate | null>(null);
+  useEffect(() => {
+    void appUpdate().then(
+      (x) => x && setU(x),
+      () => undefined,
+    );
+  }, []);
+  if (!u) return null;
+  const busy = u.state === 'checking' || u.state === 'installing';
+  const status =
+    u.state === 'checking'
+      ? 'Checking…'
+      : u.state === 'upToDate'
+        ? 'Up to date'
+        : u.state === 'available'
+          ? `${u.version ?? 'A new version'} is available`
+          : u.state === 'installing'
+            ? `Downloading ${u.version ?? ''}…`
+            : u.state === 'failed'
+              ? (u.message ?? 'Could not check')
+              : 'Not checked yet';
+  const act = async (): Promise<void> => {
+    setU({ ...u, state: u.state === 'available' ? 'installing' : 'checking' });
+    try {
+      const next = u.state === 'available' ? await installUpdate() : await checkForUpdates();
+      if (next) setU(next);
+    } catch {
+      setU({ ...u, state: 'failed', message: 'Could not check' });
+    }
+  };
+  return (
+    <section class="section" data-testid="app-updates">
+      <h2 class="section-head">Updates</h2>
+      <div class="list">
+        <div class="cell static">
+          <span class="cell-icon">
+            <Icon name="download" size={17} stroke={2} />
+          </span>
+          <span class="cell-main">
+            <span class="cell-title">PhoneCode {u.current}</span>
+            <span class="cell-sub" data-testid="update-status">
+              {status}
+            </span>
+          </span>
+          {busy ? (
+            <Spinner size={16} />
+          ) : (
+            <button type="button" class="cell-action" onClick={() => void act()} data-testid="update-action">
+              {u.state === 'available'
+                ? u.selfUpdating
+                  ? 'Update and restart'
+                  : 'Show release'
+                : 'Check now'}
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /** One line of "what works on this connection". */
 function Works({ ok, label, testid }: { ok: boolean; label: string; testid: string }): JSX.Element {
   return (
@@ -163,7 +321,7 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
     <div class="computer" data-testid="screen-settings">
       <div class="sheet-head">
         <span class="glass-btn glass-circle ghost" />
-        <h2>This computer</h2>
+        <h2>{inMacApp() ? 'Settings' : 'This computer'}</h2>
         <GlassButton icon="close" label="Close" onClick={close} testid="computer-close" />
       </div>
       <div class="sheet-scroll">
@@ -210,6 +368,8 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
             )}
           </div>
         </section>
+
+        {canPairPhone() && <DevicesSection />}
 
         {!demo && (
           <section class="section" data-testid="connection-works">
@@ -331,8 +491,10 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
           </div>
         </section>
 
+        {inMacApp() && <UpdatesSection />}
+
         <section class="section">
-          <h2 class="section-head">This phone</h2>
+          <h2 class="section-head">{inMacApp() ? 'This app' : 'This phone'}</h2>
           <div class="list">
             <div class="cell static">
               <span class="cell-main cell-title">Paired</span>

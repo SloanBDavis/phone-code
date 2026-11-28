@@ -183,7 +183,72 @@ test('pairing a phone: a button in the sidebar and in "This computer" asks the a
   await expect(row).toContainText('Pair a phone');
   await row.click();
   await expect(phone.testId('computer-sheet')).toBeHidden();
-  expect(await posted()).toBe('{"type":"pairPhone"};{"type":"pairPhone"};');
+  // (Settings also asks this app for its devices: an app before 0.5.4 does not answer, and none show.)
+  expect((await posted())?.match(/"pairPhone"/g)).toHaveLength(2);
+  await expect(phone.testId('paired-devices')).toHaveCount(0);
+});
+
+/** The app's message handler as 0.5.4 has it: it answers (devices, updates), from a Mac running phone-code. */
+const SHELL_ANSWERS = `(function () {
+  window.__phonecodeShell = 'mac';
+  window.__phonecodeLocal = true;
+  var devices = [
+    { id: 'mac', name: 'PhoneCode on this Mac', lastSeenAt: Date.now(), createdAt: 0, current: true },
+    { id: 'ph1', name: 'iPhone 17', lastSeenAt: Date.now() - 3600e3, createdAt: 0, current: false },
+  ];
+  var update = { current: '0.5.4', selfUpdating: true, state: 'idle' };
+  window.webkit = { messageHandlers: { phonecode: { postMessage: function (m) {
+    var el = document.documentElement;
+    el.dataset.shellMessages = (el.dataset.shellMessages || '') + m.type + ';';
+    if (m.type === 'devices') return Promise.resolve(devices);
+    if (m.type === 'revokeDevice') {
+      devices = devices.filter(function (d) { return d.id !== m.id; });
+      return Promise.resolve(true);
+    }
+    if (m.type === 'update') return Promise.resolve(update);
+    if (m.type === 'checkForUpdates') {
+      update = { current: '0.5.4', selfUpdating: true, state: 'available', version: '0.5.5' };
+      return Promise.resolve(update);
+    }
+    if (m.type === 'installUpdate')
+      return Promise.resolve({ current: '0.5.4', selfUpdating: true, state: 'installing', version: '0.5.5' });
+    return Promise.resolve(true);
+  } } } };
+})();`;
+
+test("⌘, opens Settings: this computer first, then the phones paired with this Mac and the app's updates", async ({
+  phone,
+}) => {
+  await phone.page.addInitScript({ content: SHELL_ANSWERS });
+  await asMacApp(phone);
+  await phone.page.keyboard.press('ControlOrMeta+Comma');
+  const sheet = phone.testId('screen-settings');
+  await expect(sheet).toBeVisible();
+  await expect(sheet.locator('.sheet-head h2')).toHaveText('Settings');
+  // This computer comes first.
+  await expect(sheet.locator('.host-cell')).toBeVisible();
+  // The devices paired with phone-code on this Mac; this app's own has no Revoke.
+  const rows = phone.testId('device-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('PhoneCode on this Mac (this app)');
+  await expect(rows.nth(0).getByTestId('device-revoke')).toHaveCount(0);
+  await expect(rows.nth(1)).toContainText('iPhone 17');
+  await expect(rows.nth(1)).toContainText('Last seen 1 hour ago');
+  await shot(phone, 'mac-settings');
+  await rows.nth(1).getByTestId('device-revoke').click();
+  await phone.testId('revoke-dialog').getByRole('button', { name: 'Revoke' }).click();
+  await expect(rows).toHaveCount(1);
+  // Updates: checked from here, and installed.
+  const status = phone.testId('update-status');
+  await expect(status).toHaveText('Not checked yet');
+  await phone.testId('update-action').click();
+  await expect(status).toHaveText('0.5.5 is available');
+  await expect(phone.testId('update-action')).toHaveText('Update and restart');
+  await phone.testId('update-action').click();
+  await expect(status).toHaveText('Downloading 0.5.5…');
+  expect(await phone.page.locator('html').getAttribute('data-shell-messages')).toContain(
+    'revokeDevice;devices;checkForUpdates;installUpdate;',
+  );
 });
 
 test('tiles: chats side by side, opened from the sidebar, kept for next time, closed one by one', async ({

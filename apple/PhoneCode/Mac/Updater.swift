@@ -255,44 +255,4 @@
       }
     }
   }
-
-  /// Settings > Updates: the version, and a button to look for a newer one.
-  struct UpdatesView: View {
-    @State private var updater = Updater.shared
-
-    var body: some View {
-      Form {
-        Section {
-          LabeledContent("Version", value: updater.current)
-          LabeledContent("Status") { Text(status) }
-            .accessibilityIdentifier("update-status")
-          switch updater.state {
-          case .available(let version):
-            Button(updater.selfUpdating ? "Update to \(version) and Restart" : "Show Release \(version)") {
-              updater.install(version)
-            }
-          case .installing:
-            ProgressView().controlSize(.small)
-          default:
-            Button("Check for Updates") { Task { await updater.check(userAsked: true) } }
-              .disabled(updater.state == .checking)
-          }
-        } footer: {
-          Text("PhoneCode looks for a newer version when it opens. Updating downloads it from GitHub, quits and opens the new one; the phonecode inside the app is updated with it.")
-        }
-      }
-      .formStyle(.grouped)
-    }
-
-    private var status: String {
-      switch updater.state {
-      case .idle: "Not checked yet"
-      case .checking: "Checking…"
-      case .upToDate: "Up to date"
-      case .available(let version): "\(version) is available"
-      case .installing(let version): "Downloading \(version)…"
-      case .failed(let message): message
-      }
-    }
-  }
 #endif
