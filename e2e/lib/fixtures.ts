@@ -9,6 +9,7 @@ import {
   devices,
   type Browser,
   type BrowserContext,
+  type BrowserContextOptions,
   type Page,
 } from '@playwright/test';
 import { Daemon, type DaemonOptions } from './daemon.ts';
@@ -94,6 +95,8 @@ export class Phone {
 interface Fixtures {
   /** Extra daemon environment for this file (`test.use({ daemonOptions: … })`). */
   daemonOptions: DaemonOptions;
+  /** The browser the phones run in, over the iPhone's (`test.use({ phoneOptions: DESKTOP })`). */
+  phoneOptions: BrowserContextOptions;
   daemon: Daemon;
   /** A paired phone, in a new chat. */
   phone: Phone;
@@ -105,9 +108,15 @@ interface WorkerFixtures {
   daemonPool: Map<string, Daemon>;
 }
 
-async function openPhone(browser: Browser, daemon: Daemon, phones: Phone[]): Promise<Phone> {
+async function openPhone(
+  browser: Browser,
+  daemon: Daemon,
+  phones: Phone[],
+  options: BrowserContextOptions = {},
+): Promise<Phone> {
   const context = await browser.newContext({
     ...IPHONE,
+    ...options,
     baseURL: daemon.url,
     serviceWorkers: 'block',
   });
@@ -131,6 +140,7 @@ async function openPhone(browser: Browser, daemon: Daemon, phones: Phone[]): Pro
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
   daemonOptions: [{}, { option: true }],
+  phoneOptions: [{}, { option: true }],
   daemonPool: [
     // oxlint-disable-next-line no-empty-pattern -- Playwright requires the destructuring form
     async ({}, use) => {
@@ -157,9 +167,9 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       await testInfo.attach('daemon-output', { body: d.output.slice(-20_000), contentType: 'text/plain' });
     }
   },
-  newPhone: async ({ browser, daemon }, use, testInfo) => {
+  newPhone: async ({ browser, daemon, phoneOptions }, use, testInfo) => {
     const phones: Phone[] = [];
-    await use(() => openPhone(browser, daemon, phones));
+    await use(() => openPhone(browser, daemon, phones, phoneOptions));
     const errors = phones.flatMap((p) => p.unexpectedErrors());
     await Promise.all(phones.map((p) => p.context.close()));
     if (testInfo.status === testInfo.expectedStatus) {
@@ -172,3 +182,10 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     await use(p);
   },
 });
+
+/** A computer's browser: a mouse or trackpad, no touch, a desktop-sized window. */
+export const DESKTOP: BrowserContextOptions = {
+  isMobile: false,
+  hasTouch: false,
+  viewport: { width: 1280, height: 820 },
+};

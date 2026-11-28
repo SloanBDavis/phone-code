@@ -126,7 +126,7 @@
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
       static let handlerName = "phonecode"
       private let base: URL
       private weak var web: WKWebView?
@@ -186,6 +186,8 @@
 
       func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
+        // A file the page saves (`<a download>`: an image's Save): to Downloads.
+        if action.shouldPerformDownload, isOurs(url) || url.scheme == "blob" || url.scheme == "data" { return .download }
         // The app's own pages stay here; anything else is the browser's.
         if isOurs(url) || url.scheme == "about" || url.scheme == "blob" || url.scheme == "data" { return .allow }
         if action.targetFrame?.isMainFrame != false { NSWorkspace.shared.open(url) }
@@ -193,7 +195,45 @@
       }
 
       func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // A download turns its navigation into one: nothing failed.
+        if (error as NSError).code == 102 /* WebKitErrorFrameLoadInterruptedByPolicyChange */ { return }
         retrySoon()
+      }
+
+      // MARK: downloads
+
+      func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+      }
+
+      func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+      }
+
+      /// Into Downloads, under its own name ("shot 2.jpg" when "shot.jpg" is taken), like Safari.
+      func download(
+        _ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String
+      ) async -> URL? {
+        let fm = FileManager.default
+        guard let dir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return nil }
+        let name = (suggestedFilename as NSString).lastPathComponent
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var url = dir.appendingPathComponent(name.isEmpty ? "download" : name)
+        var n = 2
+        while fm.fileExists(atPath: url.path) {
+          url = dir.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
+          n += 1
+        }
+        return url
+      }
+
+      func downloadDidFinish(_ download: WKDownload) {
+        // The Downloads stack in the Dock bounces, as for Safari's downloads.
+        if let path = download.progress.fileURL?.path {
+          DistributedNotificationCenter.default().post(
+            name: .init("com.apple.DownloadFileFinished"), object: path)
+        }
       }
 
       func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

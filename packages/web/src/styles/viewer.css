@@ -46,14 +46,31 @@
   flex: none;
   width: 100%;
   height: 100%;
-  display: grid;
-  place-items: center;
   overflow: hidden;
 }
 
+/* The whole image on open: clear of the buttons above (and the zoom bar below, with a
+   mouse), with a margin around it on a large screen. Zoomed, it may use all of it. */
 .viewer-zoom {
-  display: grid;
-  place-items: center;
+  box-sizing: border-box;
+  padding: calc(var(--safe-top) + 64px) var(--safe-right) calc(var(--safe-bottom) + 12px) var(--safe-left);
+}
+
+@media (min-width: 700px) {
+  .viewer-zoom {
+    padding: calc(var(--safe-top) + 68px) calc(var(--safe-right) + 40px) calc(var(--safe-bottom) + 40px)
+      calc(var(--safe-left) + 40px);
+  }
+}
+
+.viewer[data-fine='true'] .viewer-zoom {
+  padding-bottom: calc(var(--safe-bottom) + 76px);
+}
+
+.viewer-zoom {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
   height: 100%;
   color: #fff;
@@ -71,6 +88,8 @@
 
 .viewer-img {
   display: block;
+  min-width: 0;
+  min-height: 0;
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
@@ -93,6 +112,58 @@
   justify-content: space-between;
   gap: 8px;
   color-scheme: dark;
+}
+
+.viewer-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Zoom out, the zoom (Fit to go back), zoom in: with a mouse or a trackpad. */
+.viewer-zoombar {
+  position: absolute;
+  bottom: calc(var(--safe-bottom) + 18px);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  transform: translateX(-50%);
+  color: #fff;
+  color-scheme: dark;
+}
+
+.viewer-zoom-btn,
+.viewer-zoom-level {
+  height: 34px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.viewer-zoom-btn {
+  width: 38px;
+  font: 500 20px/1 var(--font);
+}
+
+.viewer-zoom-level {
+  min-width: 64px;
+  padding: 0 10px;
+  font: 600 13.5px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-zoom-btn:hover:not(:disabled),
+.viewer-zoom-level:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.viewer-zoom-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .viewer-count {

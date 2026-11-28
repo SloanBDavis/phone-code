@@ -493,11 +493,9 @@ extension ToolItem {
 struct RunningStrip: View {
   let chat: ChatState
   let session: SessionInfo
-  @State private var watching: WatchTarget?
-
-  struct WatchTarget: Identifiable {
-    let id: String
-  }
+  /// The one being watched: shown by the chat (WatchSheet), which outlives this strip, gone
+  /// the moment nothing runs.
+  @Binding var watching: WatchTarget?
 
   private var running: [ToolItem] {
     chat.ids.compactMap { id in
@@ -546,14 +544,27 @@ struct RunningStrip: View {
         .padding(.horizontal, 16)
       }
       .padding(.bottom, 6)
-      .sheet(item: $watching) { w in
-        if case .tool(let t)? = chat.item(w.id), t.name != "Task" {
-          CommandSheet(toolId: w.id, chat: chat, session: session)
-        } else {
-          SubagentSheet(toolId: w.id, chat: chat, session: session)
-        }
-      }
       .axContainer("running-strip")
+    }
+  }
+}
+
+/// A sub-agent or a background command being watched (from the strip above the composer).
+struct WatchTarget: Identifiable {
+  let id: String
+}
+
+/// The view of what is being watched: a sub-agent's steps, or a command's output.
+struct WatchSheet: View {
+  let target: WatchTarget
+  let chat: ChatState
+  let session: SessionInfo
+
+  var body: some View {
+    if case .tool(let t)? = chat.item(target.id), t.name != "Task" {
+      CommandSheet(toolId: target.id, chat: chat, session: session)
+    } else {
+      SubagentSheet(toolId: target.id, chat: chat, session: session)
     }
   }
 }

@@ -33,9 +33,27 @@ interface Gesture {
   watchdog: number;
 }
 
-const MAX_ZOOM = 5;
+const MAX_ZOOM = 8;
 const DOUBLE_ZOOM = 2.5;
+/** One step of the zoom buttons and keys. */
+const ZOOM_STEP = 1.5;
 const WATCHDOG_MS = 2500;
+
+/** A mouse or trackpad: zoom buttons, Copy and Save (no share sheet). */
+const finePointer = (): boolean => matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+/** The image as a PNG, which every clipboard takes. */
+async function asPng(blob: Blob): Promise<Blob> {
+  if (blob.type === 'image/png') return blob;
+  const bmp = await createImageBitmap(blob);
+  const canvas = document.createElement('canvas');
+  canvas.width = bmp.width;
+  canvas.height = bmp.height;
+  canvas.getContext('2d')?.drawImage(bmp, 0, 0);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('no png'))), 'image/png');
+  });
+}
 
 function FullImage({ pic, near }: { pic: Pic; near: boolean }): JSX.Element {
   const [url, setUrl] = useState<string | null>(pic.src ?? null);
@@ -57,8 +75,10 @@ function FullImage({ pic, near }: { pic: Pic; near: boolean }): JSX.Element {
 }
 
 /**
- * Full-screen image viewer: pinch and double-tap to zoom, swipe sideways
- * between images, swipe down to dismiss, Share/Save. Like the drawer, every
+ * Full-screen image viewer, the image fitted inside the screen on open: pinch,
+ * double-tap, ⌘-scroll / trackpad pinch, + − 0 and the zoom buttons to zoom,
+ * drag or scroll to pan, swipe sideways between images, swipe down to dismiss,
+ * Copy (⌘C), Share or Save. Like the drawer, every
  * gesture settles on any end or cancel (and a watchdog), the final state is
  * applied at once, and transitions only decorate the way there.
  */
@@ -75,6 +95,9 @@ export default function Viewer({
 }): JSX.Element {
   const [index, setIndex] = useState(Math.max(0, Math.min(pics.length - 1, start)));
   const [entered, setEntered] = useState(false);
+  /** The zoom shown on the zoom bar (the gestures themselves work on zoomRef). */
+  const [zoomShown, setZoomShown] = useState(1);
+  const [fine] = useState(finePointer);
   const rootRef = useRef<HTMLDialogElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const zoomRef = useRef<Zoom>({ s: 1, x: 0, y: 0 });
@@ -83,6 +106,15 @@ export default function Viewer({
   const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
   const indexRef = useRef(index);
   const closeRef = useRef(close);
+  /** The latest of the functions below, for the listeners installed once. */
+  const actionsRef = useRef<{
+    zoomBy: (k: number, at?: { x: number; y: number }, animate?: boolean) => void;
+    zoomKey: (k: number) => void;
+    copy: () => Promise<void>;
+    save: () => Promise<void>;
+    clamp: (z: Zoom) => Zoom;
+    paint: () => void;
+  } | null>(null);
   useLayoutEffect(() => {
     indexRef.current = index;
     closeRef.current = close;
@@ -130,7 +162,31 @@ export default function Viewer({
     indexRef.current = i;
     rootRef.current?.classList.remove('dragging');
     paint();
+    setZoomShown(z.s);
     if (i !== index) setIndex(i);
+  };
+
+  /** Zoom by `k` keeping the point under `at` (client coordinates; the middle) where it is. */
+  const zoomBy = (k: number, at?: { x: number; y: number }, animate = true): void => {
+    const z = zoomRef.current;
+    const s = Math.max(1, Math.min(MAX_ZOOM, z.s * k));
+    const p = at ? center(at.x, at.y) : { x: 0, y: 0 };
+    const r = s / z.s;
+    const next = clamp({ s, x: p.x - (p.x - z.x) * r, y: p.y - (p.y - z.y) * r });
+    if (animate) settleTo(next);
+    else {
+      zoomRef.current = next;
+      paint();
+      setZoomShown(next.s);
+    }
+  };
+
+  /** Scrolling or pinching on a trackpad: no transition while it lasts. */
+  const continuousRef = useRef(0);
+  const live = (): void => {
+    rootRef.current?.classList.add('dragging');
+    clearTimeout(continuousRef.current);
+    continuousRef.current = window.setTimeout(() => rootRef.current?.classList.remove('dragging'), 160);
   };
 
   const go = (i: number): void => {
@@ -211,10 +267,56 @@ export default function Viewer({
 
   const endRef = useRef(end);
   const goRef = useRef(go);
+  /** From the keys: a step in or out, or 0 for the whole image again. */
+  const zoomKey = (k: number): void => (k === 0 ? settleTo({ s: 1, x: 0, y: 0 }) : zoomBy(k));
   useLayoutEffect(() => {
     endRef.current = end;
     goRef.current = go;
   });
+
+  // ⌘/Ctrl-scroll and a trackpad's pinch (a ctrl wheel in Chrome; gesture events in
+  // Safari and the Mac app) zoom where the pointer is; scrolling pans a zoomed image.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return undefined;
+    const onWheel = (e: WheelEvent): void => {
+      if (e.target instanceof Element && e.target.closest('.viewer-bar, .viewer-zoombar')) return;
+      e.preventDefault();
+      const px = e.deltaMode === 1 ? 16 : 1;
+      if (e.ctrlKey || e.metaKey) {
+        live();
+        actionsRef.current?.zoomBy(Math.exp(-e.deltaY * px * 0.01), { x: e.clientX, y: e.clientY }, false);
+      } else if (zoomRef.current.s > 1) {
+        live();
+        const z = zoomRef.current;
+        const a = actionsRef.current;
+        if (!a) return;
+        zoomRef.current = a.clamp({ ...z, x: z.x - e.deltaX * px, y: z.y - e.deltaY * px });
+        a.paint();
+      }
+    };
+    let gesture0 = 1;
+    const onGesture = (e: Event): void => {
+      e.preventDefault();
+      const g = e as Event & { scale?: number; clientX?: number; clientY?: number };
+      if (e.type === 'gesturestart') {
+        gesture0 = zoomRef.current.s;
+        return;
+      }
+      live();
+      const target = gesture0 * (g.scale ?? 1);
+      const at =
+        g.clientX === undefined || g.clientY === undefined ? undefined : { x: g.clientX, y: g.clientY };
+      actionsRef.current?.zoomBy(target / zoomRef.current.s, at, false);
+    };
+    root.addEventListener('wheel', onWheel, { passive: false });
+    for (const t of ['gesturestart', 'gesturechange', 'gestureend']) root.addEventListener(t, onGesture);
+    return () => {
+      root.removeEventListener('wheel', onWheel);
+      for (const t of ['gesturestart', 'gesturechange', 'gestureend']) root.removeEventListener(t, onGesture);
+      clearTimeout(continuousRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const onEnd = (e: Event): void => {
@@ -230,9 +332,17 @@ export default function Viewer({
       if (document.visibilityState === 'hidden') endRef.current();
     };
     const onKey = (e: KeyboardEvent): void => {
+      const mod = e.metaKey || e.ctrlKey;
       if (e.key === 'Escape') closeRef.current();
       else if (e.key === 'ArrowRight') goRef.current(indexRef.current + 1);
       else if (e.key === 'ArrowLeft') goRef.current(indexRef.current - 1);
+      else if (e.key === '+' || e.key === '=') actionsRef.current?.zoomKey(ZOOM_STEP);
+      else if (e.key === '-' || e.key === '_') actionsRef.current?.zoomKey(1 / ZOOM_STEP);
+      else if (e.key === '0') actionsRef.current?.zoomKey(0);
+      else if (mod && e.key.toLowerCase() === 'c') void actionsRef.current?.copy();
+      else if (mod && e.key.toLowerCase() === 's') void actionsRef.current?.save();
+      else return;
+      e.preventDefault();
     };
     const opts = { capture: true, passive: true };
     const types = ['pointerup', 'pointercancel', 'touchend', 'touchcancel'] as const;
@@ -255,7 +365,7 @@ export default function Viewer({
 
   const onDown = (e: PointerEvent): void => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (e.target instanceof Element && e.target.closest('.viewer-bar')) return;
+    if (e.target instanceof Element && e.target.closest('.viewer-bar, .viewer-zoombar')) return;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try {
       if (e.currentTarget instanceof Element) e.currentTarget.setPointerCapture(e.pointerId);
@@ -352,29 +462,70 @@ export default function Viewer({
     }
   };
 
-  const share = async (): Promise<void> => {
+  /** The image on screen: its file, named. */
+  const current = async (): Promise<{ url: string; blob: Blob; name: string } | undefined> => {
     const pic = pics[indexRef.current];
-    if (!pic) return;
+    if (!pic) return undefined;
+    const url = await picUrl(pic);
+    const blob = await (await fetch(url)).blob();
+    const ext = blob.type.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png';
+    return { url, blob, name: pic.name ?? `image-${indexRef.current + 1}.${ext}` };
+  };
+
+  const save = async (): Promise<void> => {
     try {
-      const url = await picUrl(pic);
-      const blob = await (await fetch(url)).blob();
-      const ext = blob.type.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png';
-      const name = pic.name ?? `image-${indexRef.current + 1}.${ext}`;
-      const file = new File([blob], name, { type: blob.type });
-      if ('canShare' in navigator && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file] });
-        return;
-      }
+      const c = await current();
+      if (!c) return;
       const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
+      a.href = URL.createObjectURL(c.blob);
+      a.download = c.name;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      toast('Saved to Downloads', 'download');
+    } catch {
+      toast('Could not save this image', 'warn');
+    }
+  };
+
+  const share = async (): Promise<void> => {
+    try {
+      const c = await current();
+      if (!c) return;
+      const file = new File([c.blob], c.name, { type: c.blob.type });
+      if ('canShare' in navigator && navigator.canShare({ files: [file] }))
+        await navigator.share({ files: [file] });
+      else await save();
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
       toast('Could not share this image', 'warn');
     }
   };
-  const canShare = typeof navigator.share === 'function';
+
+  /** The image itself on the clipboard (as a PNG), to paste anywhere. */
+  const copy = async (): Promise<void> => {
+    try {
+      // Made at once, with the image to come: Safari only allows a write the click started.
+      const png = current().then((c) => {
+        if (!c) throw new Error('no image');
+        return asPng(c.blob);
+      });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      haptic('success');
+      toast('Copied', 'check');
+    } catch {
+      toast('Could not copy this image', 'warn');
+    }
+  };
+  useLayoutEffect(() => {
+    actionsRef.current = { zoomBy, zoomKey, copy, save, clamp, paint: () => paint() };
+  });
+  // A share sheet where there is one and a finger (phones); Save with a mouse.
+  const canShare = typeof navigator.share === 'function' && !fine;
+  // Not on plain http (a phone over the local network): there is no clipboard API there.
+  const canCopy =
+    typeof ClipboardItem === 'function' &&
+    'clipboard' in navigator &&
+    typeof navigator.clipboard.write === 'function';
 
   return (
     <dialog
@@ -385,6 +536,7 @@ export default function Viewer({
       aria-label="Image viewer"
       data-testid="image-viewer"
       data-index={index}
+      data-fine={fine}
       onPointerDown={onDown}
       onPointerMove={onMove}
       onLostPointerCapture={(e) => {
@@ -406,13 +558,51 @@ export default function Viewer({
         <span class="viewer-count glass glass-regular" data-testid="viewer-count">
           {index + 1} of {pics.length}
         </span>
-        <GlassButton
-          icon={canShare ? 'share' : 'download'}
-          label={canShare ? 'Share' : 'Save'}
-          onClick={() => void share()}
-          testid="viewer-share"
-        />
+        <span class="viewer-actions">
+          {canCopy && (
+            <GlassButton icon="copy" label="Copy" onClick={() => void copy()} testid="viewer-copy" />
+          )}
+          <GlassButton
+            icon={canShare ? 'share' : 'download'}
+            label={canShare ? 'Share' : 'Save'}
+            onClick={() => void (canShare ? share() : save())}
+            testid="viewer-share"
+          />
+        </span>
       </div>
+      {fine && (
+        <div class="viewer-zoombar glass glass-regular" data-testid="viewer-zoombar">
+          <button
+            type="button"
+            class="viewer-zoom-btn"
+            aria-label="Zoom out"
+            data-testid="viewer-zoom-out"
+            disabled={zoomShown <= 1}
+            onClick={() => zoomBy(1 / ZOOM_STEP)}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            class="viewer-zoom-level"
+            aria-label={zoomShown > 1 ? 'Fit the image' : 'Zoomed to fit'}
+            data-testid="viewer-zoom-level"
+            onClick={() => settleTo({ s: 1, x: 0, y: 0 })}
+          >
+            {zoomShown > 1 ? `${Math.round(zoomShown * 100)}%` : 'Fit'}
+          </button>
+          <button
+            type="button"
+            class="viewer-zoom-btn"
+            aria-label="Zoom in"
+            data-testid="viewer-zoom-in"
+            disabled={zoomShown >= MAX_ZOOM}
+            onClick={() => zoomBy(ZOOM_STEP)}
+          >
+            +
+          </button>
+        </div>
+      )}
     </dialog>
   );
 }

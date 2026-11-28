@@ -216,6 +216,9 @@ final class PhoneCodeUITests: XCTestCase {
     press(image)
     wait("image-viewer")
     shot("14-image-viewer")
+    // Copy puts the image itself on the clipboard.
+    press(wait("image-viewer-copy"))
+    XCTAssertTrue(wait("image-viewer-copy").waitForLabel("Copied", timeout: 5), "Copy did not say it copied")
     press(wait("image-viewer-close"))
   }
 
@@ -290,7 +293,8 @@ final class PhoneCodeUITests: XCTestCase {
     XCTAssertTrue(said("This diagram could not be drawn.").waitForExistence(timeout: 10), "no note on the broken one")
     shot("24-diagram")
     press(source)
-    XCTAssertTrue(said("Diagram").waitForExistence(timeout: 5), "Source did not switch to the source")
+    XCTAssertTrue(
+      source.waitForLabel("Diagram", timeout: 5), "Source did not switch to the source (\(source.label))")
   }
 
   /// Antigravity's plan (the fake started as `agy acp` writes one): a card that opens the
@@ -436,4 +440,12 @@ final class PhoneCodeUITests: XCTestCase {
       wait("pair-phone-qr", 15)
     }
   #endif
+}
+
+extension XCUIElement {
+  /// Waits until the element's label is `text` (a button's title changing).
+  func waitForLabel(_ text: String, timeout: TimeInterval) -> Bool {
+    let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", text), object: self)
+    return XCTWaiter.wait(for: [done], timeout: timeout) == .completed
+  }
 }

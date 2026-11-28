@@ -180,16 +180,18 @@ struct ChatView: View {
   var embedded = false
   @State private var prefill: String?
   @State private var showInfo = false
+  @State private var watching: WatchTarget?
 
   var body: some View {
     let chat = model.client.chat(session.id)
     VStack(spacing: 0) {
       ConnectionBanner()
       TranscriptView(chat: chat, session: session)
-      RunningStrip(chat: chat, session: session)
+      RunningStrip(chat: chat, session: session, watching: $watching)
       ComposerView(mode: .session(session), prefill: $prefill)
     }
     .background(Color.appBackground)
+    .sheet(item: $watching) { w in WatchSheet(target: w, chat: chat, session: session) }
     .task(id: session.id) {
       model.client.subscribe(session.id)
       model.visibleSessions.insert(session.id)
