@@ -1,5 +1,6 @@
 import type { JSX } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { resolvedTheme } from '../../lib/theme';
 import { toast } from '../../ui/overlay';
 import { copyText, haptic } from '../../lib/util';
 import type * as Md from './markdown';
@@ -33,6 +34,15 @@ function onMdClick(e: MouseEvent): void {
   const t = e.target;
   const btn = t instanceof Element ? t.closest<HTMLButtonElement>('[data-copy]') : null;
   if (btn) void copyCode(btn);
+  // A diagram: its source instead, and back.
+  const source = t instanceof Element ? t.closest<HTMLButtonElement>('[data-diagram-source]') : null;
+  const block = source?.closest<HTMLElement>('[data-diagram]');
+  if (source && block) {
+    const show = block.dataset['source'] !== '1';
+    block.dataset['source'] = show ? '1' : '';
+    source.setAttribute('aria-pressed', String(show));
+    source.textContent = show ? 'Diagram' : 'Source';
+  }
   const doc = t instanceof Element ? t.closest<HTMLElement>('[data-doc]') : null;
   if (doc?.dataset['doc'] !== undefined) {
     e.preventDefault();
@@ -65,9 +75,12 @@ export function Markdown({ text, streaming }: { text: string; streaming?: boolea
   const ref = useRef<HTMLDivElement>(null);
   const html = useMemo(() => (md ? md.renderMarkdown(text) : null), [md, text]);
 
+  const theme = resolvedTheme.value;
   useEffect(() => {
-    if (md && !streaming && ref.current) void md.highlightIn(ref.current);
-  }, [md, html, streaming]);
+    if (!md || streaming || !ref.current) return;
+    void md.highlightIn(ref.current);
+    void md.renderDiagramsIn(ref.current, theme);
+  }, [md, html, streaming, theme]);
 
   if (html === null)
     return (

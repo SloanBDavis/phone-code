@@ -1,4 +1,5 @@
 import type { HLJSApi } from 'highlight.js';
+import type MermaidApi from 'mermaid';
 import { Marked, type Tokens } from 'marked';
 import { escapeHtml } from '../../lib/ansi';
 
@@ -29,6 +30,9 @@ marked.use({
     },
     code({ text, lang }: Tokens.Code): string {
       const language = (lang ?? '').trim().split(/\s+/)[0] ?? '';
+      // A Mermaid diagram: its source until it is drawn (renderDiagramsIn), and on demand.
+      if (language.toLowerCase() === 'mermaid')
+        return `<div class="code-block diagram-block" data-diagram><div class="code-head"><span class="code-lang">diagram</span><span class="code-actions"><button type="button" class="code-copy" data-diagram-source aria-pressed="false" hidden>Source</button><button type="button" class="code-copy" data-copy aria-label="Copy the diagram's source">Copy</button></span></div><div class="diagram-view"></div><pre><code>${escapeHtml(text)}</code></pre></div>`;
       const label = language || 'text';
       return `<div class="code-block"><div class="code-head"><span class="code-lang">${escapeHtml(label)}</span><button type="button" class="code-copy" data-copy aria-label="Copy code">Copy</button></div><pre><code data-lang="${escapeHtml(language)}">${escapeHtml(text)}</code></pre></div>`;
     },
@@ -125,4 +129,57 @@ export function highlightCode(code: string, lang: string): Promise<string | null
   return loadHljs().then((h) =>
     h.getLanguage(lang) ? h.highlight(code, { language: lang, ignoreIllegals: true }).value : null,
   );
+}
+
+// ---------------------------------------------------------------- diagrams
+
+type Mermaid = typeof MermaidApi;
+let mermaid: Promise<Mermaid> | null = null;
+let mermaidTheme: string | undefined;
+let diagramSeq = 0;
+
+/** Mermaid, loaded with the first diagram (it is large: never part of the app shell). */
+function loadMermaid(): Promise<Mermaid> {
+  mermaid ??= import('mermaid').then((m) => m.default);
+  return mermaid;
+}
+
+/**
+ * Draws the Mermaid diagrams inside `root` that are not drawn yet (or were drawn for the
+ * other theme). Agent text is untrusted: Mermaid's strict mode sanitizes labels and
+ * allows no scripts or click handlers. A diagram Mermaid cannot read stays as its source.
+ */
+export async function renderDiagramsIn(root: HTMLElement, theme: 'dark' | 'light'): Promise<void> {
+  const blocks = [...root.querySelectorAll<HTMLElement>('[data-diagram]')].filter(
+    (b) => b.dataset['drawn'] !== theme && b.dataset['drawn'] !== 'error',
+  );
+  if (!blocks.length) return;
+  const m = await loadMermaid();
+  if (mermaidTheme !== theme) {
+    m.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme: theme === 'dark' ? 'dark' : 'neutral',
+      fontFamily: getComputedStyle(root).fontFamily,
+    });
+    mermaidTheme = theme;
+  }
+  for (const block of blocks) {
+    const source = block.querySelector('pre code')?.textContent ?? '';
+    const view = block.querySelector<HTMLElement>('.diagram-view');
+    if (!view || !block.isConnected) continue;
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- Mermaid draws one diagram at a time
+      if ((await m.parse(source, { suppressErrors: true })) === false) throw new Error('not a diagram');
+      diagramSeq += 1;
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      const { svg } = await m.render(`diagram-${diagramSeq}`, source);
+      view.innerHTML = svg;
+      block.dataset['drawn'] = theme;
+      block.querySelector<HTMLElement>('[data-diagram-source]')?.removeAttribute('hidden');
+    } catch {
+      block.dataset['drawn'] = 'error';
+      view.textContent = 'This diagram could not be drawn.';
+    }
+  }
 }

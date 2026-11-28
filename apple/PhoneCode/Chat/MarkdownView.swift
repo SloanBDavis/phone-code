@@ -27,7 +27,11 @@ struct MarkdownView: View {
       Text(Self.inline(t))
         .fixedSize(horizontal: false, vertical: true)
     case .code(let lang, let code):
-      CodeBlock(code: code, language: lang)
+      if lang?.lowercased() == "mermaid" {
+        DiagramBlock(code: code)
+      } else {
+        CodeBlock(code: code, language: lang)
+      }
     case .list(let ordered, let items):
       VStack(alignment: .leading, spacing: 4) {
         ForEach(Array(items.enumerated()), id: \.offset) { i, item in

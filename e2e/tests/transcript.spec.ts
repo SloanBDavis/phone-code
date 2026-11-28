@@ -167,3 +167,35 @@ test('scrolling up while an answer streams: the view stays where the reader put 
   await expect.poll(dist).toBeLessThan(4);
   await waitTurn(phone, 1);
 });
+
+test('a Mermaid diagram is drawn, with its source a tap away; one Mermaid cannot read stays as its source', async ({
+  phone,
+}) => {
+  await newChat(phone, 'claude');
+  await send(phone, 'draw a diagram');
+  await waitTurn(phone, 1);
+  const blocks = phone.page.locator('[data-diagram]');
+  await expect(blocks).toHaveCount(2);
+  const good = blocks.nth(0);
+  // Drawn: the boxes and their labels, not the source.
+  await expect(good.locator('.diagram-view svg')).toBeVisible({ timeout: 15_000 });
+  await expect(good.locator('.diagram-view')).toContainText('Phone');
+  await expect(good.locator('.diagram-view')).toContainText('pairs with');
+  await expect(good.locator('pre')).toBeHidden();
+  await shot(phone, 'diagram');
+  // Source shows the text it was drawn from, and back.
+  await good.locator('[data-diagram-source]').click();
+  await expect(good.locator('pre')).toBeVisible();
+  await expect(good.locator('pre')).toContainText('flowchart LR');
+  await expect(good.locator('.diagram-view')).toBeHidden();
+  await good.locator('[data-diagram-source]').click();
+  await expect(good.locator('.diagram-view svg')).toBeVisible();
+  // Not a diagram: said so, and its text stays.
+  const bad = blocks.nth(1);
+  await expect(bad).toHaveAttribute('data-drawn', 'error');
+  await expect(bad).toContainText('This diagram could not be drawn.');
+  await expect(bad.locator('pre')).toContainText('this is not mermaid');
+  await expect(bad.locator('[data-diagram-source]')).toBeHidden();
+  // Nothing Mermaid leaves behind outside the chat (its error banner, scratch elements).
+  await expect(phone.page.locator('body > [id^="ddiagram"], body > svg[id^="diagram"]')).toHaveCount(0);
+});

@@ -279,6 +279,20 @@ final class PhoneCodeUITests: XCTestCase {
     wait("chat-item-turn", 30)
   }
 
+  /// A Mermaid diagram in an answer: drawn (its Source button shows only once it is), its
+  /// source a tap away; one Mermaid cannot read says so and shows its text.
+  func test11Diagram() throws {
+    launch()
+    pair()
+    send("draw a diagram")
+    wait("diagram-block", 30)
+    let source = wait("diagram-source", 30)
+    XCTAssertTrue(said("This diagram could not be drawn.").waitForExistence(timeout: 10), "no note on the broken one")
+    shot("24-diagram")
+    press(source)
+    XCTAssertTrue(said("Diagram").waitForExistence(timeout: 5), "Source did not switch to the source")
+  }
+
   /// Antigravity's plan (the fake started as `agy acp` writes one): a card that opens the
   /// plan full screen, and Proceed, which answers it.
   func test09AntigravityPlan() throws {

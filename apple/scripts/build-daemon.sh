@@ -1,15 +1,31 @@
 #!/bin/sh
-# Xcode build phase (macOS only): compile the phonecode daemon with bun and
-# put it inside the app as Contents/Helpers/phonecode, so the Mac app is self
-# contained: it starts its own phone-code, no CLI install needed.
+# Xcode build phase. Both platforms: Mermaid, for the diagrams in answers
+# (Chat/DiagramView.swift), from the repository's node_modules. macOS: compile the
+# phonecode daemon with bun and put it inside the app as Contents/Helpers/phonecode,
+# so the Mac app is self contained: it starts its own phone-code, no CLI install needed.
 #
 # Rebuilt only when the daemon, protocol or web sources changed. Without bun
-# the app is built without it (it then uses an installed phonecode).
+# the app is built without them (diagrams show as their source; the Mac app then
+# uses an installed phonecode).
 set -eu
+
+REPO="$(cd "$SRCROOT/.." && pwd)"
+
+BUN=""
+for b in "$(command -v bun 2>/dev/null || true)" "$HOME/.bun/bin/bun" /opt/homebrew/bin/bun /usr/local/bin/bun; do
+  if [ -n "$b" ] && [ -x "$b" ]; then BUN="$b"; break; fi
+done
+
+MERMAID="$REPO/packages/web/node_modules/mermaid/dist/mermaid.min.js"
+if [ ! -f "$MERMAID" ] && [ -n "$BUN" ]; then (cd "$REPO" && "$BUN" install --frozen-lockfile); fi
+if [ -f "$MERMAID" ]; then
+  cp -f "$MERMAID" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/mermaid.min.js"
+else
+  echo "warning: mermaid not found (bun install): diagrams in answers show as their source"
+fi
 
 [ "${PLATFORM_NAME:-}" = "macosx" ] || exit 0
 
-REPO="$(cd "$SRCROOT/.." && pwd)"
 # Not Contents/MacOS: the file system is case-insensitive, and "phonecode"
 # there would be the app's own "PhoneCode" executable.
 OUT_DIR="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
@@ -17,10 +33,6 @@ OUT="$OUT_DIR/phonecode"
 CACHE="$DERIVED_FILE_DIR/phonecode-daemon"
 mkdir -p "$CACHE" "$OUT_DIR"
 
-BUN=""
-for b in "$(command -v bun 2>/dev/null || true)" "$HOME/.bun/bin/bun" /opt/homebrew/bin/bun /usr/local/bin/bun; do
-  if [ -n "$b" ] && [ -x "$b" ]; then BUN="$b"; break; fi
-done
 if [ -z "$BUN" ]; then
   echo "warning: bun not found: building the app without its own phone-code (install bun from https://bun.sh)"
   exit 0

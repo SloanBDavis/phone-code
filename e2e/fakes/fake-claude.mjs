@@ -1053,6 +1053,31 @@ scenario(/agent|task/i, async (t, text) => {
   return 'found 3 entries';
 });
 
+// Mermaid diagrams in an answer: one that draws, one Mermaid cannot read.
+scenario(/diagram/i, async (t) => {
+  t.newMessage();
+  await t.text(
+    [
+      'Here is the flow:',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  Phone -->|pairs with| Daemon',
+      '  Daemon --> Agent',
+      '```',
+      '',
+      'And one that is not a diagram:',
+      '',
+      '```mermaid',
+      'this is not mermaid',
+      '```',
+    ].join('\n'),
+    { delay: 5 },
+  );
+  t.endMessage('end_turn');
+  return 'diagram';
+});
+
 scenario(/plan/i, async (t) => {
   t.newMessage();
   const plan = '## Plan\n\n1. Add a `--json` flag\n2. Print results as JSON\n3. Document it in the README';

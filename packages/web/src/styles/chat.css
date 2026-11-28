@@ -364,6 +364,44 @@
     color 160ms;
 }
 
+/* A Mermaid diagram: drawn, its source on demand (Source), or its source when it cannot be drawn. */
+.code-actions {
+  display: flex;
+  gap: 2px;
+}
+.code-copy[hidden] {
+  display: none;
+}
+.diagram-view {
+  padding: 14px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  text-align: center;
+}
+.diagram-view:empty {
+  display: none;
+}
+.diagram-view svg {
+  max-width: 100%;
+  height: auto;
+}
+.diagram-block[data-drawn='error'] .diagram-view {
+  padding: 10px 14px 0;
+  text-align: left;
+  color: var(--label-2);
+  font-size: 13px;
+}
+.diagram-block[data-drawn='dark'] pre,
+.diagram-block[data-drawn='light'] pre {
+  display: none;
+}
+.diagram-block[data-source='1'] pre {
+  display: block;
+}
+.diagram-block[data-source='1'] .diagram-view {
+  display: none;
+}
+
 .code-copy:active,
 .code-copy.done {
   background: var(--selection);
