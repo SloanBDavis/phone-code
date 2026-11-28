@@ -106,7 +106,7 @@ struct ChatTests {
       if case .permission(let done) = chat.item(p.id) { #expect(done.status == "allowed") }
       let bash = try #require(chat.tools("Bash").first)
       #expect(bash.status == .done)
-      if case .command(let cmd, _, _) = bash.detail { #expect(cmd.contains("npm test")) } else { Issue.record("no command detail") }
+      if case .command(let cmd, _, _, _) = bash.detail { #expect(cmd.contains("npm test")) } else { Issue.record("no command detail") }
       #expect((bash.output ?? "").isEmpty == false)
       // The answer's markdown table renders as a table block.
       let blocks = Markdown.blocks(chat.texts.last ?? "")

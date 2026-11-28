@@ -149,16 +149,18 @@ export function diffDetail(
  *   Command output:
  *   <what the command printed>
  *
- * The printed text alone, with plain line ends, and the exit code the header names.
+ * A command that went on in the background reports without the two dates. The printed
+ * text alone, with plain line ends, and the exit code the header names.
  */
 const REPORT =
-  /^Created At: [^\n]*\n(?:Completed At: [^\n]*\n)?(?:Command exited with code (-?\d+)\.\n)?\s*(?:Command output:\n)?/;
+  /^(?:Created At: [^\n]*\n(?:Completed At: [^\n]*\n)?(?:Command exited with code (-?\d+)\.\n)?\s*(?:Command output:\n)?|Command exited with code (-?\d+)\.\n\s*Command output:\n)/;
 
 export function commandReport(text: string): { output: string; exitCode?: number } {
   const m = REPORT.exec(text);
   if (m === null) return { output: text };
   const output = text.slice(m[0].length).replaceAll('\r\n', '\n');
-  return m[1] === undefined ? { output } : { output, exitCode: Number(m[1]) };
+  const code = m[1] ?? m[2];
+  return code === undefined ? { output } : { output, exitCode: Number(code) };
 }
 
 /** Text a tool produced, without a command report's header. */

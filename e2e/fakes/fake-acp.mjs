@@ -343,8 +343,41 @@ async function background(c) {
   })();
 }
 
-/** A sub-agent at work in the background (see `background`): every turn waits for it. */
+/** A sub-agent or command at work in the background: every turn waits for it (as agy's do). */
 let backgroundWork = null;
+
+/**
+ * A command left running in the background, the way agy 1.5.18 runs one: `run_command`
+ * with `WaitMsBeforeAsync` stays in_progress, with no output, until the command ends; the
+ * agent says it started it meanwhile. The output goes to
+ * brain/<session>/.system_generated/tasks/task-<n>.log as it comes.
+ */
+async function backgroundCommand(c) {
+  const id = `call_${randomUUID().slice(0, 8)}`;
+  const cmd = 'for i in 1 2 3; do echo tick $i; sleep 2; done';
+  const input = { CommandLine: cmd, WaitMsBeforeAsync: 500, toolSummary: 'Tick loop' };
+  c.tool(id, { name: 'run_command', title: cmd, kind: 'execute', status: 'in_progress', rawInput: input });
+  const log = path.join(brainDir(c.s), '.system_generated/tasks/task-2.log');
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  fs.writeFileSync(log, 'tick 1\n');
+  await sleep(600);
+  await c.say('Started the tick loop in the background.');
+  backgroundWork = (async () => {
+    for (const n of [2, 3]) {
+      await sleep(2500);
+      fs.appendFileSync(log, `tick ${n}\n`);
+    }
+    await sleep(4000);
+    const text = 'Command exited with code 0.\n\nCommand output:\ntick 1\r\ntick 2\r\ntick 3\r\n';
+    c.toolUpdate(id, {
+      name: 'run_command',
+      status: 'completed',
+      content: [{ type: 'content', content: { type: 'text', text } }],
+      rawOutput: { output: text, exit_code: 0 },
+    });
+    backgroundWork = null;
+  })();
+}
 
 /** agy's transcript of the conversation (what "All chats" searches). */
 function logTranscript(s, type, content) {
@@ -714,6 +747,7 @@ const SCENARIOS = [
   [/read outside/i, readOutside],
   [/terminal/i, terminal],
   [/delegate/i, delegate],
+  [/tick loop/i, backgroundCommand],
   [/in the background/i, background],
   [/write a plan/i, writePlan],
   [/update the task list/i, updateTasks],

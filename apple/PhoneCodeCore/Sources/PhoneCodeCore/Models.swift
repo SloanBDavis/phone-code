@@ -301,7 +301,8 @@ public struct DocumentDetail: Codable, Hashable, Sendable, Identifiable {
 }
 
 public enum ToolDetail: Codable, Hashable, Sendable {
-  case command(command: String, cwd: String?, exitCode: Int?)
+  /// `background`: started to keep running after its call returned (a dev server).
+  case command(command: String, cwd: String?, exitCode: Int?, background: Bool? = nil)
   case diff(path: String, patch: String, added: Int, removed: Int)
   case file(path: String, content: String?)
   case todos([TodoEntry])
@@ -311,7 +312,7 @@ public enum ToolDetail: Codable, Hashable, Sendable {
   case unknown(type: String)
 
   private enum K: String, CodingKey {
-    case type, command, cwd, exitCode, path, patch, added, removed, content, todos, query, url
+    case type, command, cwd, exitCode, background, path, patch, added, removed, content, todos, query, url
     case title, summary, text, textTruncated, requestFeedback
   }
 
@@ -324,7 +325,8 @@ public enum ToolDetail: Codable, Hashable, Sendable {
         self = .command(
           command: try c.decode(String.self, forKey: .command),
           cwd: try c.decodeIfPresent(String.self, forKey: .cwd),
-          exitCode: try? c.decodeIfPresent(Int.self, forKey: .exitCode))
+          exitCode: try? c.decodeIfPresent(Int.self, forKey: .exitCode),
+          background: try? c.decodeIfPresent(Bool.self, forKey: .background))
       case "diff":
         self = .diff(
           path: try c.decode(String.self, forKey: .path), patch: try c.decode(String.self, forKey: .patch),
@@ -354,11 +356,12 @@ public enum ToolDetail: Codable, Hashable, Sendable {
   public func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: K.self)
     switch self {
-    case .command(let command, let cwd, let exitCode):
+    case .command(let command, let cwd, let exitCode, let background):
       try c.encode("command", forKey: .type)
       try c.encode(command, forKey: .command)
       try c.encodeIfPresent(cwd, forKey: .cwd)
       try c.encodeIfPresent(exitCode, forKey: .exitCode)
+      try c.encodeIfPresent(background, forKey: .background)
     case .diff(let path, let patch, let added, let removed):
       try c.encode("diff", forKey: .type)
       try c.encode(path, forKey: .path)

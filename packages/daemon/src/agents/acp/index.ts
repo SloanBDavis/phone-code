@@ -36,8 +36,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { resolve as resolvePath } from 'node:path';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { join as joinPath, resolve as resolvePath } from 'node:path';
 import type {
   Attachment,
   ChatItem,
@@ -91,7 +91,9 @@ import {
   str,
   type Rec,
   attachmentText,
+  truncateOutput,
 } from '../shared/common.ts';
+import { tailFile } from '../shared/tail.ts';
 import { childEnv, runQuick, spawnAgent, type SpawnedAgent } from '../shared/proc.ts';
 
 export const ACP_PROTOCOL_VERSION = 1;
@@ -187,6 +189,14 @@ class AcpSession implements AgentSession {
    * work until the agent speaks again with none of its calls running, or the turn ends.
    */
   private readonly subagents = new Map<string, { prefix?: string; calls: Set<string>; done: boolean }>();
+  /**
+   * Commands left running in the background, by toolCallId: still open when the agent
+   * spoke again (agy's run_command goes on alone after `WaitMsBeforeAsync`). The call stays
+   * open until the command ends and carries no output on the way; agy writes it to a log
+   * of its own (`<artifact root>/<session>/.system_generated/tasks/task-<n>.log`), which is
+   * shown as it grows.
+   */
+  private readonly backgroundCommands = new Map<string, BackgroundCommand>();
   /** A document's text read from disk (the call that changed it did not carry it), by toolCallId. */
   private readonly docText = new Map<string, string | null>();
   private readonly denied = new Set<string>();
@@ -488,6 +498,7 @@ class AcpSession implements AgentSession {
     if (this.disposed) return;
     this.disposed = true;
     this.queue.length = 0;
+    for (const bg of this.backgroundCommands.values()) clearInterval(bg.timer);
     this.clearCancelTimer();
     if (this.prompting && this.sessionId) this.notify('session/cancel', { sessionId: this.sessionId });
     this.cancelAllPending();
@@ -613,7 +624,10 @@ class AcpSession implements AgentSession {
         if (this.replay === 'history') this.replayAgentSinceUser = true;
         if (kind === 'agent_message_chunk' && text.trim() !== '') {
           this.finishSubagents(true);
-          if (this.replay === 'none') this.mainIdle = true;
+          if (this.replay === 'none') {
+            this.mainIdle = true;
+            this.markBackgroundCommands();
+          }
         }
         this.appendText(kind === 'agent_message_chunk' ? 'text' : 'thinking', text, str(u.messageId));
         return;
@@ -852,8 +866,77 @@ class AcpSession implements AgentSession {
       if (c.type === 'terminal' && term) this.terminalTool.set(term, id);
     }
     this.tools.set(id, state);
+    const bg = this.backgroundCommands.get(id);
+    if (bg !== undefined && !isOpen(state)) clearInterval(bg.timer);
     this.renderTool(id);
-    if (this.subagentOf(id) === undefined) this.mainIdle = false;
+    if (this.subagentOf(id) === undefined && !this.backgroundCommands.has(id)) this.mainIdle = false;
+  }
+
+  /** The agent's own commands still running now that it speaks again went on in the background. */
+  private markBackgroundCommands(): void {
+    for (const [id, t] of this.tools) {
+      if (t.kind !== 'execute' || t.status !== 'in_progress' || this.backgroundCommands.has(id)) continue;
+      if (this.subagentOf(id) !== undefined) continue;
+      const bg: BackgroundCommand = { size: -1 };
+      this.backgroundCommands.set(id, bg);
+      this.followCommandLog(id, bg);
+      this.renderTool(id);
+    }
+  }
+
+  private followCommandLog(toolCallId: string, bg: BackgroundCommand): void {
+    const sessionId = this.sessionId;
+    const roots = this.cfg.artifactRoots ?? [];
+    if (sessionId === undefined || roots.length === 0) return;
+    const dirs = roots.map((r) => joinPath(resolvePath(r), sessionId, '.system_generated', 'tasks'));
+    // Its log was made when it started (a moment's slack for the clocks).
+    const since = (this.toolTs.get(toolCallId) ?? Date.now()) - 2000;
+    let busy = false;
+    const read = async (): Promise<void> => {
+      if (busy || this.disposed) return;
+      busy = true;
+      try {
+        bg.log ??= await this.findCommandLog(dirs, since);
+        if (bg.log === undefined) return;
+        const text = await tailFile(bg.log, bg.size);
+        if (text === undefined || !isOpen(this.tools.get(toolCallId))) return;
+        bg.size = text.size;
+        const { output, truncated } = truncateOutput(text.tail);
+        bg.output = output;
+        bg.truncated = truncated || text.cut;
+        this.renderTool(toolCallId);
+      } catch {
+        // Not there yet, or gone: the next read tries again.
+      } finally {
+        busy = false;
+      }
+    };
+    bg.timer = setInterval(() => void read(), BACKGROUND_POLL_MS);
+    void read();
+  }
+
+  /** The oldest task log made since `since` that no other background command has. */
+  private async findCommandLog(dirs: string[], since: number): Promise<string | undefined> {
+    const taken = new Set([...this.backgroundCommands.values()].map((b) => b.log));
+    let best: { file: string; at: number } | undefined;
+    for (const dir of dirs) {
+      let names: string[];
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- one folder per artifact root, usually one
+        names = await readdir(dir);
+      } catch {
+        continue;
+      }
+      for (const name of names.filter((n) => /^task-\d+\.log$/.test(n))) {
+        const file = joinPath(dir, name);
+        if (taken.has(file)) continue;
+        // oxlint-disable-next-line no-await-in-loop -- a handful of files
+        const st = await stat(file).catch(() => undefined);
+        const at = st?.birthtimeMs || st?.mtimeMs;
+        if (at !== undefined && at >= since && (best === undefined || at < best.at)) best = { file, at };
+      }
+    }
+    return best?.file;
   }
 
   private toolItemId(toolCallId: string): string {
@@ -884,6 +967,14 @@ class AcpSession implements AgentSession {
     }
     const parent = this.subagentOf(toolCallId);
     if (parent !== undefined) item.parentId = this.toolItemId(parent);
+    const bg = this.backgroundCommands.get(toolCallId);
+    if (bg !== undefined && item.detail?.type === 'command') {
+      item.detail = { ...item.detail, background: true };
+      if (item.status === 'running' && item.output === undefined && bg.output) {
+        item.output = bg.output;
+        if (bg.truncated === true) item.outputTruncated = true;
+      }
+    }
     if (item.detail?.type === 'document' && item.detail.text === undefined) {
       const d = item.detail;
       const read = this.docText.get(toolCallId);
@@ -1388,9 +1479,9 @@ class AcpSession implements AgentSession {
   }
 
   /**
-   * Antigravity keeps a turn open while sub-agents it started run in the background (up
-   * to their own time limit), long after the agent said its piece, and ends it when the
-   * next prompt comes in. So a message sent then goes out at once instead of waiting in
+   * Antigravity keeps a turn open while sub-agents or commands it started run in the
+   * background (a dev server: for good), long after the agent said its piece, and ends it
+   * when the next prompt comes in. So a message sent then goes out at once instead of waiting in
    * the queue for a turn that would only end when the sub-agents do. Only when the agent
    * itself is done: it spoke last and has no call of its own open.
    */
@@ -1399,10 +1490,13 @@ class AcpSession implements AgentSession {
     const sessionId = this.sessionId;
     if (!this.prompting || !this.mainIdle || next === undefined || next.started !== undefined) return;
     if (sessionId === undefined || !this.proc || this.cancelRequested) return;
-    if (![...this.subagents.values()].some((s) => !s.done)) return;
+    const working =
+      [...this.subagents.values()].some((s) => !s.done) ||
+      [...this.backgroundCommands.keys()].some((id) => isOpen(this.tools.get(id)));
+    if (!working) return;
     for (const [id, t] of this.tools) {
-      const open = t.status === 'pending' || t.status === 'in_progress';
-      if (open && ![...this.subagents.values()].some((s) => s.calls.has(id))) return;
+      if (!isOpen(t) || this.backgroundCommands.has(id)) continue;
+      if (![...this.subagents.values()].some((s) => s.calls.has(id))) return;
     }
     let rpcId = 0;
     const res = this.call(
@@ -1832,4 +1926,19 @@ export function createAcpAdapter(cfg: AcpAgentConfig): AgentAdapter {
       return listing;
     },
   };
+}
+
+interface BackgroundCommand {
+  /** agy's log of the command, once found. */
+  log?: string;
+  size: number;
+  output?: string;
+  truncated?: boolean;
+  timer?: ReturnType<typeof setInterval>;
+}
+
+const BACKGROUND_POLL_MS = Number(process.env['PHONECODE_BACKGROUND_POLL_MS']) || 1000;
+
+function isOpen(t: AcpToolState | undefined): boolean {
+  return t?.status === 'pending' || t?.status === 'in_progress';
 }

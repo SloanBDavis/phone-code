@@ -438,8 +438,58 @@ struct SubagentSheet: View {
   }
 }
 
-/// The sub-agents at work in this chat, above the composer: each names itself and what
-/// it does now, and opens to watch.
+/// A command running in the background, watched: what it printed so far, as it grows.
+struct CommandSheet: View {
+  let toolId: String
+  let chat: ChatState
+  let session: SessionInfo
+  @Environment(\.dismiss) private var dismiss
+
+  private var tool: ToolItem? {
+    if case .tool(let t)? = chat.box(toolId)?.item { return t }
+    return nil
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        if let t = tool {
+          VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+              if t.status == .running { ProgressView().controlSize(.mini) }
+              Text(t.status == .running ? "Running in the background" : "Ended").foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            ToolDetailView(tool: t, sessionId: session.id)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding()
+        }
+      }
+      .navigationTitle("Command")
+      #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+      #endif
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Done") { dismiss() }.accessibilityIdentifier("watch-close")
+        }
+      }
+    }
+    .axContainer("watch-sheet")
+  }
+}
+
+extension ToolItem {
+  /// A command left running in the background (it outlives its turn).
+  var isBackgroundCommand: Bool {
+    if case .command(_, _, _, let background) = detail { return background == true }
+    return false
+  }
+}
+
+/// What is at work in this chat, above the composer: sub-agents, each naming itself and
+/// what it does now, and commands running in the background. Each opens to watch.
 struct RunningStrip: View {
   let chat: ChatState
   let session: SessionInfo
@@ -451,7 +501,9 @@ struct RunningStrip: View {
 
   private var running: [ToolItem] {
     chat.ids.compactMap { id in
-      if case .tool(let t)? = chat.item(id), t.name == "Task", t.status == .running { return t }
+      if case .tool(let t)? = chat.item(id), t.status == .running, t.name == "Task" || t.isBackgroundCommand {
+        return t
+      }
       return nil
     }
   }
@@ -470,11 +522,16 @@ struct RunningStrip: View {
               watching = WatchTarget(id: t.id)
             } label: {
               HStack(spacing: 5) {
-                Text(t.title).font(.footnote.weight(.medium)).lineLimit(1)
-                let p = subagentProgress(chat, t.id)
-                let more = [p.doing, p.steps > 0 ? stepsText(p.steps) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-                if !more.isEmpty {
-                  Text(more).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                if t.name == "Task" {
+                  Text(t.title).font(.footnote.weight(.medium)).lineLimit(1)
+                  let p = subagentProgress(chat, t.id)
+                  let more = [p.doing, p.steps > 0 ? stepsText(p.steps) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                  if !more.isEmpty {
+                    Text(more).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                  }
+                } else {
+                  Image(systemName: "terminal").font(.caption2).foregroundStyle(.tertiary)
+                  Text(t.title).font(.footnote.monospaced()).lineLimit(1).truncationMode(.middle)
                 }
               }
               .padding(.horizontal, 10)
@@ -489,7 +546,13 @@ struct RunningStrip: View {
         .padding(.horizontal, 16)
       }
       .padding(.bottom, 6)
-      .sheet(item: $watching) { w in SubagentSheet(toolId: w.id, chat: chat, session: session) }
+      .sheet(item: $watching) { w in
+        if case .tool(let t)? = chat.item(w.id), t.name != "Task" {
+          CommandSheet(toolId: w.id, chat: chat, session: session)
+        } else {
+          SubagentSheet(toolId: w.id, chat: chat, session: session)
+        }
+      }
       .axContainer("running-strip")
     }
   }
@@ -619,7 +682,7 @@ struct ToolDetailView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       switch tool.detail {
-      case .command(let command, let cwd, let exitCode):
+      case .command(let command, let cwd, let exitCode, _):
         CodeText("$ " + command, language: "bash")
         if let cwd { Text(cwd).font(.caption.monospaced()).foregroundStyle(.secondary) }
         if let out = tool.output, !out.isEmpty { OutputText(out, truncated: tool.outputTruncated == true) }
@@ -871,7 +934,7 @@ struct PermissionCard: View {
   @ViewBuilder
   private var preview: some View {
     switch item.detail {
-    case .command(let command, _, _): CodeText("$ " + command, language: "bash")
+    case .command(let command, _, _, _): CodeText("$ " + command, language: "bash")
     case .diff(_, let patch, _, _): DiffView(patch: patch)
     case .file(let path, let content):
       VStack(alignment: .leading) {

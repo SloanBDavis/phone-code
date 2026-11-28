@@ -135,6 +135,34 @@ test('a sub-agent left working in the background does not hold up the next messa
   await expect(phone.testId('transcript')).toContainText('The background worker finished.');
 });
 
+test('a command left running in the background: above the message box with its output, and the next message goes out', async ({
+  phone,
+}) => {
+  await newChat(phone, 'antigravity');
+  await send(phone, 'start a tick loop');
+  await expect(lastText(phone)).toContainText('Started the tick loop in the background.');
+  // agy sends no output until the command ends: it comes from agy's own log of it.
+  const chip = phone.testId('running-chip');
+  await expect(chip).toContainText('for i in 1 2 3');
+  await chip.click();
+  const sheet = phone.testId('watch-sheet');
+  await expect(sheet.locator('.tool-output')).toContainText('tick 1');
+  await expect(sheet.locator('.tool-output')).toContainText('tick 2', { timeout: 8000 });
+  await shot(phone, 'agy-background-command');
+  await sheet.getByTestId('watch-close').click();
+  // The turn stays open while the command runs; a message goes out anyway.
+  await send(phone, 'are you there');
+  await expect(lastText(phone)).toContainText('You said: are you there', { timeout: 4000 });
+  await expect(phone.testId('chat-item-turn')).toHaveCount(1);
+  // It ends on its own, with agy's output.
+  await waitTurn(phone, 2);
+  await expect(phone.testId('running-strip')).toHaveCount(0);
+  const tool = phone.page.locator('[data-testid="chat-item-tool"][data-tool="Bash"]').first();
+  await expect(tool).toHaveAttribute('data-status', 'done');
+  await tool.locator('.tool-head').click();
+  await expect(tool.locator('.tool-output')).toHaveText(/^tick 1\ntick 2\ntick 3\n?$/);
+});
+
 test('"All chats" searches the text of Antigravity\'s own conversations', async ({ phone, daemon }) => {
   // A conversation started at the computer: only Antigravity's own files have it.
   const id = '7f4c2a10-0000-4000-8000-000000000001';

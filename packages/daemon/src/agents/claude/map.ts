@@ -8,9 +8,9 @@
  *   plan text        `plan:${toolUseId}`
  */
 import type { ChatItem, ImageRef, TextItem, ThinkingItem, ToolItem, ToolStatus } from '@phone-code/protocol';
-import { open } from 'node:fs/promises';
 import type { AgentEvents } from '../types.ts';
 import { arr, isRec, num, rec, str, truncateOutput, type Rec } from '../shared/common.ts';
+import { tailFile } from '../shared/tail.ts';
 import {
   HIDDEN_TOOLS,
   bashExitCode,
@@ -597,8 +597,6 @@ interface BackgroundTask {
 
 const BACKGROUND_POLL_MS = Number(process.env['PHONECODE_BACKGROUND_POLL_MS']) || 1000;
 const BACKGROUND_MAX_MS = 12 * 60 * 60_000;
-/** The end of the output file that is shown (truncateOutput trims further). */
-const BACKGROUND_TAIL_BYTES = 64 * 1024;
 
 /**
  * What an Agent (Task) call with `run_in_background` answers: "Async agent launched
@@ -619,24 +617,6 @@ export function backgroundTask(text: string): { taskId: string; file: string } |
   const taskId = m?.[1];
   const file = m?.[2]?.replace(/[.,;]+$/, '');
   return taskId && file ? { taskId, file } : undefined;
-}
-
-/** The end of `file` when its size is not `knownSize` (nothing new: undefined). */
-async function tailFile(
-  file: string,
-  knownSize: number,
-): Promise<{ tail: string; size: number; cut: boolean } | undefined> {
-  const fh = await open(file, 'r');
-  try {
-    const { size } = await fh.stat();
-    if (size === knownSize) return undefined;
-    const length = Math.min(size, BACKGROUND_TAIL_BYTES);
-    const buf = Buffer.alloc(length);
-    await fh.read(buf, 0, length, size - length);
-    return { tail: buf.toString('utf8'), size, cut: size > length };
-  } finally {
-    await fh.close();
-  }
 }
 
 export function tsOf(entry: Rec): number {
