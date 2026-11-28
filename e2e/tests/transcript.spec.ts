@@ -121,6 +121,26 @@ test('a sub-agent at work is named above the composer, with what it is doing, an
   await waitTurn(phone, 1);
 });
 
+test('a sub-agent in the background stays running after the turn, until the CLI says it is done', async ({
+  phone,
+}) => {
+  await newChat(phone, 'claude');
+  await send(phone, 'start a helper in the background');
+  await waitTurn(phone, 1);
+  // The call answered at once, and the turn is over: the helper still works.
+  const card = phone.testId('transcript').getByTestId('chat-item-task');
+  await expect(card).toHaveAttribute('data-status', 'running');
+  await expect(phone.testId('running-chip')).toContainText('Count the files');
+  await expect(card).not.toContainText('Async agent launched');
+  await expect(card.getByTestId('task-status')).toHaveText('Running ls | wc -l · 1 step');
+  await shot(phone, 'agent-background');
+  // Done: the card says so, and the CLI's own turn telling the model shows as working, then ends.
+  await expect(card).toHaveAttribute('data-status', 'done', { timeout: 15_000 });
+  await expect(phone.testId('running-strip')).toHaveCount(0);
+  await waitTurn(phone, 2);
+  await expect(phone.testId('transcript')).toContainText('The helper counted 3 files.');
+});
+
 test('scrolling up while an answer streams: the view stays where the reader put it, and follows again at the end', async ({
   phone,
 }) => {

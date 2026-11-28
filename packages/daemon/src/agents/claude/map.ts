@@ -63,6 +63,14 @@ export class ClaudeMapper {
   onToolRefined: ((toolId: string) => void) | undefined;
   /** Background commands still running, by the CLI's task id. */
   private readonly background = new Map<string, BackgroundTask>();
+  /**
+   * Sub-agents started in the background, by the CLI's task id: their tool id. The call
+   * answers at once ("Async agent launched"), so the card is kept running until the CLI's
+   * list of background tasks has neither the agent nor anything it started.
+   */
+  private readonly agents = new Map<string, string>();
+  /** The CLI keeps a list of background tasks (`background_tasks_changed`); older ones do not. */
+  private taskList = false;
 
   constructor(
     private readonly sink: Sink,
@@ -371,6 +379,14 @@ export class ClaudeMapper {
         const d = fileDiff(rawName, rec(tool.input), this.cwd, original);
         if (d) detail = d;
       }
+      // A sub-agent started in the background: the card stays running (see `agents`).
+      const agentId =
+        this.live && !isError && (rawName === 'Task' || rawName === 'Agent') ? asyncAgentId(text) : undefined;
+      if (agentId !== undefined) {
+        this.agents.set(agentId, id);
+        this.upsert({ ...tool, status: 'running' });
+        continue;
+      }
       // A command started in the background: its call returns at once, saying where its
       // output goes. The card stays running and shows that file as it grows.
       const bg = this.live && !isError && rawName === 'Bash' ? backgroundTask(text) : undefined;
@@ -473,8 +489,48 @@ export class ClaudeMapper {
     void read();
   }
 
-  /** A background command ended (the CLI's task notification) or was stopped. */
+  /** A sub-agent started in the background (the CLI's `task_started`), or woken again. */
+  startAgent(taskId: string, toolId: string): void {
+    if (!this.live || !this.tools.has(toolId)) return;
+    this.agents.set(taskId, toolId);
+    this.agentRunning(taskId, true);
+  }
+
+  /**
+   * The CLI's list of background tasks: a sub-agent is at work while it is listed, or
+   * something it started is (its own commands and watches carry `parent_task_id`).
+   */
+  backgroundTasks(tasks: unknown[]): void {
+    this.taskList = true;
+    const active = new Set<string>();
+    for (const t of tasks.filter(isRec)) {
+      const id = str(t.task_id);
+      const parent = str(t.parent_task_id);
+      if (id) active.add(id);
+      if (parent) active.add(parent);
+    }
+    for (const taskId of this.agents.keys()) this.agentRunning(taskId, active.has(taskId));
+  }
+
+  private agentRunning(taskId: string, running: boolean, failed = false): void {
+    const toolId = this.agents.get(taskId);
+    const tool = toolId === undefined ? undefined : this.tools.get(toolId);
+    if (tool === undefined) return;
+    if (running && tool.status !== 'running') this.upsert({ ...tool, status: 'running' });
+    else if (!running && tool.status === 'running')
+      this.upsert({ ...tool, status: failed ? 'error' : 'done' });
+  }
+
+  /** A background command or sub-agent ended (the CLI's task notification) or was stopped. */
   endBackground(taskId: string, how: string): void {
+    if (this.agents.has(taskId)) {
+      const failed = how === 'failed' || how === 'error';
+      // A sub-agent says it is done when its turn ends, even with commands of its own still
+      // running (it is woken when they end): the list of tasks knows better, when there is one.
+      if (!this.taskList || failed || how === 'stopped' || how === 'killed')
+        this.agentRunning(taskId, false, failed);
+      return;
+    }
     const task = this.background.get(taskId);
     if (task === undefined) return;
     task.stop();
@@ -510,6 +566,7 @@ export class ClaudeMapper {
   dispose(): void {
     for (const t of this.background.values()) t.stop();
     this.background.clear();
+    this.agents.clear();
   }
 
   /** End of turn: close streams; tools that never got a result failed unless the turn completed. */
@@ -542,6 +599,16 @@ const BACKGROUND_POLL_MS = Number(process.env['PHONECODE_BACKGROUND_POLL_MS']) |
 const BACKGROUND_MAX_MS = 12 * 60 * 60_000;
 /** The end of the output file that is shown (truncateOutput trims further). */
 const BACKGROUND_TAIL_BYTES = 64 * 1024;
+
+/**
+ * What an Agent (Task) call with `run_in_background` answers: "Async agent launched
+ * successfully. … agentId: <id> (…" (Claude Code 2.1.330). The id is the task id the
+ * CLI's task events carry.
+ */
+export function asyncAgentId(text: string): string | undefined {
+  if (!text.startsWith('Async agent launched')) return undefined;
+  return /agentId: ([\w-]+)/.exec(text)?.[1];
+}
 
 /**
  * What a Bash call with `run_in_background` answers: "Command running in

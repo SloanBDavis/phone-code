@@ -944,6 +944,80 @@ scenario(/todo/i, async (t) => {
   return 'done';
 });
 
+/** A `system` frame of this session. */
+const sys = (fields) => out({ type: 'system', ...fields, uuid: randomUUID(), session_id: sessionId });
+
+// A sub-agent started in the background, as Claude Code 2.1.330 runs one: the Agent call
+// answers at once ("Async agent launched … agentId: <id>") and the turn ends; the
+// sub-agent works on (its messages carry parent_tool_use_id); the CLI's task events say
+// when it is done, and the CLI starts a turn of its own to tell the model.
+scenario(/helper in the background/i, async (t) => {
+  t.newMessage();
+  const input = {
+    description: 'Count the files',
+    prompt: 'Count the files and report back.',
+    subagent_type: 'general-purpose',
+    run_in_background: true,
+  };
+  const id = await t.toolUse('Agent', input);
+  t.endMessage('tool_use');
+  const agentId = `a${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  const task = {
+    task_id: agentId,
+    task_type: 'local_agent',
+    subagent_type: 'general-purpose',
+    description: input.description,
+  };
+  sys({ subtype: 'background_tasks_changed', tasks: [task] });
+  sys({ subtype: 'task_started', ...task, tool_use_id: id, is_backgrounded: true, prompt: input.prompt });
+  t.toolResult(
+    id,
+    [
+      {
+        type: 'text',
+        text: `Async agent launched successfully. (This tool result is internal metadata.)\nagentId: ${agentId} (internal ID - do not mention to user.)\nThe agent is working in the background.`,
+      },
+    ],
+    { structured: { status: 'async_launched', agentId } },
+  );
+  void (async () => {
+    await sleep(300);
+    const sub = makeTurn();
+    sub.parent = id;
+    sub.agentId = agentId;
+    startSubagent(agentId, id, input.description, input.prompt);
+    const bid = `toolu_fake_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
+    sub.assistant({
+      type: 'tool_use',
+      id: bid,
+      name: 'Bash',
+      input: { command: 'ls | wc -l', description: 'Count files' },
+    });
+    await sleep(5000);
+    sub.toolResult(bid, '3', { structured: { stdout: '3', stderr: '', interrupted: false } });
+    sub.assistant({ type: 'text', text: 'There are 3 files.' });
+    sys({
+      subtype: 'task_notification',
+      task_id: agentId,
+      status: 'completed',
+      summary: 'There are 3 files.',
+    });
+    sys({ subtype: 'background_tasks_changed', tasks: [] });
+    // The CLI's own turn, telling the model.
+    await runTurn({ message: { role: 'user', content: 'background report' }, own: true });
+  })();
+  t.newMessage();
+  await t.text('A helper is counting the files in the background.');
+  t.endMessage('end_turn');
+  return 'started';
+});
+scenario(/^background report$/, async (t) => {
+  t.newMessage();
+  await t.text('The helper counted 3 files.');
+  t.endMessage('end_turn');
+  return 'reported';
+});
+
 // "slow agent": the sub-agent's command takes a few seconds (long enough to watch it run).
 scenario(/agent|task/i, async (t, text) => {
   t.newMessage();
@@ -1103,14 +1177,16 @@ async function runTurn(msg) {
     : [];
   const started = Date.now();
   current = { aborted: false, onAbort: new Set() };
-  out({
-    type: 'system',
-    subtype: 'session_state_changed',
-    state: 'running',
-    sdk_host_only: true,
-    uuid: randomUUID(),
-    session_id: sessionId,
-  });
+  // A turn the CLI starts itself (`own`) begins with `init` alone, as 2.1.330's do.
+  if (!msg.own)
+    out({
+      type: 'system',
+      subtype: 'session_state_changed',
+      state: 'running',
+      sdk_host_only: true,
+      uuid: randomUUID(),
+      session_id: sessionId,
+    });
   out({
     type: 'system',
     subtype: 'init',
@@ -1185,14 +1261,15 @@ async function runTurn(msg) {
   if (outcome === 'success')
     out({ type: 'result', subtype: 'success', is_error: false, result: resultText, ...base });
   else out({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [], ...base });
-  out({
-    type: 'system',
-    subtype: 'session_state_changed',
-    state: 'idle',
-    sdk_host_only: true,
-    uuid: randomUUID(),
-    session_id: sessionId,
-  });
+  if (!msg.own)
+    out({
+      type: 'system',
+      subtype: 'session_state_changed',
+      state: 'idle',
+      sdk_host_only: true,
+      uuid: randomUUID(),
+      session_id: sessionId,
+    });
   current = null;
   if (lateAskAfterTurn) {
     lateAskAfterTurn = false;

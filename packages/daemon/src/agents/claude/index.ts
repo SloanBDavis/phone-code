@@ -177,6 +177,8 @@ class ClaudeSession implements AgentSession {
   private modelOptions: ModelOption[] = discoveredModels ?? [];
   private mode: PermissionMode;
   private turnsQueued = 0;
+  /** This process has ended a turn (see the `init` case of onSystem). */
+  private turnEnded = false;
   private interruptRequested = false;
   private disposed = false;
   private lastCostTotal = 0;
@@ -267,6 +269,7 @@ class ClaudeSession implements AgentSession {
     this.proc = proc;
     this.status.crashed = false;
     this.lastCostTotal = 0; // total_cost_usd restarts with every process
+    this.turnEnded = false;
     if (this.sessionId) this.events.nativeSessionId(this.sessionId);
     void proc.exited.then((info) => this.onExit(proc, info));
     void this.initialize();
@@ -518,6 +521,9 @@ class ClaudeSession implements AgentSession {
         if (model) this.model = model;
         if (mode) this.mode = mode;
         this.events.meta({ ...(model ? { model } : {}), ...(mode ? { permissionMode: mode } : {}) });
+        // Every turn begins with one. After a first turn, one we did not start is the CLI's
+        // own: telling the model that a background task ended.
+        if (this.turnEnded) this.markBusy();
         return;
       }
       case 'status': {
@@ -565,6 +571,17 @@ class ClaudeSession implements AgentSession {
         if (text) this.notice('info', text);
         return;
       }
+      case 'task_started': {
+        // A sub-agent in the background (or woken again when something it started ends).
+        const id = str(msg.task_id);
+        const tool = str(msg.tool_use_id);
+        if (id && tool && msg.task_type === 'local_agent' && msg.is_backgrounded === true)
+          this.mapper.startAgent(id, tool);
+        return;
+      }
+      case 'background_tasks_changed':
+        this.mapper.backgroundTasks(arr(msg.tasks));
+        return;
       case 'task_notification': {
         // A background command ended (newer CLIs say so here as well as to the model).
         const id = str(msg.task_id);
@@ -625,6 +642,7 @@ class ClaudeSession implements AgentSession {
         : 'completed';
     this.mapper.endTurn(outcome);
     this.cancelAllPending();
+    this.turnEnded = true;
     const usage = rec(msg.usage);
     const input =
       (num(usage.input_tokens) ?? 0) +
