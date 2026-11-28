@@ -68,6 +68,7 @@ import {
   DOCUMENT_LIMIT,
   blockText,
   documentTitle,
+  manageSubagents,
   mapModes,
   mergeToolCall,
   planTodos,
@@ -866,6 +867,15 @@ class AcpSession implements AgentSession {
       if (c.type === 'terminal' && term) this.terminalTool.set(term, id);
     }
     this.tools.set(id, state);
+    // Sub-agents stopped by the agent (manage_subagents kill, kill_all) are over.
+    const stops =
+      state.status === 'completed' && this.replay === 'none' ? manageSubagents(state)?.stops : undefined;
+    if (stops !== undefined)
+      for (const [subId, sub] of this.subagents)
+        if (!sub.done && (stops === 'all' || (sub.prefix !== undefined && stops.includes(sub.prefix)))) {
+          sub.done = true;
+          this.renderTool(subId);
+        }
     const bg = this.backgroundCommands.get(id);
     if (bg !== undefined && !isOpen(state)) clearInterval(bg.timer);
     this.renderTool(id);
@@ -966,7 +976,15 @@ class AcpSession implements AgentSession {
       if (!sub.done && item.status === 'done' && this.replay === 'none') item.status = 'running';
     }
     const parent = this.subagentOf(toolCallId);
-    if (parent !== undefined) item.parentId = this.toolItemId(parent);
+    if (parent !== undefined) {
+      item.parentId = this.toolItemId(parent);
+      // A sub-agent that was over works again (agy's send_message wakes it): running again.
+      const sub = this.subagents.get(parent);
+      if (sub?.done === true && item.status === 'running' && this.replay === 'none') {
+        sub.done = false;
+        this.renderTool(parent);
+      }
+    }
     const bg = this.backgroundCommands.get(toolCallId);
     if (bg !== undefined && item.detail?.type === 'command') {
       item.detail = { ...item.detail, background: true };

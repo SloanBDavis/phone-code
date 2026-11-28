@@ -135,6 +135,22 @@ test('a sub-agent left working in the background does not hold up the next messa
   await expect(phone.testId('transcript')).toContainText('The background worker finished.');
 });
 
+test('stopping sub-agents (manage_subagents) is not one, and ends the ones it stops', async ({ phone }) => {
+  await newChat(phone, 'antigravity');
+  await send(phone, 'start a worker in the background');
+  await expect(lastText(phone)).toContainText('Started a background worker.');
+  await expect(phone.testId('running-chip')).toHaveCount(1);
+  await send(phone, 'stop the workers');
+  await expect(lastText(phone)).toContainText('Stopped the worker.');
+  // One sub-agent, and it is over: listing and stopping them started none.
+  await expect(phone.testId('running-strip')).toHaveCount(0);
+  const cards = phone.testId('transcript').getByTestId('chat-item-task');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).not.toHaveAttribute('data-status', 'running');
+  await waitTurn(phone, 2);
+  await expect(phone.page.locator('[data-testid="chat-item-tool"][data-tool="Sub-agents"]')).toHaveCount(2);
+});
+
 test('a command left running in the background: above the message box with its output, and the next message goes out', async ({
   phone,
 }) => {

@@ -327,20 +327,47 @@ async function background(c) {
       status: 'in_progress',
       rawInput: input,
     });
-    await sleep(6000);
+    const killed = await Promise.race([
+      sleep(6000).then(() => false),
+      new Promise((resolve) => (killWorker = () => resolve(true))),
+    ]);
+    killWorker = null;
     update(s, {
       sessionUpdate: 'tool_call_update',
       toolCallId: call,
-      status: 'completed',
-      rawOutput: { output: '', exit_code: 0 },
+      status: killed ? 'failed' : 'completed',
+      rawOutput: { output: '', exit_code: killed ? 130 : 0 },
     });
-    update(s, {
-      sessionUpdate: 'agent_message_chunk',
-      messageId: randomUUID(),
-      content: { type: 'text', text: 'The background worker finished.' },
-    });
+    if (!killed)
+      update(s, {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: randomUUID(),
+        content: { type: 'text', text: 'The background worker finished.' },
+      });
     backgroundWork = null;
   })();
+}
+
+/** Ends the background worker early (manage_subagents kill_all). */
+let killWorker = null;
+
+/** agy's manage_subagents: list them, then kill_all, which ends the worker. */
+async function stopSubagents(c) {
+  for (const Action of ['list', 'kill_all']) {
+    const id = `call_${randomUUID().slice(0, 8)}`;
+    const rawInput = { Action };
+    c.tool(id, {
+      name: 'manage_subagents',
+      title: 'Run manage_subagents',
+      kind: 'other',
+      status: 'in_progress',
+      rawInput,
+    });
+    if (Action === 'kill_all') killWorker?.();
+    await sleep(200);
+    c.toolUpdate(id, { name: 'manage_subagents', status: 'completed', rawInput });
+  }
+  await c.say('Stopped the worker.');
 }
 
 /** A sub-agent or command at work in the background: every turn waits for it (as agy's do). */
@@ -749,6 +776,7 @@ const SCENARIOS = [
   [/delegate/i, delegate],
   [/tick loop/i, backgroundCommand],
   [/in the background/i, background],
+  [/stop the workers/i, stopSubagents],
   [/write a plan/i, writePlan],
   [/update the task list/i, updateTasks],
   [/list files/i, listFiles],

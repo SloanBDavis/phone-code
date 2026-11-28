@@ -264,7 +264,9 @@ function toolStatus(s: string): ToolStatus {
  * `Prompt`, a `Role` and a `TypeName`): a Task, named by its role.
  */
 export function subagentView(t: AcpToolState): { title: string; prompt?: string } | undefined {
-  if (!/subagent/i.test(t.name ?? '')) return undefined;
+  // Not the tools that list, stop or define them (agy's manage_subagents, define_subagent).
+  if (!/subagent/i.test(t.name ?? '') || /^(manage|define|list|kill|stop)_/i.test(t.name ?? ''))
+    return undefined;
   const input = rec(t.rawInput);
   const prompt = firstStr(input, ['Prompt', 'prompt', 'Task', 'task']);
   const role = firstStr(input, ['Role', 'role']);
@@ -285,6 +287,8 @@ export function toolView(t: AcpToolState, cwd: string): { name: string; title: s
   const title = t.title || t.name || 'Tool';
   const sub = subagentView(t);
   if (sub) return { name: 'Task', title: sub.title };
+  const manage = manageSubagents(t);
+  if (manage) return { name: 'Sub-agents', title: manage.title };
   switch (t.kind) {
     case 'execute': {
       const command = commandOf(t);
@@ -363,6 +367,25 @@ export function toolView(t: AcpToolState, cwd: string): { name: string; title: s
     default:
       return { name: t.name || 'Tool', title: oneLine(title, 80) };
   }
+}
+
+/**
+ * agy's manage_subagents: `Action` list, kill (with `ConversationIds`) or kill_all.
+ * `stops`: the sub-agents it ends ('all', or their conversation ids).
+ */
+export function manageSubagents(t: AcpToolState): { title: string; stops?: 'all' | string[] } | undefined {
+  if (t.name !== 'manage_subagents') return undefined;
+  const input = rec(t.rawInput);
+  const action = firstStr(input, ['Action', 'action']) ?? '';
+  if (action === 'kill_all') return { title: 'Stop all sub-agents', stops: 'all' };
+  if (action === 'kill') {
+    const ids = arr(input.ConversationIds ?? input.conversationIds).filter(
+      (v): v is string => typeof v === 'string',
+    );
+    return { title: ids.length === 1 ? 'Stop a sub-agent' : 'Stop sub-agents', stops: ids };
+  }
+  if (action === 'list') return { title: 'List sub-agents' };
+  return { title: action ? `Sub-agents: ${action}` : 'Sub-agents' };
 }
 
 /** The ToolItem for a tool call's current state. `denied` keeps a status we set when the user declined. */
