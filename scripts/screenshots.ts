@@ -9,9 +9,11 @@
  * if you have none). The web app is built first unless --skip-build is given,
  * then served by the daemon from source on a loopback port.
  *
+ * The phone shots are also put side by side in phones.png, which the README shows.
+ *
  * Usage: bun scripts/screenshots.ts [--skip-build]
  */
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,7 +38,8 @@ interface Page {
   getByTestId(id: string): Locator;
   waitForTimeout(ms: number): Promise<void>;
   evaluate(fn: string): Promise<unknown>;
-  screenshot(options: { path: string }): Promise<unknown>;
+  setContent(html: string): Promise<void>;
+  screenshot(options: { path: string; omitBackground?: boolean }): Promise<unknown>;
   mouse: { move(x: number, y: number): Promise<void> };
 }
 interface Context {
@@ -240,6 +243,28 @@ try {
     console.log(`wrote ${path.slice(root.length + 1)}`);
     await context.close();
   }
+  // The phone shots side by side as one image: a README can scale it, but not
+  // squash one phone more than another.
+  const phones = ['sidebar', 'chat', 'approval', 'new-chat'];
+  const W = 300;
+  const GAP = 24;
+  const context = await browser.newContext({
+    viewport: { width: phones.length * W + (phones.length - 1) * GAP, height: 503 },
+    deviceScaleFactor: 2,
+  });
+  const page = await context.newPage();
+  const img = (name: string): string =>
+    `<img src="data:image/png;base64,${readFileSync(join(outDir, `${name}.png`)).toString('base64')}" width="${W}">`;
+  await page.setContent(
+    `<body style="margin:0;display:flex;gap:${GAP}px;background:transparent">` +
+      `<style>img{display:block;border-radius:34px;box-shadow:inset 0 0 0 1px #ffffff22}</style>` +
+      `${phones.map(img).join('')}</body>`,
+  );
+  await page.waitForTimeout(300);
+  const path = join(outDir, 'phones.png');
+  await page.screenshot({ path, omitBackground: true });
+  console.log(`wrote ${path.slice(root.length + 1)}`);
+  await context.close();
 } finally {
   await browser.close();
   await daemon.stop();

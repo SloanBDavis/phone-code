@@ -11,10 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/new-chat.png" alt="A new chat: pick the agent, model, mode and folder, then type" width="200">
-  <img src="docs/screenshots/sidebar.png" alt="Your chats, with the ones that need you first" width="200">
-  <img src="docs/screenshots/chat.png" alt="An agent at work: its answer, the commands it ran and the files it changed" width="200">
-  <img src="docs/screenshots/approval.png" alt="The agent asks before it acts: allow or deny with one tap" width="200">
+  <img src="docs/screenshots/phones.png" alt="wandr on a phone: your chats with the ones that need you first, an agent at work, an approval, and a new chat" width="840">
 </p>
 
 <p align="center">
