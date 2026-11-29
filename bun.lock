@@ -24,7 +24,7 @@
     },
     "packages/daemon": {
       "name": "wandr",
-      "version": "0.6.2",
+      "version": "0.6.3",
       "bin": {
         "wandr": "./dist/wandr",
       },
@@ -44,14 +44,14 @@
     },
     "packages/protocol": {
       "name": "@wandr/protocol",
-      "version": "0.6.2",
+      "version": "0.6.3",
       "devDependencies": {
         "typescript": "^5.6.0",
       },
     },
     "packages/web": {
       "name": "@wandr/web",
-      "version": "0.6.2",
+      "version": "0.6.3",
       "dependencies": {
         "@wandr/protocol": "workspace:*",
         "@preact/signals": "^2.11.4",
