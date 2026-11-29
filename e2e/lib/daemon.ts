@@ -180,7 +180,18 @@ export class Daemon {
 
   async dispose(): Promise<void> {
     await this.stop();
-    rmSync(this.root, { recursive: true, force: true });
+    // A child of the daemon (a shell saving its history on hangup) may still
+    // write into HOME for a moment, failing the removal with "not empty".
+    for (let attempt = 1; ; attempt++) {
+      try {
+        rmSync(this.root, { recursive: true, force: true });
+        return;
+      } catch (err) {
+        if (attempt >= 20) throw err;
+        // oxlint-disable-next-line no-await-in-loop -- try again once the writer is done
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
   }
 
   private control(): { port: number; token: string } {
