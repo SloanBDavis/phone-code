@@ -89,6 +89,8 @@ enum CredentialStore {
           defaults.setPersistentDomain(previous, forName: id)
         }
         defaults.removePersistentDomain(forName: old)
+        // Another app's domain: write the removal out now, or it stays in cfprefsd.
+        CFPreferencesAppSynchronize(old as CFString)
       }
       let fm = FileManager.default
       let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
