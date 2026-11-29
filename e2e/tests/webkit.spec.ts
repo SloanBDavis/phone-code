@@ -6,7 +6,7 @@
  * loaded sheet staying empty, the model menu floating away from its chip, a
  * gesture stuck half way, and the http-only wording.
  */
-import { expect, test, type Phone } from '../lib/fixtures.ts';
+import { DESKTOP, expect, test, type Phone } from '../lib/fixtures.ts';
 import {
   closeComputer,
   shot,
@@ -15,6 +15,7 @@ import {
   openComputer,
   openSidebar,
   openTerminal,
+  readWhileWriting,
   send,
   startChat,
   waitTurn,
@@ -381,6 +382,25 @@ test('sheet drag and row swipe settle when the touch is cancelled', async ({ pho
   const swipe = phone.page.locator('.swipe', { has: phone.page.locator(`[data-session-id="${id}"]`) });
   await expect(swipe).toHaveAttribute('data-open', 'true');
   await expect(swipe.getByTestId('session-archive')).toBeVisible();
+});
+
+// Safari (the phone) and the Mac app (WebKit too): scrolled up into the answer being
+// written, the reader stays where they are. Safari's own scroll anchoring used to move
+// them to the top of that answer with each word.
+test('scrolled up into an answer being written, the view stays put (scrollbar)', async ({ phone }) => {
+  await newChat(phone, 'claude');
+  expect(await readWhileWriting(phone, 'scrollbar', 'Part 16', 'Part 24')).toBeLessThan(2);
+  await waitTurn(phone, 1, 'completed', { folded: true });
+});
+
+test.describe('on a computer', () => {
+  test.use({ phoneOptions: DESKTOP });
+
+  test('scrolled up into an answer being written, the view stays put (mouse wheel)', async ({ phone }) => {
+    await newChat(phone, 'claude');
+    expect(await readWhileWriting(phone, 'wheel', 'Part 16', 'Part 24')).toBeLessThan(2);
+    await waitTurn(phone, 1, 'completed', { folded: true });
+  });
 });
 
 /** The menu sits right above (or below) its chip, horizontally overlapping it. */

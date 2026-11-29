@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { resolvedTheme } from '../../lib/theme';
 import { toast } from '../../ui/overlay';
 import { copyText, haptic } from '../../lib/util';
@@ -70,10 +70,56 @@ function useMd(): MdModule | null {
   return m;
 }
 
+/** Makes `have` match `want` (same kind of node), changing only what differs. */
+function morphNode(have: Node, want: Node): void {
+  if (!(have instanceof Element) || !(want instanceof Element)) {
+    if (have.nodeValue !== want.nodeValue) have.nodeValue = want.nodeValue;
+    return;
+  }
+  for (const name of have.getAttributeNames()) if (!want.hasAttribute(name)) have.removeAttribute(name);
+  for (const a of want.attributes)
+    if (have.getAttribute(a.name) !== a.value) have.setAttribute(a.name, a.value);
+  morphChildren(have, want);
+}
+
+function morphChildren(have: Node, want: Node): void {
+  const next = [...want.childNodes];
+  for (const [i, w] of next.entries()) {
+    const h = have.childNodes[i];
+    if (!h) have.appendChild(w);
+    else if (h.nodeType === w.nodeType && h.nodeName === w.nodeName) morphNode(h, w);
+    else have.replaceChild(w, h);
+  }
+  while (have.childNodes.length > next.length) have.lastChild?.remove();
+}
+
+/**
+ * Puts `html` into `el` by changing the nodes already there: a message being written
+ * grows a word at a time, which is a longer text node, or a new paragraph or item added
+ * at the end. Nothing is taken out unless the Markdown itself changed shape. Replaced
+ * whole with each new word, the message lost its place in WebKit (Safari, the Mac app):
+ * a reader scrolled up into it was put at its top, and one at the end was no longer
+ * followed.
+ */
+function patchHtml(el: HTMLElement, html: string): void {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  morphChildren(el, tpl.content);
+}
+
 export function Markdown({ text, streaming }: { text: string; streaming?: boolean }): JSX.Element {
   const md = useMd();
   const ref = useRef<HTMLDivElement>(null);
   const html = useMemo(() => (md ? md.renderMarkdown(text) : null), [md, text]);
+  const shownRef = useRef<string | null>(null);
+
+  // Before the highlighting below, and before the browser draws.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || html === null || shownRef.current === html) return;
+    shownRef.current = html;
+    patchHtml(el, html);
+  }, [html]);
 
   const theme = resolvedTheme.value;
   useEffect(() => {
@@ -89,12 +135,7 @@ export function Markdown({ text, streaming }: { text: string; streaming?: boolea
       </div>
     );
   return (
-    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- delegated handler for the real <button>s rendered inside the markdown
-    <div
-      ref={ref}
-      class={`md ${streaming ? 'streaming' : ''}`}
-      onClick={onMdClick}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- delegated handler for the real <button>s rendered inside the markdown; its content is set by patchHtml
+    <div ref={ref} class={`md ${streaming ? 'streaming' : ''}`} onClick={onMdClick} />
   );
 }

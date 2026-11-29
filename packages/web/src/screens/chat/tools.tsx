@@ -6,7 +6,7 @@ import { ansiToHtml } from '../../lib/ansi';
 import { childrenOf, type ChatState } from '../../lib/state';
 import { picsOf } from '../../lib/images';
 import { Thumbs } from '../../ui/thumbs';
-import { GlassButton } from '../../ui/glass';
+import { GlassButton, GlassSurface } from '../../ui/glass';
 import { Icon, Spinner, type IconName } from '../../ui/icons';
 import { openSheet } from '../../ui/overlay';
 import { openDocument } from './documents';
@@ -400,13 +400,13 @@ export function RunningStrip({ chat }: { chat: ChatState }): JSX.Element | null 
   }
   if (running.length === 0) return null;
   return (
-    <div class="running-strip" data-testid="running-strip" aria-label="Running now">
+    <GlassSurface class="running-strip" data-testid="running-strip" aria-label="Running now">
       <Spinner size={12} />
       <span class="running-label">{running.length === 1 ? 'Running' : `${running.length} running`}</span>
       {running.map((t) => (
         <RunningChip key={t.id} chat={chat} t={t} />
       ))}
-    </div>
+    </GlassSurface>
   );
 }
 

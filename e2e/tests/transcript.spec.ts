@@ -4,7 +4,7 @@
  * the way back to the bottom when the reader has scrolled up.
  */
 import { expect, test } from '../lib/fixtures.ts';
-import { newChat, send, shot, waitTurn } from '../lib/ui.ts';
+import { newChat, readWhileWriting, scrollbarUp, send, shot, waitTurn } from '../lib/ui.ts';
 
 test('a turn with many steps folds into one line, live and once done, and opens on a click', async ({
   phone,
@@ -231,28 +231,14 @@ test('what the agent says between its steps stays in view; the steps around it f
   await expect(work.nth(0).getByTestId('work-body')).toContainText('a.txt');
 });
 
-test('while an answer streams, a reader scrolled up into it stays put', async ({ phone }) => {
-  await phone.page.setViewportSize({ width: 390, height: 700 });
+test('while an answer streams, a reader scrolled up into it stays put, even as something above it grows', async ({
+  phone,
+}) => {
   await newChat(phone, 'claude');
-  await send(phone, 'a structured report please');
-  const text = phone.testId('chat-item-text').last();
-  await expect(text).toContainText('Part 12', { timeout: 20_000 });
-  // Up into the middle of the answer while it goes on.
-  const scroller = phone.page.locator('.chat-scroll');
-  await scroller.hover();
-  await phone.page.mouse.wheel(0, -900);
-  await expect
-    .poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
-    .toBeGreaterThan(300);
-  // A heading in view stays in the same place as new words come in further down.
-  const headingTop = (): Promise<number> =>
-    text.evaluate((el) => Math.round(el.querySelectorAll('h2')[5]?.getBoundingClientRect().top ?? 0));
-  const before = await headingTop();
-  await expect(text).toContainText('Part 20', { timeout: 20_000 });
-  expect(Math.abs((await headingTop()) - before)).toBeLessThan(2);
+  expect(await readWhileWriting(phone, 'wheel', 'Part 16', 'Part 24')).toBeLessThan(2);
   await waitTurn(phone, 1, 'completed', { folded: true });
   // Once it is done, its code is highlighted as usual.
-  await expect(text.locator('.code-block').first()).toBeVisible();
+  await expect(phone.testId('chat-item-text').last().locator('.code-block').first()).toBeVisible();
 });
 
 test('moved up by a scrollbar (no wheel, finger or key), the view is not pulled back down as text comes', async ({
@@ -269,9 +255,7 @@ test('moved up by a scrollbar (no wheel, finger or key), the view is not pulled 
     .poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
     .toBeLessThan(4);
   // Up a little, the way the Mac app's scrollbar moves it: the page sees only the scroll.
-  await scroller.evaluate((el) => {
-    el.scrollTop -= 120;
-  });
+  await scrollbarUp(phone, 120);
   const at = await top();
   await expect(text).toContainText('word50', { timeout: 15_000 });
   expect(Math.abs((await top()) - at)).toBeLessThan(2);

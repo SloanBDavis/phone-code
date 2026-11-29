@@ -1780,12 +1780,16 @@
   background: currentColor;
 }
 
-/* What still runs in the chat (sub-agents, background commands), above the composer. */
+/* What still runs in the chat (sub-agents, background commands), above the composer: on
+   the same surface as the composer, so the chat scrolling under it does not read through. */
 .running-strip {
+  --glass-tint: var(--glass-tint-strong);
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 4px 8px;
+  margin-bottom: 8px;
+  padding: 5px 5px 5px 11px;
+  border-radius: 20px;
   overflow-x: auto;
   color: var(--label-2);
   font: 500 13px/1.2 var(--font);
@@ -1808,14 +1812,14 @@
   padding: 5px 9px;
   border: 0;
   border-radius: 999px;
-  background: var(--fill-3);
+  background: var(--fill-2);
   color: var(--label);
   font: inherit;
   cursor: pointer;
 }
 
 .running-chip:hover {
-  background: var(--fill-2);
+  background: var(--fill);
 }
 
 .running-steps {
@@ -1897,6 +1901,7 @@
 
 /* A side chat's bar, above its message box (and above an ask bar) */
 .side-bar {
+  --glass-tint: var(--glass-tint-strong);
   display: flex;
   align-items: center;
   gap: 6px;

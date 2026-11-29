@@ -209,3 +209,78 @@ export async function unfold(phone: Phone): Promise<void> {
   const folded = phone.page.locator('[data-testid="work-toggle"][aria-expanded="false"]');
   for (let n = await folded.count(); n > 0; n = await folded.count()) await folded.first().click();
 }
+
+/**
+ * Scrolled up into an answer while it is being written: waits for `upTo` to appear, moves
+ * up into the middle of it (`up`: by the mouse wheel, or by the scrollbar), then follows a heading on screen after
+ * every frame (after it is drawn, so a jump put right in the same frame does not count)
+ * while the rest arrives and something above the answer grows. Returns the furthest the
+ * heading moved, in pixels.
+ */
+export async function readWhileWriting(
+  phone: Phone,
+  up: 'wheel' | 'scrollbar',
+  upTo: string,
+  until: string,
+): Promise<number> {
+  await phone.page.setViewportSize({ width: phone.page.viewportSize()?.width ?? 390, height: 700 });
+  await send(phone, 'a structured report please');
+  const text = phone.testId('chat-item-text').last();
+  await expect(text).toContainText(upTo, { timeout: 20_000 });
+  const scroller = phone.page.locator('.chat-scroll');
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+    .toBeLessThan(4);
+  if (up === 'wheel') {
+    await scroller.hover();
+    // As a trackpad or mouse does: a run of small steps, not one big jump.
+    for (let i = 0; i < 10; i++) {
+      await phone.page.mouse.wheel(0, -60);
+      await phone.page.waitForTimeout(16);
+    }
+  } else await scrollbarUp(phone, 500);
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+    .toBeGreaterThan(300);
+  // In the middle of the answer: its start (and the message before it) above the view.
+  expect(await text.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(-100);
+  await text.evaluate((el) => {
+    // A heading on screen, found again by its place each time (the answer is redrawn as it streams).
+    const all = (): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('h2')];
+    const n = all().findIndex((h) => h.getBoundingClientRect().top > 120);
+    const heading = all()[n];
+    if (!heading) throw new Error('no heading on screen to follow');
+    const at = heading.getBoundingClientRect().top;
+    window.e2eMoved = 0;
+    const tick = (): void => {
+      setTimeout(() => {
+        const h = all()[n];
+        if (h) window.e2eMoved = Math.max(window.e2eMoved ?? 0, Math.abs(h.getBoundingClientRect().top - at));
+        requestAnimationFrame(tick);
+      });
+    };
+    requestAnimationFrame(tick);
+  });
+  await expect(text).toContainText(until, { timeout: 20_000 });
+  // Something above the answer changes height (a step list folding, an image loading).
+  await phone.page.evaluate(() => {
+    const first = document.querySelector<HTMLElement>('.transcript > .block');
+    if (first) first.style.paddingTop = '300px';
+  });
+  await phone.page.waitForTimeout(500);
+  return phone.page.evaluate(() => window.e2eMoved ?? -1);
+}
+
+/**
+ * Moves the transcript up the way the Mac app's scrollbar does: the pointer over the
+ * scrollbar, and the view moving with no event the page sees.
+ */
+export async function scrollbarUp(phone: Phone, px: number): Promise<void> {
+  const scroller = phone.page.locator('.chat-scroll');
+  const box = await scroller.boundingBox();
+  if (!box) throw new Error('no transcript');
+  await phone.page.mouse.move(box.x + box.width - 6, box.y + box.height / 2);
+  await scroller.evaluate((el, d) => {
+    el.scrollTop -= d;
+  }, px);
+}

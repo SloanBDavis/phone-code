@@ -19,6 +19,8 @@ declare global {
   interface Window {
     /** The app's websockets, recorded by an init script (see openPhone). */
     e2eSockets?: WebSocket[];
+    /** How far a watched element has moved on screen (see watchMoves in ui.ts). */
+    e2eMoved?: number;
   }
 }
 
