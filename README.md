@@ -1,51 +1,86 @@
-# wandr
+<p align="center">
+  <img src="packages/web/public/icons/icon.svg" alt="wandr" width="96">
+</p>
 
-Use Claude Code, Codex and other coding agents from your phone, as a simple chat app. Free and open source.
-
-The agents keep running on your own computer. Your phone is just the screen.
-
-wandr was called phone-code before 0.6.0. Updating from phone-code moves everything over: see [the guide](docs/guide.md#updating-from-phone-code).
+<h1 align="center">wandr</h1>
 
 <p align="center">
-  <img src="docs/screenshots/new-chat.png" alt="A new chat: pick the agent, model, mode and folder, then type" width="230">
-  <img src="docs/screenshots/chat.png" alt="A chat with an agent" width="230">
-  <img src="docs/screenshots/sidebar.png" alt="The sidebar with your chats" width="230">
+  <b>Your coding agents, in your pocket.</b><br>
+  Claude Code, Codex, Antigravity and more, as a simple chat app on your phone and your Mac.<br>
+  The agents keep running on your own computer, so you can walk away from your desk.
 </p>
+
+<p align="center">
+  <img src="docs/screenshots/new-chat.png" alt="A new chat: pick the agent, model, mode and folder, then type" width="200">
+  <img src="docs/screenshots/sidebar.png" alt="Your chats, with the ones that need you first" width="200">
+  <img src="docs/screenshots/chat.png" alt="An agent at work: its answer, the commands it ran and the files it changed" width="200">
+  <img src="docs/screenshots/approval.png" alt="The agent asks before it acts: allow or deny with one tap" width="200">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/desktop.png" alt="wandr on a computer: the sidebar and three chats tiled side by side" width="760">
+</p>
+
+Free and open source. No account, no wandr server: your code and your chats stay on your computer.
 
 ## Get started
 
-**1. Install it on your computer** (Mac or Linux). Paste this into a terminal; on a Mac it asks whether you want the command, [the Mac app](#mac-app-and-updates) or both:
+**1. Install it on your computer** (Mac or Linux):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/SloanBDavis/wandr/main/install.sh | sh
 ```
 
-**2. Start it.**
+On a Mac it asks whether you want the Mac app, the `wandr` command, or both. Pick the app if you're not sure: it has everything inside.
 
-```sh
-wandr
-```
+**2. Start it.** Open **Wandr** from your Applications, or run `wandr` in a terminal.
 
-A QR code appears. If it does not, wandr tells you why and what to do; see [Connecting your phone](#connecting-your-phone).
+**3. Pair your phone.** Click the QR-code button in the Mac app (or look at the terminal) and scan the code with your phone's camera. On an iPhone, tap Share, then **Add to Home Screen** to keep it like an app.
 
-**3. Scan the QR code with your phone's camera.** The app opens. On an iPhone, tap Share, then "Add to Home Screen" to keep it like a normal app.
+That's it. Pick an agent, type a message and send.
 
-That's it. Type a message and send.
+> You need at least one coding agent installed and signed in on the computer, for example [Claude Code](https://claude.com/claude-code). wandr uses the agents you already have, with your own accounts.
 
-> You need at least one coding agent installed and signed in on the computer first, for example [Claude Code](https://claude.com/claude-code). wandr uses the agents you already have, with your own accounts.
+## What you can do
+
+- **Chat with any agent** on your computer. Pick the agent, model, thinking level, mode and folder on the bar, then send.
+- **Approve or deny** what the agent wants to do with one tap, and answer its questions. Chats that need you come first, with a notification.
+- **Watch the work:** answers in Markdown with code and Mermaid diagrams, commands with their output, edits as diffs, and how full the model's context is.
+- **Follow sub-agents and background commands** while they run, each as a compact card you can open.
+- **Send photos, screenshots and files** to the agent; open any image full screen, zoom in and copy it.
+- **Pick up any past chat,** including the ones you started at the computer, from every agent.
+- **Follow your Cursor chats** from the Cursor desktop app and reply when a turn ends.
+- **Open a real terminal** when you need one.
+- **On a computer:** tile several chats side by side, drag them around, and do everything from the keyboard (⌘/ lists the shortcuts).
+
+Want to look before installing? The app has a built-in demo: tap **Try the demo** on its first screen.
+
+## Works with
+
+| Agent                                                                | Status                                                                                                          |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| [Claude Code](https://claude.com/claude-code)                        | Works, the most tested                                                                                          |
+| [Antigravity](https://github.com/google-antigravity/antigravity-cli) | Works                                                                                                           |
+| [Codex](https://github.com/openai/codex)                             | Experimental                                                                                                    |
+| [Pi](https://pi.dev)                                                 | Experimental                                                                                                    |
+| Gemini CLI, OpenCode, Qwen Code                                      | Experimental, through the [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol) |
+| Cursor (desktop app)                                                 | Follow its chats and reply when a turn ends                                                                     |
+
+Any other agent that speaks the Agent Client Protocol can be added in a line of JSON. Details on each: [agent support](docs/guide.md#agent-support).
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  Phone["Your phone<br/>(the chat app)"] <-- "private, encrypted link" --> PC["Your computer<br/>(wandr)"]
+  Phone["Your phone"] <-- "private, encrypted link" --> PC["Your computer<br/>(wandr)"]
+  Mac["The Mac app"] <--> PC
   PC --> A["Claude Code"]
   PC --> B["Codex"]
   PC --> C["Other agents"]
   PC --> D["Terminal"]
 ```
 
-There is no wandr account and no wandr server. Your code and your chats stay on your computer.
+wandr runs on your computer and starts the agents there, in your folders, with your accounts. Your phone is just the screen.
 
 ## Connecting your phone
 
@@ -56,47 +91,25 @@ Your phone has to be able to reach your computer. Pick one:
 | **Tailscale** (recommended) | Anywhere     | Yes       | Install [Tailscale](https://tailscale.com/download) on the computer and the phone, sign in to both, then run `wandr setup` once; it walks you through the one-time Tailscale settings. |
 | **Same Wi-Fi**              | Only at home | No        | Run `wandr --insecure`. Fine to try it out on a network you trust. No notifications.                                                                                                   |
 
-Not sure which applies, or something is not working? Run:
+Not sure which applies, or something is not working? Run `wandr setup`. It checks your computer and tells you the one next step.
 
-```sh
-wandr setup
-```
+## The apps
 
-It checks your computer and tells you the one next step.
+- **On your phone:** the web app, from the QR code. Add it to your Home Screen and it works like an app, with notifications.
+- **On your Mac:** the Mac app (Apple silicon, macOS 26 or newer). It is the hub: it runs wandr for you, pairs your phones, and shows your chats in a tiled workspace.
+- **Native iPhone app:** there is one too, which you build yourself with Xcode. See [apple/README.md](apple/README.md).
 
-## What you can do
+## Updates
 
-- Chat with any agent on your computer: pick the agent, model and mode on the bar, then send.
-- Approve or deny what the agent wants to do with one tap.
-- See diffs, command output and images the way a phone should show them.
-- Send photos and screenshots to the agent.
-- Find and continue any past chat, including ones you started at the computer.
-- Open a real terminal when you need one.
-- Follow chats from the Cursor desktop app and reply when a turn ends.
+- **The Mac app** tells you when a new version is out, or choose **Wandr > Check for Updates…**. It downloads it and reopens.
+- **The command:** `wandr update`. When a newer version is out, `wandr` also offers it when it starts.
 
-Works with Claude Code, Codex, Antigravity, Pi, Gemini CLI, OpenCode and other agents that speak the Agent Client Protocol. Claude Code is the most tested; see [which agents work how well](docs/guide.md#agent-support).
-
-Want to look before installing? The app has a built-in demo: tap "Try the demo" on its first screen.
-
-## Mac app and updates
-
-On a Mac with Apple silicon and macOS 26 or newer, the install command in step 1 asks what you want:
-
-1. Both the `wandr` command and the Mac app
-2. The `wandr` command only
-3. The Mac app only
-
-The Mac app is a native window onto the same chats, with a tiled workspace that shows several at once. It has its own `wandr` inside, so choosing only the app is enough, and it finds a `wandr` that is already running on that Mac by itself. There is a native iPhone app too, which you build yourself with Xcode: see [apple/README.md](apple/README.md).
-
-To update:
-
-- **The command:** `wandr update`. When a newer version is out, `wandr` also offers it when you start it.
-- **The Mac app:** it tells you when it opens, or choose **Wandr > Check for Updates…**. It downloads the new version and reopens.
+wandr was called phone-code before 0.6.0. Updating from phone-code moves everything over by itself; see [Updating from phone-code](docs/guide.md#updating-from-phone-code).
 
 ## More
 
-- [Mac and iPhone app](apple/README.md): building the native apps from source
 - [Guide](docs/guide.md): all commands and options, connection details, features, agent support, how it is built
+- [Mac and iPhone app](apple/README.md): building the native apps from source
 - [Security](SECURITY.md): what is protected, what is not, and what has been formally checked
 - [Contributing](CONTRIBUTING.md): building from source and running the tests
 - [Protocol](docs/protocol.md): how the phone and the computer talk

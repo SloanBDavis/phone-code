@@ -12,15 +12,22 @@
   -webkit-user-select: none;
 }
 
+/* The app's own mark: the app icon, with the same hairline ring. */
+.glyph-app {
+  display: block;
+  border-radius: 22.5%;
+  box-shadow: 0 0 0 0.5px var(--hairline);
+}
+
 .glyph-agent {
   background: var(--chip);
   color: var(--label-2);
 }
 
-/* The app's mark (and the terminal's): the app icon, near-black in both
-   themes, with a hairline ring so it separates from a dark page. */
+/* The terminal's mark: a white prompt on a black tile in both themes, with a
+   hairline ring so it separates from a dark page. */
 .glyph-mark {
-  background: linear-gradient(180deg, #2a2a2e, #0c0c0e);
+  background: #0b0b0c;
   box-shadow: inset 0 0 0 0.5px var(--hairline);
   color: #fff;
   font-family: var(--mono);

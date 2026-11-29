@@ -309,7 +309,7 @@ struct HarnessGlyph: View {
 
   var body: some View {
     if id == "terminal" {
-      AppMark(size: size)
+      TerminalMark(size: size)
     } else {
       RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
         .fill(Theme.chip)
@@ -340,14 +340,14 @@ struct DragCard: View {
   }
 }
 
-/// wandr's mark: a prompt on an ink tile (the app icon, at any size).
-struct AppMark: View {
+/// The terminal's mark: a white prompt on a black tile.
+struct TerminalMark: View {
   var size: CGFloat = 30
 
   var body: some View {
     RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-      // Near-black in light and dark mode alike, like the app icon.
-      .fill(LinearGradient(colors: [Color(hex: 0x2A2A2E), Color(hex: 0x0C0C0E)], startPoint: .top, endPoint: .bottom))
+      // Black in light and dark mode alike, like the app icon.
+      .fill(Color(hex: 0x0B0B0C))
       .overlay(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).strokeBorder(Theme.hairline))
       .overlay {
         Text(">_")
@@ -356,6 +356,21 @@ struct AppMark: View {
           .offset(y: -size * 0.02)
       }
       .frame(width: size, height: size)
+      .accessibilityHidden(true)
+  }
+}
+
+/// wandr's own mark: the app icon, at any size.
+struct AppMark: View {
+  var size: CGFloat = 30
+
+  var body: some View {
+    Image("AppIconImage")
+      .resizable()
+      .interpolation(.high)
+      .frame(width: size, height: size)
+      .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous).strokeBorder(Theme.hairline))
       .accessibilityHidden(true)
   }
 }

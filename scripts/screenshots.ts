@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
- * Regenerate docs/screenshots/*.png from the real web app in demo mode
- * (`/?demo=1`), at iPhone 15 Pro size, in dark and light.
+ * Regenerate the README's screenshots (docs/screenshots/*.png) from the real
+ * web app in demo mode (`/?demo=1`), in the dark color scheme: four at
+ * iPhone 15 Pro size and one of the wide layout at a desktop size.
  *
  * It uses the Playwright that the e2e workspace already depends on and the
  * Chromium it already installed (`bunx playwright install chromium` in e2e/
@@ -19,17 +20,24 @@ const root = join(import.meta.dir, '..');
 const outDir = join(root, 'docs', 'screenshots');
 
 // The subset of Playwright used here; the package lives in the e2e workspace.
+interface Locator {
+  click(options?: { modifiers?: string[] }): Promise<void>;
+  fill(text: string): Promise<void>;
+  first(): Locator;
+  last(): Locator;
+  filter(options: { hasText: RegExp | string }): Locator;
+  getByTestId(id: string): Locator;
+  locator(selector: string): Locator;
+  waitFor(options?: { state?: 'visible' | 'hidden' | 'attached' }): Promise<void>;
+}
 interface Page {
   goto(url: string): Promise<unknown>;
-  waitForSelector(selector: string, options?: { state?: 'visible' }): Promise<unknown>;
+  locator(selector: string): Locator;
+  getByTestId(id: string): Locator;
   waitForTimeout(ms: number): Promise<void>;
-  click(selector: string): Promise<void>;
   evaluate(fn: string): Promise<unknown>;
   screenshot(options: { path: string }): Promise<unknown>;
-  keyboard: {
-    type(text: string, options?: { delay?: number }): Promise<void>;
-    press(key: string): Promise<void>;
-  };
+  mouse: { move(x: number, y: number): Promise<void> };
 }
 interface Context {
   newPage(): Promise<Page>;
@@ -41,40 +49,120 @@ interface Browser {
 }
 interface Playwright {
   chromium: { launch(): Promise<Browser> };
-  devices: Record<string, Record<string, unknown>>;
+  devices: Record<string, Record<string, unknown> | undefined>;
 }
 
+// The module itself is `test`, a function, with `chromium` and `devices` on it.
 function isPlaywright(v: unknown): v is Playwright {
-  return typeof v === 'object' && v !== null && 'chromium' in v && 'devices' in v;
+  return (
+    (typeof v === 'object' || typeof v === 'function') && v !== null && 'chromium' in v && 'devices' in v
+  );
 }
 const pw: unknown = createRequire(join(root, 'e2e', 'package.json'))('@playwright/test');
 if (!isPlaywright(pw)) throw new Error('could not load @playwright/test from the e2e workspace');
 
+const iphone = pw.devices['iPhone 15 Pro'];
+if (iphone === undefined) throw new Error('this Playwright has no "iPhone 15 Pro" device');
+// Chromium, not WebKit: keep the iPhone metrics and touch, drop the WebKit-only default browser.
+const { defaultBrowserType: _ignored, ...PHONE } = iphone;
+const DESKTOP = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 };
+
 interface Shot {
   name: string;
+  device: Record<string, unknown>;
   /** Hash route inside the demo, e.g. `#/s/demo-auth`. */
   hash: string;
-  ready: string;
-  /** Optional interaction after load. */
-  act?: (page: Page) => Promise<void>;
+  /** Gets the screen ready once the app is up. */
+  act: (page: Page) => Promise<void>;
+}
+
+/** On a phone the sidebar is a drawer: open it and wait for it to finish sliding in. */
+async function openDrawer(page: Page): Promise<void> {
+  await page.getByTestId('open-sidebar').click();
+  await page.locator('[data-testid="shell"][data-drawer="open"]').waitFor();
+}
+
+/** Waits until the Codex chat's scripted work has reached its last message, fully streamed. */
+async function billingSettled(page: Page): Promise<void> {
+  await page
+    .locator('[data-testid="chat-item-text"]:not([data-streaming="true"])')
+    .filter({ hasText: /Typecheck is clean.*now\./ })
+    .waitFor();
+}
+
+/** Opens a turn's folded steps ("Worked for…"). */
+async function unfold(page: Page): Promise<void> {
+  await page.locator('[data-testid="work-toggle"][aria-expanded="false"]').first().click();
+}
+
+/** Opens the last tool card whose row mentions `title` (a diff shows its patch). */
+async function openTool(page: Page, title: string): Promise<void> {
+  await page.getByTestId('chat-item-tool').filter({ hasText: title }).last().locator('.tool-head').click();
 }
 
 const SHOTS: Shot[] = [
-  { name: 'sessions', hash: '#/', ready: '[data-testid="screen-sessions"]' },
-  { name: 'chat-permission', hash: '#/s/demo-auth', ready: '[data-testid="screen-chat"]' },
-  { name: 'chat-tools', hash: '#/s/demo-vite', ready: '[data-testid="screen-chat"]' },
   {
-    name: 'terminal',
-    hash: '#/s/demo-shell',
-    ready: '[data-testid="screen-terminal"]',
+    name: 'chat',
+    device: PHONE,
+    hash: '#/s/demo-billing',
     act: async (page) => {
-      await page.click('[data-testid="screen-terminal"] .xterm');
-      for (const cmd of ['git status', 'bun test']) {
-        await page.keyboard.type(cmd, { delay: 20 });
-        await page.keyboard.press('Enter');
-        await page.waitForTimeout(400);
+      await billingSettled(page);
+      await unfold(page);
+      await openTool(page, 'src/billing/render.ts');
+    },
+  },
+  {
+    name: 'approval',
+    device: PHONE,
+    hash: '#/s/demo-auth',
+    act: async (page) => {
+      await page.locator('[data-testid="chat-item-permission"][data-status="pending"]').waitFor();
+      await unfold(page);
+    },
+  },
+  {
+    name: 'sidebar',
+    device: PHONE,
+    hash: '#/',
+    act: async (page) => {
+      await openDrawer(page);
+      await page.getByTestId('section-waiting').waitFor();
+    },
+  },
+  {
+    name: 'new-chat',
+    device: PHONE,
+    hash: '#/',
+    act: async (page) => {
+      await page.locator('[data-testid="screen-chat"][data-draft="true"]').waitFor();
+      await page.getByTestId('composer-folder').click();
+      const picker = page.getByTestId('folder-picker');
+      for (const dir of ['code', 'dashboard']) {
+        await picker
+          .getByTestId('folder-entry')
+          .filter({ hasText: new RegExp(`^${dir}$`) })
+          .click();
+        await page.locator('[data-testid="folder-picker"] .crumb').filter({ hasText: dir }).waitFor();
       }
-      await page.waitForTimeout(1200); // the demo test run prints over ~1s
+      await picker.getByTestId('folder-choose').click();
+      await picker.waitFor({ state: 'hidden' });
+      await page.getByTestId('composer-input').fill('Add a dark mode toggle to the settings page');
+    },
+  },
+  {
+    name: 'desktop',
+    device: DESKTOP,
+    hash: '#/s/demo-auth',
+    act: async (page) => {
+      await page.locator('[data-testid="chat-item-permission"][data-status="pending"]').waitFor();
+      for (const id of ['demo-billing', 'demo-notes']) {
+        await page
+          .locator(`[data-testid="session-row"][data-session-id="${id}"]`)
+          .click({ modifiers: ['ControlOrMeta'] });
+        await page.locator(`.main [data-session-id="${id}"]`).waitFor();
+      }
+      await unfold(page);
+      await billingSettled(page);
     },
   },
 ];
@@ -123,26 +211,33 @@ mkdirSync(outDir, { recursive: true });
 const home = mkdtempSync(join(tmpdir(), 'wandr-shots-'));
 const daemon = await startDaemon(home);
 const browser = await pw.chromium.launch();
-const iphone = pw.devices['iPhone 15 Pro'];
-if (iphone === undefined) throw new Error('this Playwright has no "iPhone 15 Pro" device');
-// Chromium, not WebKit: keep the iPhone metrics and touch, drop the WebKit-only default browser.
-const { defaultBrowserType: _ignored, ...device } = iphone;
 
 try {
-  for (const scheme of ['dark', 'light'] as const) {
-    const context = await browser.newContext({ ...device, colorScheme: scheme, serviceWorkers: 'block' });
-    for (const shot of SHOTS) {
-      const page = await context.newPage();
-      await page.goto(`${daemon.url}/?demo=1${shot.hash}`);
-      await page.waitForSelector(shot.ready, { state: 'visible' });
-      await shot.act?.(page);
-      // Let entrance transitions, fonts and the terminal renderer settle.
-      await page.evaluate('document.fonts.ready');
-      await page.waitForTimeout(1200);
-      const path = join(outDir, `${shot.name}-${scheme}.png`);
-      await page.screenshot({ path });
-      console.log(`wrote ${path.slice(root.length + 1)}`);
-    }
+  for (const shot of SHOTS) {
+    // A fresh context per shot: no chats or panes remembered from the one before.
+    const context = await browser.newContext({
+      ...shot.device,
+      colorScheme: 'dark',
+      serviceWorkers: 'block',
+    });
+    const page = await context.newPage();
+    await page.goto(`${daemon.url}/?demo=1${shot.hash}`);
+    await page.getByTestId('shell').waitFor();
+    await shot.act(page);
+    // No hover effects (a message's copy button) where the last click was.
+    await page.mouse.move(1, 1);
+    // Let entrance transitions and fonts settle.
+    await page.evaluate('document.fonts.ready');
+    await page.waitForTimeout(1200);
+    const problem = await page.evaluate(`(() => {
+      if (document.querySelector('[data-testid="toast"]')) return 'a toast is showing';
+      if (/phone.?code/i.test(document.body.innerText)) return 'the old name "phone-code" is on screen';
+      return '';
+    })()`);
+    if (problem !== '') throw new Error(`${shot.name}: ${String(problem)}`);
+    const path = join(outDir, `${shot.name}.png`);
+    await page.screenshot({ path });
+    console.log(`wrote ${path.slice(root.length + 1)}`);
     await context.close();
   }
 } finally {

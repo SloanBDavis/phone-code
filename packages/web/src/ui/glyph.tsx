@@ -35,14 +35,25 @@ function monogram(id: string): string {
 }
 
 /**
- * Graphite marks: no look-alike vendor logos and no per-agent colors. An
- * agent is a monogram on a quiet gray tile; the terminal (and the app itself)
- * is the app icon at any size: a white prompt on a near-black tile, in both
- * light and dark mode. Corners are ~0.3 of
- * the size, like the native app's.
+ * No look-alike vendor logos and no per-agent colors: an agent is a monogram
+ * on a quiet gray tile, the terminal a white prompt on a black tile, and the
+ * app itself is the app icon (wandr's "w"), at any size and in both themes.
+ * Corners are ~0.3 of the size, like the native app's.
  */
 export function Glyph({ kind, size = 40 }: { kind: GlyphKind; size?: number }): JSX.Element {
-  const mark = kind === 'terminal' || kind === 'app';
+  if (kind === 'app')
+    return (
+      <img
+        class="glyph glyph-app"
+        data-glyph="app"
+        src="/icons/icon.svg"
+        width={size}
+        height={size}
+        alt=""
+        aria-hidden="true"
+      />
+    );
+  const mark = kind === 'terminal';
   return (
     <span
       class={`glyph ${mark ? 'glyph-mark' : 'glyph-agent'}`}
