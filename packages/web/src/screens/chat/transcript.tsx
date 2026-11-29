@@ -13,10 +13,14 @@ import { TaskCard, TodoCard, ToolGroup, activityOf } from './tools';
 type Block =
   | { k: 'one'; id: string }
   | { k: 'tools'; ids: string[] }
-  /** What the agent did on the way to its answer, folded into one line. */
-  | { k: 'work'; ids: string[]; live: boolean; turnId?: string };
+  /**
+   * What the agent did on the way to its answer (or to what it said next), folded
+   * into one line. `until`: when that stretch ended (the agent spoke); without it,
+   * the turn's duration or the last step's time.
+   */
+  | { k: 'work'; ids: string[]; live: boolean; turnId?: string; until?: number };
 
-/** A turn's steps fold into one line from this many on; fewer are shown as they are. */
+/** A turn's steps fold from this many on (each stretch between what the agent says); fewer are shown as they are. */
 const FOLD_FROM = 3;
 
 /** Consecutive tool calls share one group; everything else is a block of its own. */
@@ -43,11 +47,12 @@ function grouped(chat: ChatState, ids: string[]): Block[] {
 
 /**
  * The transcript as blocks. A turn is what follows a message of the user's up
- * to the turn's end: its answer is the text it ends with, and everything
- * before that (thinking, tool calls, what the agent said along the way) is
- * the work, folded into one line that opens. Something waiting for the user
- * (an approval, a question), warnings, the current plan and the documents the
- * agent wrote (the latest version of each) stay in view.
+ * to the turn's end: what the agent says (its answer, and what it said along
+ * the way) stays in view, and the work in between (thinking, tool calls) folds
+ * into one line that opens, one per stretch between two things it said.
+ * Something waiting for the user (an approval, a question), warnings, the
+ * current plan and the documents the agent wrote (the latest version of each)
+ * stay in view too.
  */
 function blocksOf(chat: ChatState, ids: string[], asks: string[], running: boolean): Block[] {
   const out: Block[] = [];
@@ -83,8 +88,38 @@ function blocksOf(chat: ChatState, ids: string[], asks: string[], running: boole
       (stays ? inView : work).push(id);
     }
     const live = turnId === undefined && last && running;
-    if (work.length >= FOLD_FROM) out.push({ k: 'work', ids: work, live, ...(turnId ? { turnId } : {}) });
-    else out.push(...grouped(chat, work));
+    const isText = (id: string): boolean => kindOf(id) === 'text';
+    if (work.filter((id) => !isText(id)).length < FOLD_FROM) out.push(...grouped(chat, work));
+    else {
+      // Folded stretch by stretch: what the agent said between them stays in view.
+      const tsOf = (id: string | undefined): number | undefined =>
+        id === undefined ? undefined : chat.items.get(id)?.peek().ts;
+      const stretches: string[][] = [[]];
+      for (const id of work) {
+        if (isText(id)) stretches.push([id], []);
+        else stretches.at(-1)?.push(id);
+      }
+      const steps = stretches.filter((x) => x.length > 0 && !isText(x[0] ?? ''));
+      for (const [i, x] of stretches.entries()) {
+        if (x.length === 0) continue;
+        if (isText(x[0] ?? '')) {
+          out.push(...grouped(chat, x));
+          continue;
+        }
+        const next = stretches.slice(i + 1).find((y) => y.length > 0)?.[0];
+        const final = next === undefined;
+        // Only the last stretch, with nothing after it yet, is still being worked on.
+        const until =
+          next !== undefined ? tsOf(next) : steps.length > 1 ? tsOf(answer[0] ?? turnId) : undefined;
+        out.push({
+          k: 'work',
+          ids: x,
+          live: live && final && answer.length === 0,
+          ...(final && turnId !== undefined && steps.length === 1 ? { turnId } : {}),
+          ...(until === undefined ? {} : { until }),
+        });
+      }
+    }
     out.push(...grouped(chat, inView), ...grouped(chat, answer));
     body = [];
   };
@@ -183,9 +218,9 @@ export function Transcript({
     ro.observe(el); // keyboard / composer height changes
     let frame = 0;
     // The view follows new content until the reader scrolls up (wheel, finger, keys,
-    // scrollbar), and again once they are back at the end. Where the view is alone does
-    // not decide it: streamed text lands between frames, and a reader who just started
-    // moving up a few pixels would be pulled back down.
+    // scrollbar, or the view moving up at all), and again once they are back at the end.
+    // Where the view is alone does not decide it: streamed text lands between frames, and
+    // a reader who just started moving up a few pixels would be pulled back down.
     const leave = (): void => {
       stickRef.current = false;
     };
@@ -206,7 +241,16 @@ export function Transcript({
     const onPointerDown = (e: PointerEvent): void => {
       if (e.target === el) leave();
     };
+    // Moved up, by any means (a scrollbar the page gets no events from, a flick's momentum,
+    // dragging a selection): the reader is reading. Not when the view itself changed size
+    // or lost content, which can move it up without anyone scrolling.
+    let lastTop = el.scrollTop;
+    let lastBox = { h: el.scrollHeight, c: el.clientHeight };
     const onScroll = (): void => {
+      const top = el.scrollTop;
+      if (top < lastTop - 1 && el.scrollHeight >= lastBox.h && el.clientHeight === lastBox.c) leave();
+      lastTop = top;
+      lastBox = { h: el.scrollHeight, c: el.clientHeight };
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
@@ -222,9 +266,10 @@ export function Transcript({
       anchorRef.current = { h: sc.scrollHeight, top: sc.scrollTop };
       return l + PAGE;
     };
-    const down = (): void => {
+    const down = (e: TouchEvent): void => {
       touchingRef.current = true;
-      touchY = undefined;
+      // From where the finger lands: a quick flick may move only once.
+      touchY = e.touches[0]?.clientY;
     };
     const up = (): void => {
       touchingRef.current = false;
@@ -345,9 +390,11 @@ function Work({
   const elapsed = useElapsed(first?.ts, b.live);
   const steps = b.ids.filter((id) => chat.kinds.get(id) === 'tool').length;
   const took =
-    turn?.kind === 'turn' && turn.durationMs !== undefined
-      ? turn.durationMs
-      : Math.max(0, (last?.ts ?? 0) - (first?.ts ?? 0));
+    b.until !== undefined
+      ? Math.max(0, b.until - (first?.ts ?? b.until))
+      : turn?.kind === 'turn' && turn.durationMs !== undefined
+        ? turn.durationMs
+        : Math.max(0, (last?.ts ?? 0) - (first?.ts ?? 0));
   const count = steps > 0 ? `${steps} ${steps === 1 ? 'step' : 'steps'}` : '';
   const agents = b.live
     ? b.ids.filter((id) => {

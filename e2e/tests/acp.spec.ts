@@ -283,3 +283,21 @@ test('a user-defined agent from agents.json', async ({ phone, daemon }) => {
   await send(phone, 'hello mine');
   await waitTurn(phone, 1);
 });
+
+test('Stop stops: messages waiting to go out are not sent after it', async ({ phone }) => {
+  await newChat(phone, 'gemini');
+  await send(phone, 'a long answer please');
+  await expect(lastText(phone)).toContainText('word3');
+  // Gemini CLI takes one prompt at a time: these wait for the turn to end.
+  await send(phone, 'first while busy');
+  await send(phone, 'second while busy');
+  await phone.testId('composer-stop').click();
+  await waitTurn(phone, 1, 'interrupted');
+  await expect(phone.testId('transcript')).toContainText(
+    'Stopped. The 2 messages waiting to go out were not sent.',
+  );
+  // One press was enough: nothing starts again.
+  await phone.page.waitForTimeout(1500);
+  await expect(phone.testId('chat-item-turn')).toHaveCount(1);
+  await expect(phone.testId('composer-stop')).toHaveCount(0);
+});

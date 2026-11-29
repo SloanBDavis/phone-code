@@ -60,6 +60,14 @@ export interface AcpAgentConfig {
   artifactRoots?: string[];
   /** Its own conversation store, for "All chats" text search (see HarnessHistory). */
   history?: () => HarnessHistory;
+  /**
+   * It takes a session/prompt while another runs: the running one ends at once, and
+   * the agent turns to the new message once the step it is on is done. Messages then
+   * go out when sent instead of waiting for the turn to end, which matters for an
+   * agent that keeps a turn open for good (waiting on its own background work and
+   * waking itself). Preset-specific: ACP lets an agent refuse a second prompt.
+   */
+  promptsAnytime?: boolean;
 }
 
 type Preset = Omit<AcpAgentConfig, 'source' | 'env' | 'versionArgs' | 'artifactRoots'> & {
@@ -101,6 +109,8 @@ export const ACP_PRESETS: readonly Preset[] = [
   // Run for real with 1.5.18 (e2e/tests/antigravity-real.spec.ts). Each conversation has a
   // folder under ~/.gemini/antigravity-cli/brain/<id>: its artifacts (implementation_plan.md,
   // task.md, walkthrough.md, screenshots) and its transcript, which "All chats" searches.
+  // A prompt sent while one runs ends that one (end_turn) and is taken up after the current
+  // step, also in the middle of a step (seen with 1.5.18): it never refuses one.
   {
     id: 'antigravity',
     name: 'Antigravity',
@@ -111,6 +121,7 @@ export const ACP_PRESETS: readonly Preset[] = [
     errorReplyPrefix: '⚠ agent executor error:',
     artifactRoots: [`~/${ANTIGRAVITY_BRAIN}`],
     history: antigravityHistory,
+    promptsAnytime: true,
   },
 ];
 
@@ -214,6 +225,7 @@ export function loadAcpAgents(
       ...(p.errorReplyPrefix === undefined ? {} : { errorReplyPrefix: p.errorReplyPrefix }),
       ...(p.artifactRoots === undefined ? {} : { artifactRoots: p.artifactRoots.map(expandHome) }),
       ...(p.history === undefined ? {} : { history: p.history }),
+      ...(p.promptsAnytime === true ? { promptsAnytime: true } : {}),
     });
   }
   for (const u of user) {
@@ -239,6 +251,7 @@ export function loadAcpAgents(
       ...(base?.errorReplyPrefix === undefined ? {} : { errorReplyPrefix: base.errorReplyPrefix }),
       ...(base?.artifactRoots === undefined ? {} : { artifactRoots: base.artifactRoots }),
       ...(base?.history === undefined ? {} : { history: base.history }),
+      ...(base?.promptsAnytime === true ? { promptsAnytime: true } : {}),
     });
   }
   for (const c of byId.values()) {

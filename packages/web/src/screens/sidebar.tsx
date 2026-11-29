@@ -203,6 +203,21 @@ function rowKey(e: KeyboardEvent & { currentTarget: HTMLButtonElement }, s: Sess
   }
 }
 
+/**
+ * Side chats right after the chat they come from (when it is in the same
+ * list), in the list's own order; one whose chat is not there stands alone.
+ */
+function nestSideChats(list: SessionInfo[]): SessionInfo[] {
+  const ids = new Set(list.map((s) => s.id));
+  const out: SessionInfo[] = [];
+  const add = (s: SessionInfo): void => {
+    out.push(s);
+    for (const c of list) if (c.parentId === s.id) add(c);
+  };
+  for (const s of list) if (s.parentId === undefined || !ids.has(s.parentId)) add(s);
+  return out;
+}
+
 function SessionRow({ s, active, open }: { s: SessionInfo; active: boolean; open: boolean }): JSX.Element {
   const press = useLongPress((el) => rowMenu(el, s));
   const sub =
@@ -224,7 +239,7 @@ function SessionRow({ s, active, open }: { s: SessionInfo; active: boolean; open
     >
       <button
         type="button"
-        class={`sb-row status-${s.status} ${active ? 'active' : open ? 'open' : ''}`}
+        class={`sb-row status-${s.status} ${active ? 'active' : open ? 'open' : ''} ${s.parentId === undefined ? '' : 'side'}`}
         draggable={wide.value}
         onDragStart={(e) => {
           e.dataTransfer?.setData(SESSION_DRAG, s.id);
@@ -272,7 +287,7 @@ function ChatList(): JSX.Element {
     return {
       waiting: shown.filter((s) => s.status === 'waiting'),
       // Every other chat, whatever harness it is (Cursor's app included).
-      rest: shown.filter((s) => s.status !== 'waiting'),
+      rest: nestSideChats(shown.filter((s) => s.status !== 'waiting')),
     };
   });
   const r = route.value;

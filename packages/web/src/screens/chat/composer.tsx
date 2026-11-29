@@ -1,12 +1,13 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { DEFAULT_AGENT, type Attachment, type SessionInfo, type SlashCommand } from '@wandr/protocol';
+import { DEFAULT_AGENT, type Attachment, type SessionInfo } from '@wandr/protocol';
 import { agentShortLabel, isCursorChat } from '../../lib/agents';
 import { client } from '../../lib/client';
-import { groupCommands, sessionCommands, SOURCE_LABEL } from '../../lib/commands';
+import { groupCommands, sessionCommands, SOURCE_LABEL, type PaletteCommand } from '../../lib/commands';
+import { BTW, btwQuestion, canSideChat, startSideChat } from '../../lib/side';
 import { agentInfo, draft, startChat, starting } from '../../lib/harness';
 import { downscaleImage } from '../../lib/image';
-import { chatOf, host } from '../../lib/state';
+import { chatOf, host, sessionById } from '../../lib/state';
 import { loadDraft, saveDraft } from '../../lib/storage';
 import { haptic } from '../../lib/util';
 import { GlassSurface } from '../../ui/glass';
@@ -32,7 +33,7 @@ function Palette({
 }: {
   groups: ReturnType<typeof groupCommands>;
   active: number;
-  onPick: (c: SlashCommand) => void;
+  onPick: (c: PaletteCommand) => void;
 }): JSX.Element {
   const activeName = groups.flatMap((g) => g.items)[active]?.name;
   return (
@@ -96,14 +97,16 @@ const shortCount = (n: number): string =>
   n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 
 /**
- * How full the model's context is, as of the last turn that said: a small ring
- * and a percentage, the token counts on hover.
+ * How full the model's context is: as the session says (kept up to date during a
+ * turn where the agent reports it), else as of the last turn that said (older
+ * daemons). A small ring and a percentage, the token counts on hover.
  */
 function ContextRing({ sessionId }: { sessionId: string }): JSX.Element | null {
   const chat = chatOf(sessionId);
   const ids = chat.ids.value;
-  let used = 0;
-  let size = 0;
+  const live = sessionById(sessionId)?.context;
+  let used = live?.tokens ?? 0;
+  let size = live?.window ?? 0;
   for (let i = ids.length - 1; i >= 0 && size === 0; i--) {
     const item = chat.items.get(ids[i] ?? '')?.value;
     if (item?.kind === 'turn' && item.contextTokens && item.contextWindow) {
@@ -205,10 +208,15 @@ export function Composer({
 
   // Commands: the session's own list, else what the agent offers before one exists.
   const fromSession = session ? sessionCommands(session.id).value : null;
-  const commands =
+  const agentCommands =
     (fromSession?.length ? fromSession : null) ??
     (isDraft ? d.info?.commands : agentInfo(session.agent ?? DEFAULT_AGENT)?.commands) ??
     [];
+  // wandr's own (/btw) first; an agent command of the same name is shadowed.
+  const side = canSideChat(session);
+  const commands: PaletteCommand[] = side
+    ? [BTW, ...agentCommands.filter((c) => c.name !== BTW.name)]
+    : agentCommands;
   const token = slashToken(text);
   const paletteOpen = commands.length > 0 && (token !== null || browse);
   const groups = paletteOpen ? groupCommands(commands, token ?? '') : [];
@@ -266,7 +274,7 @@ export function Composer({
     saveTimerRef.current = window.setTimeout(() => saveDraft(k, v), 300);
   };
 
-  const pick = (c: SlashCommand): void => {
+  const pick = (c: PaletteCommand): void => {
     haptic('light');
     const rest = token !== null ? '' : text.replace(/^\/\S*\s*/, '');
     onInput(`/${c.name} ${rest}`);
@@ -278,7 +286,9 @@ export function Composer({
     if (!canSend) return;
     haptic('light');
     const body = text.trim();
-    if (session) void client.sendChat(session.id, body, atts);
+    const question = side ? btwQuestion(body) : null;
+    if (side && question !== null) void startSideChat(session, question, atts);
+    else if (session) void client.sendChat(session.id, body, atts);
     else void startChat(body, atts);
     clearTimeout(saveTimerRef.current);
     setText('');

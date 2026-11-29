@@ -49,6 +49,7 @@ or when its own protocol gives a much better chat.
    | `history`       | "All chats" text search over its own conversation files   |
    | `artifactRoots` | folders it saves generated images to, shown in the chat   |
    | `external`      | its chats start outside wandr; not offered for new chats  |
+   | `canFork`       | side chats fork its conversation (`forkFrom`)             |
 
    `detect()` must be cheap and must not throw. When the agent is missing or
    logged out, return `available: false` or a `setupHint`.

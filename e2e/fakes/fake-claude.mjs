@@ -4,6 +4,7 @@
 //   claude --output-format stream-json --verbose --input-format stream-json
 //          --include-partial-messages --permission-prompt-tool stdio
 //          [--model m] [--effort e] [--permission-mode m] [--session-id id | --resume id]
+//          [--resume id --fork-session [--session-id new]]
 // Framing and field names are copied from a capture of Claude Code 2.1.330.
 // Dependency-free; runs under bun or node.
 /* oxlint-disable no-await-in-loop -- a scripted agent streams and runs turns sequentially on purpose */
@@ -61,7 +62,9 @@ let mode = arg('--permission-mode') ?? 'default';
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 let effort = arg('--effort') ?? 'high';
 const resumeId = arg('--resume');
-const sessionId = resumeId ?? arg('--session-id') ?? randomUUID();
+// `--fork-session`: a new session that starts as a copy of the resumed one (written with its first message).
+const forking = resumeId !== undefined && argv.includes('--fork-session');
+const sessionId = (forking ? undefined : resumeId) ?? arg('--session-id') ?? randomUUID();
 const cwd = process.cwd();
 const speed = Number(process.env.FAKE_SPEED ?? 1); // >1 = faster
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms / speed));
@@ -70,12 +73,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms / speed));
 const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const projectDir = path.join(configDir, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
 const sessionFile = path.join(projectDir, `${sessionId}.jsonl`);
+const sourceFile = path.join(projectDir, `${resumeId ?? sessionId}.jsonl`);
 let lastUuid = null;
 let transcript = [];
 if (resumeId) {
   try {
     transcript = fs
-      .readFileSync(sessionFile, 'utf8')
+      .readFileSync(sourceFile, 'utf8')
       .split('\n')
       .filter(Boolean)
       .map((l) => JSON.parse(l));
@@ -100,7 +104,26 @@ if (resumeId) {
     process.exit(1);
   }
 }
+/** What the user said in this conversation, oldest first (for `what came before`). */
+const prompts = transcript.flatMap((e) => {
+  if (e.type !== 'user') return [];
+  const c = e.message?.content;
+  const text =
+    typeof c === 'string' ? c : Array.isArray(c) ? c.find((b) => b.type === 'text')?.text : undefined;
+  return text && !text.startsWith('[Request interrupted') ? [text] : [];
+});
+let forkCopy = forking ? transcript : null;
 function persist(entry) {
+  if (forkCopy) {
+    const copy = forkCopy;
+    forkCopy = null;
+    try {
+      fs.mkdirSync(projectDir, { recursive: true });
+      fs.appendFileSync(sessionFile, copy.map((e) => `${JSON.stringify({ ...e, sessionId })}\n`).join(''));
+    } catch {
+      // read-only home: keep going
+    }
+  }
   const full = {
     parentUuid: lastUuid,
     isSidechain: false,
@@ -1119,6 +1142,23 @@ scenario(/busy/i, async (t) => {
   return 'busy';
 });
 
+// A long answer with structure (headings, lists, a table, code), streamed word by word over ~15 s.
+scenario(/structured report/i, async (t) => {
+  t.newMessage();
+  const parts = [];
+  for (let n = 1; n <= 30; n++) {
+    parts.push(
+      `## Part ${n}\n\nThis part looks at area ${n} of the project and says what was found there, in a few plain sentences.\n`,
+    );
+    parts.push(`- first finding of part ${n}\n- second finding of part ${n}\n`);
+    if (n % 5 === 0) parts.push(`| file | lines |\n| --- | --- |\n| part${n}.ts | ${n * 10} |\n`);
+    if (n % 7 === 0) parts.push(`\`\`\`ts\nexport const part${n} = ${n};\n\`\`\`\n`);
+  }
+  await t.text(parts.join('\n'), { delay: 12 });
+  t.endMessage('end_turn');
+  return 'report';
+});
+
 scenario(/long/i, async (t) => {
   t.newMessage();
   const words = [];
@@ -1172,6 +1212,38 @@ scenario(/rate limit/i, async (t) => {
   await t.text('Made it through the retries.');
   t.endMessage('end_turn');
   return 'retried';
+});
+
+// Steps, something said along the way, more steps, then the answer.
+scenario(/talk while working/i, async (t) => {
+  const read = async (file) => {
+    const id = await t.toolUse('Read', { file_path: path.join(cwd, file) });
+    t.endMessage('tool_use');
+    t.newMessage();
+    t.toolResult(id, `1\tcontents of ${file}`);
+  };
+  t.newMessage();
+  await read('a.txt');
+  await read('b.txt');
+  await t.text('Halfway there: a.txt and b.txt look fine.');
+  await read('c.txt');
+  await read('d.txt');
+  await t.text('All four files look fine.');
+  t.endMessage('end_turn');
+  return 'talked';
+});
+
+// What the conversation held before this message: shows what a fork (`--fork-session`) started from.
+scenario(/what came before/i, async (t) => {
+  t.newMessage();
+  const earlier = prompts.slice(0, -1);
+  await t.text(
+    earlier.length
+      ? `Before this you said: ${earlier.map((p) => `"${p}"`).join(', ')}`
+      : 'Nothing came before.',
+  );
+  t.endMessage('end_turn');
+  return 'before';
 });
 
 scenario(/./s, async (t, text) => {
@@ -1240,6 +1312,7 @@ async function runTurn(msg) {
     output_style: 'default',
     uuid: randomUUID(),
   });
+  prompts.push(text);
   persist({
     type: 'user',
     message: { role: 'user', content: msg.message?.content ?? text },

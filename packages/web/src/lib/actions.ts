@@ -35,13 +35,21 @@ export async function deleteSession(s: SessionInfo): Promise<void> {
   });
   if (!ok) return;
   haptic('warning');
-  closeSession(s.id);
+  // Its side chats go with it (the daemon deletes them too).
+  const side = sideChatsOf(s.id);
+  for (const c of [s, ...side]) closeSession(c.id);
   try {
     await client.rpc({ t: 'session.delete', sessionId: s.id });
-    dropChat(s.id);
+    for (const c of [s, ...side]) dropChat(c.id);
   } catch (e) {
     toast(e instanceof Error ? e.message : 'Delete failed', 'warn');
   }
+}
+
+/** A chat's side chats, and theirs. */
+function sideChatsOf(id: string): SessionInfo[] {
+  const direct = sessions.peek().filter((x) => x.parentId === id);
+  return [...direct, ...direct.flatMap((c) => sideChatsOf(c.id))];
 }
 
 /** Local view of the archived flag until the daemon's session list agrees (instant, undoable). */
@@ -59,6 +67,8 @@ export async function archiveSession(s: SessionInfo, archived = true): Promise<v
   setArchivedLocally(s.id, archived);
   if (archived) {
     closeSession(s.id);
+    // Its side chats are archived with it (by the daemon; they stay so after an Undo).
+    for (const c of sideChatsOf(s.id)) closeSession(c.id);
     toast('Archived', 'check', {
       action: { label: 'Undo', run: () => void archiveSession(s, false), testid: 'toast-undo' },
     });

@@ -215,7 +215,8 @@ struct ComposerView: View {
               .font(.callout)
               .foregroundStyle(.secondary)
               .padding(.horizontal, 6)
-            if let c = model.client.chat(s.id).context {
+            // Live from the session where the agent reports it, else the last turn's.
+            if let c = s.context.map({ (tokens: $0.tokens, window: $0.window) }) ?? model.client.chat(s.id).context {
               ContextMeter(tokens: c.tokens, window: c.window)
             }
           }

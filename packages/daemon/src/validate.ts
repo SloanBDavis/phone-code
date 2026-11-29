@@ -114,7 +114,10 @@ function createParams(v: unknown): CreateSessionParams {
   const p = obj(v, 'params');
   const out: CreateSessionParams = { kind: oneOf(p, 'kind', KINDS) };
   const agent = optAgent(p, 'agent');
-  if (out.kind === 'agent' && agent === undefined) throw new Invalid('agent is required for agent sessions');
+  const forkOf = optStr(p, 'forkOf', ID_MAX);
+  if (out.kind === 'agent' && agent === undefined && forkOf === undefined)
+    throw new Invalid('agent is required for agent sessions');
+  if (forkOf !== undefined) out.forkOf = forkOf;
   if (agent !== undefined) out.agent = agent;
   const cwd = optStr(p, 'cwd', 4096);
   if (cwd !== undefined) out.cwd = cwd;

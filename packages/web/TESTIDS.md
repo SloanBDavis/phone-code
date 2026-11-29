@@ -106,6 +106,7 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `chat-title`, `chat-menu`                                                                                  | title capsule (opens the menu), the menu                                 |
 | `menu-rename`, `menu-copy`, `menu-archive`, `menu-delete`                                                  | menu items                                                               |
+| `menu-side-chat`                                                                                           | starts a side chat beside this one                                       |
 | `transcript`                                                                                               | transcript container                                                     |
 | `chat-item-user`, `chat-item-text` [`data-streaming`], `chat-item-thinking`                                | messages                                                                 |
 | `chat-item-tool` [`data-tool`, `data-status`], `tool-group`, `diff-view`                                   | tool calls                                                               |
@@ -122,6 +123,8 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `chat-item-notice`, `chat-item-turn` [`data-outcome`]                                                      | notices, turn footers                                                    |
 | `chat-item-pending` [`data-status`: sending, failed]                                                       | optimistic user bubble                                                   |
 | `ask-bar` [`data-kind`], `askbar-allow`, `askbar-deny`, `askbar-answer`                                    | sticky ask bar (hidden while its card is on screen)                      |
+| `side-bar`, `side-parent`, `side-send`, `side-done`                                                        | a side chat's bar: its parent, Send to main, Done (archives it)          |
+| `side-empty`                                                                                               | a side chat before its first message                                     |
 | `jump-latest`                                                                                              | jump-to-latest pill                                                      |
 | `composer`, `composer-input`, `composer-send`, `composer-stop`                                             | composer                                                                 |
 | `composer-attach`, `composer-file`, `composer-att`, `att-remove`                                           | add photos, file input, a thumbnail, remove it                           |

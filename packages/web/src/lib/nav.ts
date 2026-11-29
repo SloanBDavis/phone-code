@@ -149,6 +149,22 @@ export function openBeside(r: Route, after = focused.peek()): void {
   commit([...list.slice(0, i), pane(r), ...list.slice(i)], i);
 }
 
+/**
+ * A side chat: in a pane of its own right after its parent's. With every pane
+ * taken, in a neighbour's place, never the parent's. Without the parent on
+ * screen, in the focused pane.
+ */
+export function openSide(id: string, parentId: string): void {
+  const r: Route = { name: 'session', id };
+  const list = panes.peek();
+  const at = list.findIndex((p) => same(p.r, r));
+  if (at >= 0) return commit(list, at);
+  const parent = list.findIndex((p) => p.r.name === 'session' && p.r.id === parentId);
+  if (parent < 0) return show(r);
+  if (list.length < MAX_PANES) return openBeside(r, parent);
+  openIn(parent + 1 < list.length ? parent + 1 : parent - 1, r);
+}
+
 /** In the pane at `index`, in place of what it shows (or the pane that already shows it). */
 export function openIn(index: number, r: Route): void {
   const list = panes.peek();

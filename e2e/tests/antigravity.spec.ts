@@ -135,6 +135,22 @@ test('a sub-agent left working in the background does not hold up the next messa
   await expect(phone.testId('transcript')).toContainText('The background worker finished.');
 });
 
+test('an agent that keeps waking itself still hears a message sent while it works', async ({ phone }) => {
+  await newChat(phone, 'antigravity');
+  await send(phone, 'keep checking the board');
+  // Its turn never ends on its own: it waits, wakes, checks and waits again.
+  await expect(phone.testId('transcript')).toContainText('Check 2: all good');
+  // How full the context is shows while it works, not only once a turn ends.
+  await expect(phone.testId('chat-item-turn')).toHaveCount(0);
+  await expect(phone.testId('context-ring')).toContainText(/[2-9]0%/);
+  // Sent in the middle of a step (it has not spoken since starting its wait): agy takes a
+  // message at any time, so it goes out now instead of waiting for a turn that does not end.
+  await send(phone, 'are you there');
+  await expect(lastText(phone)).toContainText('You said: are you there', { timeout: 5000 });
+  await waitTurn(phone, 2);
+  await expect(phone.testId('transcript')).not.toContainText('Done checking.');
+});
+
 test('stopping sub-agents (manage_subagents) is not one, and ends the ones it stops', async ({ phone }) => {
   await newChat(phone, 'antigravity');
   await send(phone, 'start a worker in the background');

@@ -284,11 +284,13 @@ test('slash commands: palette from the bar, filtered as you type, sent as a mess
   await phone.testId('composer-input').fill('hello');
   await phone.testId('composer-send').click();
   await waitTurn(phone, 1);
-  // In the session: typing a slash lists its commands; the chosen one goes out as a message.
+  // In the session: typing a slash lists wandr's own /btw first, then the agent's commands;
+  // the chosen one goes out as a message.
   await phone.testId('composer-input').fill('/');
-  await expect(palette.getByTestId('slash-item').first()).toBeVisible();
-  const name = await palette.getByTestId('slash-item').first().getAttribute('data-command');
-  await palette.getByTestId('slash-item').first().click();
+  const items = palette.getByTestId('slash-item');
+  await expect(items.first()).toHaveAttribute('data-command', 'btw');
+  const name = await items.nth(1).getAttribute('data-command');
+  await items.nth(1).click();
   await phone.testId('composer-send').click();
   await expect(phone.testId('chat-item-user').last()).toContainText(`/${name}`);
 });

@@ -188,6 +188,18 @@ export interface SessionInfo {
    * phone makes it an ordinary chat (false). Its finished turns send no notification.
    */
   unopened?: boolean;
+  /**
+   * How full the model's context is now: tokens in it and the window's size. Kept up
+   * to date during a turn where the agent reports it as it goes, else as of the last
+   * turn (`TurnItem.contextTokens`). Absent until known, and from older daemons.
+   */
+  context?: { tokens: number; window: number };
+  /**
+   * A side chat: the session it was forked from (`CreateSessionParams.forkOf`).
+   * Clients show it next to that chat. Archiving or deleting the parent does the
+   * same to its side chats.
+   */
+  parentId?: string;
 }
 
 /** Cursor's desktop app on the computer (see `HostInfo.cursor`). */
@@ -496,6 +508,15 @@ export interface CreateSessionParams {
   permissionMode?: PermissionMode;
   /** Resume a past agent session (id from `history.list`). */
   resumeId?: string;
+  /**
+   * Start a side chat: a fork of this agent session (its id). The new chat
+   * knows that conversation as it is now, and what happens in one does not
+   * reach the other. Agent and folder come from that session, as do model and
+   * thinking level unless given here; `permissionMode` defaults to `plan` when
+   * the agent has it. Agents that cannot fork get the conversation's text with
+   * the first message. Ignores `agent`, `cwd` and `resumeId`.
+   */
+  forkOf?: string;
   /** Terminal only: initial size. */
   cols?: number;
   rows?: number;

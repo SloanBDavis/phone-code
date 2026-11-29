@@ -406,6 +406,30 @@ async function backgroundCommand(c) {
   })();
 }
 
+/**
+ * An agent that wakes itself (agy 1.5.18 with a `sleep` left in the background): it says it
+ * will check back, starts the wait, and when the wait ends checks again, for ~20 s, all in
+ * one session/prompt. A prompt that comes in meanwhile is taken up after the step it is on.
+ */
+async function keepChecking(c) {
+  const me = current;
+  for (let n = 1; n <= 10; n++) {
+    await c.say(`Check ${n}: all good. I will check back in 2 seconds.`);
+    // agy reports how full the context is after each model call, turn or not.
+    update(c.s, { sessionUpdate: 'usage_update', used: 20000 * n, size: 100000 }, { keep: false });
+    const id = `call_${randomUUID().slice(0, 8)}`;
+    const rawInput = { CommandLine: 'sleep 2', WaitMsBeforeAsync: 500, toolSummary: 'Wait' };
+    c.tool(id, { name: 'run_command', title: 'sleep 2', kind: 'execute', status: 'in_progress', rawInput });
+    await sleep(2000);
+    const text = 'Command exited with code 0.\n\nCommand output:\n';
+    c.toolUpdate(id, { name: 'run_command', status: 'completed', rawOutput: { output: text, exit_code: 0 } });
+    // A new message: the agent turns to it.
+    if (current !== me) return;
+    c.check();
+  }
+  await c.say('Done checking.');
+}
+
 /** agy's transcript of the conversation (what "All chats" searches). */
 function logTranscript(s, type, content) {
   if (!AGY) return;
@@ -761,6 +785,7 @@ const SCENARIOS = [
   ],
   [/thinking level/i, (c) => c.say(`Thinking level: **${c.s.thought ?? 'medium'}**.`)],
   [/hello/i, (c) => c.say('Hello! I am a **fake ACP agent**.\n\n- I stream text\n- I run tools\n')],
+  [/keep checking/i, keepChecking],
   [
     /think/i,
     async (c) => {
@@ -811,8 +836,12 @@ const SCENARIOS = [
 async function prompt(id, params) {
   const s = sessions.get(params.sessionId);
   if (!s) return rpcError(id, -32002, 'Session not found');
+  // What the agent is still doing when this prompt comes in (agy): this one waits for it.
+  let busy = Promise.resolve();
   if (current?.handOver) {
-    // agy answers the open prompt first, then starts on this one.
+    // agy answers the open prompt first, then starts on this one: at once when it has said
+    // its piece, else once the step it is on is done (agy 1.5.18 takes a prompt at any time).
+    busy = current.work ?? busy;
     current.handOver();
     await sleep(20);
   } else if (current) return rpcError(id, -32600, 'A prompt is already running');
@@ -827,6 +856,9 @@ async function prompt(id, params) {
   if (s.title === '') s.title = text.slice(0, 60);
   const mine = { sessionId: s.id, aborted: false };
   current = mine;
+  const handedOver = new Promise((resolve) => (mine.handOver = resolve));
+  // Before its work is over, only agy takes the next prompt.
+  if (!AGY) delete mine.handOver;
   said = [];
   logTranscript(
     s,
@@ -836,16 +868,24 @@ async function prompt(id, params) {
   const c = ctx(s);
   let stopReason = 'end_turn';
   try {
-    const found = SCENARIOS.find(([re]) => re.test(text));
-    if (found) await found[1](c);
-    else {
-      const images = (params.prompt ?? []).filter((b) => b.type === 'image').map((b) => b.mimeType);
-      await c.say(
-        `You said: ${text}${images.length ? ` [with ${images.length} image(s): ${images.join(', ')}]` : ''}`,
-      );
+    const work = (async () => {
+      await busy;
+      const found = SCENARIOS.find(([re]) => re.test(text));
+      if (found) await found[1](c);
+      else {
+        const images = (params.prompt ?? []).filter((b) => b.type === 'image').map((b) => b.mimeType);
+        await c.say(
+          `You said: ${text}${images.length ? ` [with ${images.length} image(s): ${images.join(', ')}]` : ''}`,
+        );
+      }
+    })();
+    mine.work = work.catch(() => undefined);
+    // Handed over in the middle of it (agy): this prompt is answered now, the work goes on.
+    if ((await Promise.race([work.then(() => 'done'), handedOver.then(() => 'handed')])) === 'done') {
+      mine.handOver = () => undefined;
+      if (backgroundWork)
+        await Promise.race([backgroundWork, new Promise((resolve) => (mine.handOver = resolve))]);
     }
-    if (backgroundWork)
-      await Promise.race([backgroundWork, new Promise((resolve) => (mine.handOver = resolve))]);
     if (mine.aborted) stopReason = 'cancelled';
   } catch (e) {
     if (e instanceof Aborted) stopReason = 'cancelled';

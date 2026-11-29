@@ -1,4 +1,5 @@
 import type { ChatItem, SessionInfo } from '@wandr/protocol';
+import type { ForkStart } from './fork.ts';
 
 /** A connected client as seen by a session. */
 export interface Subscriber {
@@ -27,6 +28,8 @@ export interface PersistedSession {
   seq: number;
   titleLocked: boolean;
   nativeSessionId?: string;
+  /** A side chat before its first turn: where it starts from. */
+  fork?: ForkStart;
   command?: string;
   cols?: number;
   rows?: number;

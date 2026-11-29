@@ -547,6 +547,7 @@
       CommandGroup(replacing: .newItem) {
         page("New Chat", "newChat", "n")
         page("New Chat Beside This One", "newChatBeside", "d")
+        page("Side Chat Beside This One", "sideChat", "d", [.command, .shift])
         if model.hub.isLocal(model.creds) {
           Button("Pair a Phone…") {
             NotificationCenter.default.post(name: .pairPhone, object: nil)

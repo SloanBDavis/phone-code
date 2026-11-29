@@ -5,6 +5,7 @@ import {
   type AgentId,
   type CreateSessionParams,
   type HistoryQuery,
+  type PermissionMode,
   type ResumableSession,
   type SessionInfo,
   type SlashCommand,
@@ -16,6 +17,7 @@ import { HistoryService, type KnownSession } from '../history/service.ts';
 import { userShell } from '../host-info.ts';
 import { ImageStore } from '../images/store.ts';
 import { log } from '../log.ts';
+import { UserError } from '../util/errors.ts';
 import { JsonWriter, randomId, readJson } from '../util/files.ts';
 import { isRecord } from '../util/guards.ts';
 import { ChatSession, type ChatDeps } from './chat.ts';
@@ -24,6 +26,8 @@ import type { ChangeKind, PersistedSession, SessionHost } from './types.ts';
 
 const STRUCTURE_DEBOUNCE_MS = 30;
 const ACTIVITY_DEBOUNCE_MS = 1000;
+/** What an agent offers when it does not say (SessionInfo.permissionModes). */
+const DEFAULT_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
 const LOGIN_SHELLS = new Set(['bash', 'zsh', 'fish', 'sh', 'ksh', 'dash', 'tcsh', 'csh']);
 
 export type AnySession = ChatSession | TerminalSession;
@@ -161,6 +165,7 @@ export class SessionManager implements SessionHost {
   }
 
   async create(params: CreateSessionParams): Promise<SessionInfo> {
+    if (params.kind === 'agent' && params.forkOf !== undefined) return this.createSide(params.forkOf, params);
     if (params.kind === 'agent' && params.resumeId !== undefined) {
       // Continuing a chat that is already a wandr session (in the sidebar or
       // archived) opens that session instead of making a duplicate.
@@ -197,6 +202,45 @@ export class SessionManager implements SessionHost {
     return session.info;
   }
 
+  /** A side chat of `parentId`: same agent and folder, starting from that conversation (sessions/fork.ts). */
+  private async createSide(parentId: string, params: CreateSessionParams): Promise<SessionInfo> {
+    const parent = this.sessions.get(parentId);
+    if (!(parent instanceof ChatSession)) throw new UserError('That chat is not here any more.');
+    const agent: AgentId = parent.info.agent ?? DEFAULT_AGENT;
+    const adapter = this.adapters[agent];
+    if (adapter === undefined || adapter.external === true)
+      throw new UserError(`Side chats are not available for ${parent.info.agentName ?? agent}.`);
+    const modes = parent.info.permissionModes ?? DEFAULT_MODES;
+    const permissionMode =
+      params.permissionMode ?? (modes.includes('plan') ? 'plan' : parent.info.permissionMode);
+    const model = params.model ?? parent.info.model;
+    const effort = params.effort ?? parent.info.effort;
+    const fork = await parent.forkStart(adapter.canFork === true);
+    const id = randomId(9);
+    const session = ChatSession.create(
+      id,
+      agent,
+      parent.info.cwd,
+      {
+        kind: 'agent',
+        ...(params.title === undefined ? {} : { title: params.title }),
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+        ...(permissionMode === undefined ? {} : { permissionMode }),
+      },
+      this.chatDeps(),
+      { parentId, fork },
+    );
+    this.sessions.set(id, session);
+    this.changed('structure');
+    return session.info;
+  }
+
+  /** Side chats of a session. */
+  private sideChats(id: string): AnySession[] {
+    return [...this.sessions.values()].filter((s) => s.info.parentId === id);
+  }
+
   rename(id: string, title: string): SessionInfo | undefined {
     const s = this.sessions.get(id);
     if (s === undefined) return undefined;
@@ -208,6 +252,13 @@ export class SessionManager implements SessionHost {
     const s = this.sessions.get(id);
     if (s === undefined) return undefined;
     await s.setArchived(archived);
+    // A chat's side chats go with it (and stay archived when it comes back).
+    if (archived)
+      await Promise.all(
+        this.sideChats(id)
+          .filter((c) => c.info.archived !== true)
+          .map((c) => this.archive(c.info.id, true)),
+      );
     return s.info;
   }
 
@@ -222,6 +273,7 @@ export class SessionManager implements SessionHost {
   async delete(id: string): Promise<boolean> {
     const s = this.sessions.get(id);
     if (s === undefined) return false;
+    await Promise.all(this.sideChats(id).map((c) => this.delete(c.info.id)));
     this.sessions.delete(id);
     this.changed('structure');
     await s.dispose();

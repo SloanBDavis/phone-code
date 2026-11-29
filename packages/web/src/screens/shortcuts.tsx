@@ -4,6 +4,7 @@ import type { SessionInfo } from '@wandr/protocol';
 import { archiveSession, copyLastResponse, deleteSession, renameSession } from '../lib/actions';
 import { ALT, MOD, SHIFT, isTyping, keyOf, plain, withMod } from '../lib/keys';
 import { MAX_PANES, closePane, focusPane, focused, openBeside, openNew, panes, route } from '../lib/nav';
+import { canSideChat, startSideChat } from '../lib/side';
 import { sessions } from '../lib/state';
 import { closeDrawer, openDrawer, toggleSidebar, wide } from '../ui/drawer';
 import { GlassButton } from '../ui/glass';
@@ -138,6 +139,10 @@ export const COMMANDS = {
   },
   newChatBeside: (): void => {
     if (wide.peek() && panes.peek().length < MAX_PANES) openBeside({ name: 'new' });
+  },
+  sideChat: (): void => {
+    const s = currentSession();
+    if (canSideChat(s)) void startSideChat(s);
   },
   closeTile: (): void => {
     const p = panes.peek()[focused.peek()];
@@ -324,6 +329,14 @@ export const SHORTCUTS: Shortcut[] = [
     label: 'New chat beside this one',
     command: 'newChatBeside',
     match: (e) => withMod(e) && key(e, 'd'),
+    whileTyping: true,
+  },
+  {
+    group: 'Tiles',
+    keys: [MOD, SHIFT, 'D'],
+    label: 'Side chat beside this one (or /btw)',
+    command: 'sideChat',
+    match: (e) => withMod(e, { shift: true }) && key(e, 'd'),
     whileTyping: true,
   },
   {

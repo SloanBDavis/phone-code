@@ -40,6 +40,13 @@ export interface AgentStartOptions {
   permissionMode?: PermissionMode;
   /** Native session id to resume (from listResumable or a previous run's onNativeSessionId). */
   resumeId?: string;
+  /**
+   * Native session id to fork (only for adapters with `canFork`; never with
+   * `resumeId`): start a new conversation that continues from that one as it is
+   * now, without replaying its history, and report the new id through
+   * `nativeSessionId`. The original is not changed.
+   */
+  forkFrom?: string;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -69,6 +76,8 @@ export interface AgentEvents {
     permissionModes?: PermissionMode[];
     /** Slash commands the agent accepts in this session (replaces the previous list). */
     commands?: SlashCommand[];
+    /** How full the context is, as the agent reports it during a turn (SessionInfo.context). */
+    context?: { tokens: number; window: number };
   }): void;
   /**
    * Store an image the agent produced (base64 or raw bytes) in the session's
@@ -129,6 +138,11 @@ export interface AgentAdapter {
    * not offered for new chats, never started by wandr.
    */
   external?: boolean;
+  /**
+   * `start` takes `forkFrom`. Without it a side chat gets the parent
+   * conversation's text with its first message instead.
+   */
+  canFork?: boolean;
   /** Where an ACP agent's entry comes from. */
   source?: 'builtin' | 'config';
   /** Is the CLI installed? Cheap; called at startup and cached. */

@@ -31,6 +31,7 @@ import { UserError } from '../util/errors.ts';
 import { randomId } from '../util/files.ts';
 import { EventLog } from './event-log.ts';
 import { Fanout } from './fanout.ts';
+import { asForkStart, contextSeed, type ForkStart } from './fork.ts';
 import { TranscriptFile } from './transcript-file.ts';
 import type { LiveSession, PersistedSession, SessionHost, Subscriber } from './types.ts';
 
@@ -115,6 +116,8 @@ export class ChatSession implements LiveSession {
   private commands: SlashCommand[] | undefined;
   /** Text items already scanned for local image references (id + text length). */
   private readonly scanned = new Set<string>();
+  /** A side chat before its first turn: where it starts from (see fork.ts). */
+  private fork: ForkStart | undefined;
 
   private constructor(
     private readonly deps: ChatDeps,
@@ -122,6 +125,7 @@ export class ChatSession implements LiveSession {
     seq: number,
     titleLocked: boolean,
     nativeSessionId: string | undefined,
+    fork?: ForkStart,
   ) {
     this.info = info;
     this.seq = seq;
@@ -131,6 +135,7 @@ export class ChatSession implements LiveSession {
     this.titleLocked = titleLocked;
     this.autoTitle = !titleLocked;
     this.nativeSessionId = nativeSessionId;
+    this.fork = fork;
   }
 
   static create(
@@ -139,6 +144,7 @@ export class ChatSession implements LiveSession {
     cwd: string,
     params: CreateSessionParams,
     deps: ChatDeps,
+    side?: { parentId: string; fork: ForkStart | undefined },
   ): ChatSession {
     const now = Date.now();
     const title = params.title?.trim();
@@ -158,10 +164,18 @@ export class ChatSession implements LiveSession {
       ...(params.model === undefined ? {} : { model: params.model }),
       ...(params.effort === undefined ? {} : { effort: params.effort }),
       permissionMode: params.permissionMode ?? 'default',
+      ...(side === undefined ? {} : { parentId: side.parentId }),
     };
     // Followed from another app: out of the sidebar until a phone opens it.
     if (deps.adapters[agent]?.external === true) info.unopened = true;
-    const s = new ChatSession(deps, info, 0, title !== undefined && title !== '', params.resumeId);
+    const s = new ChatSession(
+      deps,
+      info,
+      0,
+      title !== undefined && title !== '',
+      params.resumeId,
+      side?.fork,
+    );
     // A resumed session's history comes from the adapter, so don't auto-title from our first message.
     if (params.resumeId !== undefined) s.autoTitle = false;
     s.loaded = Promise.resolve();
@@ -182,7 +196,14 @@ export class ChatSession implements LiveSession {
       info.unopened === undefined
     )
       info.unopened = true;
-    const s = new ChatSession(deps, info, rec.seq + RESTORE_SEQ_MARGIN, rec.titleLocked, rec.nativeSessionId);
+    const s = new ChatSession(
+      deps,
+      info,
+      rec.seq + RESTORE_SEQ_MARGIN,
+      rec.titleLocked,
+      rec.nativeSessionId,
+      asForkStart(rec.fork),
+    );
     s.autoTitle = false;
     return s;
   }
@@ -227,7 +248,10 @@ export class ChatSession implements LiveSession {
     }
     this.generation += 1;
     const events = this.eventsFor(this.generation);
-    this.suppressHistory = this.items.length > 0 && this.nativeSessionId !== undefined;
+    // Until its first turn a side chat forks again (nothing of the fork is saved before it).
+    const forkFrom = this.fork !== undefined && 'from' in this.fork ? this.fork.from : undefined;
+    this.suppressHistory =
+      this.items.length > 0 && this.nativeSessionId !== undefined && forkFrom === undefined;
     try {
       const agent = await adapter.start(
         {
@@ -235,7 +259,11 @@ export class ChatSession implements LiveSession {
           ...(this.info.model === undefined ? {} : { model: this.info.model }),
           ...(this.info.effort === undefined ? {} : { effort: this.info.effort }),
           ...(this.info.permissionMode === undefined ? {} : { permissionMode: this.info.permissionMode }),
-          ...(this.nativeSessionId === undefined ? {} : { resumeId: this.nativeSessionId }),
+          ...(forkFrom !== undefined
+            ? { forkFrom }
+            : this.nativeSessionId === undefined
+              ? {}
+              : { resumeId: this.nativeSessionId }),
         },
         events,
       );
@@ -285,6 +313,7 @@ export class ChatSession implements LiveSession {
         if (meta.models !== undefined) this.info.models = meta.models;
         if (meta.modelOptions !== undefined) this.info.modelOptions = meta.modelOptions;
         if (meta.effort !== undefined) this.info.effort = meta.effort;
+        if (meta.context !== undefined) this.info.context = meta.context;
         if (meta.efforts !== undefined) {
           if (meta.efforts.length) this.info.efforts = meta.efforts;
           else delete this.info.efforts;
@@ -380,6 +409,15 @@ export class ChatSession implements LiveSession {
     this.file.touch(item);
     this.activity(previewOf(item));
     if (item.kind === 'turn' && this.fanout.size === 0) this.deps.host.attention(this.info, 'turn');
+    if (item.kind === 'turn' && item.contextTokens && item.contextWindow) {
+      this.info.context = { tokens: item.contextTokens, window: item.contextWindow };
+      this.deps.host.changed('structure');
+    }
+    if (item.kind === 'turn' && this.fork !== undefined && 'from' in this.fork) {
+      // The fork has a conversation of its own now: from here on it resumes that.
+      this.fork = undefined;
+      this.deps.host.changed('structure');
+    }
     this.scanImages(item);
   }
 
@@ -577,8 +615,14 @@ export class ChatSession implements LiveSession {
     // A pending permission / question keeps the session `waiting`: the adapter only
     // reports status changes, so it would not correct an overwrite here.
     if (this.info.status !== 'waiting') this.setStatus('running');
+    let body = text;
+    if (this.fork !== undefined && 'seed' in this.fork) {
+      body = `${this.fork.seed}${text}`;
+      this.fork = undefined;
+      this.deps.host.changed('structure');
+    }
     try {
-      await agent.send(text, attachments);
+      await agent.send(body, attachments);
     } catch (err) {
       this.notice('error', `Failed to send: ${err instanceof Error ? err.message : String(err)}`);
       this.setStatus('error');
@@ -665,7 +709,21 @@ export class ChatSession implements LiveSession {
       seq: this.seq,
       titleLocked: this.titleLocked,
       ...(this.nativeSessionId === undefined ? {} : { nativeSessionId: this.nativeSessionId }),
+      ...(this.fork === undefined ? {} : { fork: this.fork }),
     };
+  }
+
+  /**
+   * Where a side chat of this one starts (see fork.ts): a fork of the agent's
+   * own conversation when it can and has saved one (after a first turn), else
+   * the conversation's text. Undefined when nothing was said yet.
+   */
+  async forkStart(canFork: boolean): Promise<ForkStart | undefined> {
+    await this.ensureLoaded();
+    if (canFork && this.nativeSessionId !== undefined && this.items.some((i) => i.kind === 'turn'))
+      return { from: this.nativeSessionId };
+    const seed = contextSeed(this.items);
+    return seed === undefined ? undefined : { seed };
   }
 
   async persist(): Promise<void> {

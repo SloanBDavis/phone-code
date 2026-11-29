@@ -540,7 +540,17 @@ export class DemoTransport implements Transport {
       case 'ping':
         return;
       case 'session.create': {
-        const p = msg.params;
+        // A side chat: the parent's agent and folder, read-only.
+        const parent = msg.params.forkOf === undefined ? undefined : this.sims.get(msg.params.forkOf)?.info;
+        const p = parent
+          ? {
+              ...msg.params,
+              agent: parent.agent,
+              cwd: parent.cwd,
+              model: msg.params.model ?? parent.model,
+              permissionMode: msg.params.permissionMode ?? ('plan' as const),
+            }
+          : msg.params;
         const id = this.nid('s');
         const cwd = (p.cwd ?? HOME).replace(/^~/, HOME);
         const title =
@@ -559,6 +569,7 @@ export class DemoTransport implements Transport {
           createdAt: Date.now(),
           updatedAt: Date.now(),
           status: 'idle',
+          ...(parent ? { parentId: parent.id } : {}),
           ...(p.kind === 'agent'
             ? {
                 model: p.model ?? demoHost.agentCatalog?.find((a) => a.id === p.agent)?.models?.[0],

@@ -14,12 +14,14 @@ import { CURSOR_APP, agentShortLabel, isCursorChat } from '../../lib/agents';
 import { client } from '../../lib/client';
 import { connectionOf } from '../../lib/connection';
 import { draft, harnessList, openTerminal, retryStart, starting } from '../../lib/harness';
-import { chatOf, conn, host, isDemo } from '../../lib/state';
-import { loadDraft, markSeen, seen } from '../../lib/storage';
+import { openChat } from '../../lib/nav';
+import { canSideChat, composerInsert, sendToMain, startSideChat } from '../../lib/side';
+import { chatOf, conn, host, isDemo, sessionById } from '../../lib/state';
+import { loadDraft, markSeen, saveDraft, seen } from '../../lib/storage';
 import { basename, copyText, haptic, soon, tildify } from '../../lib/util';
 import { TopBar } from '../../ui/chrome';
 import { usePaneButtons } from '../../ui/drawer';
-import { GlassButton } from '../../ui/glass';
+import { GlassButton, GlassSurface } from '../../ui/glass';
 import { Glyph } from '../../ui/glyph';
 import { Icon, Spinner } from '../../ui/icons';
 import { openMenu, toast } from '../../ui/overlay';
@@ -186,6 +188,44 @@ function NewChatEmpty({ onStarter }: { onStarter: (t: string) => void }): JSX.El
   );
 }
 
+/** In a side chat, above its message box: whose side chat it is, and what to do with it. */
+function SideChatBar({ s, parentId }: { s: SessionInfo; parentId: string }): JSX.Element {
+  const parent = sessionById(parentId);
+  return (
+    <GlassSurface class="side-bar" data-testid="side-bar">
+      <button
+        type="button"
+        class="side-bar-parent"
+        data-testid="side-parent"
+        disabled={!parent}
+        onClick={() => openChat(parentId)}
+      >
+        <Icon name="split" size={15} />
+        <span class="side-bar-text">
+          Side chat of <strong>{parent?.title ?? 'a chat that is gone'}</strong>
+        </span>
+      </button>
+      <button
+        type="button"
+        class="side-bar-btn"
+        data-testid="side-send"
+        disabled={!parent}
+        onClick={() => sendToMain(s)}
+      >
+        Send to main
+      </button>
+      <button
+        type="button"
+        class="side-bar-btn"
+        data-testid="side-done"
+        onClick={() => void archiveSession(s)}
+      >
+        Done
+      </button>
+    </GlassSurface>
+  );
+}
+
 function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
   const link = conn.value.status === 'open';
   if (!s)
@@ -207,6 +247,17 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
         {
           items: [
             { label: 'Rename', icon: 'pencil', onSelect: () => void renameSession(s), testid: 'menu-rename' },
+            ...(canSideChat(s)
+              ? [
+                  {
+                    label: 'Side chat',
+                    icon: 'split' as const,
+                    hint: '/btw',
+                    onSelect: () => void startSideChat(s),
+                    testid: 'menu-side-chat',
+                  },
+                ]
+              : []),
             {
               label: 'Copy last response',
               icon: 'copy',
@@ -281,6 +332,17 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
 
   useEffect(() => (sessionId ? client.subscribe(sessionId) : undefined), [sessionId]);
 
+  // An answer sent here from a side chat: added to the message box, not sent.
+  const insert = composerInsert.value;
+  useEffect(() => {
+    if (!insert || !sessionId || insert.sessionId !== sessionId) return;
+    composerInsert.value = null;
+    const next = text.trim() ? `${text.trimEnd()}\n\n${insert.text}` : insert.text;
+    setText(next);
+    saveDraft(sessionId, next);
+    soon(() => screenRef.current?.querySelector<HTMLTextAreaElement>('.composer-input')?.focus());
+  }, [insert, sessionId, text]);
+
   // The transcript scrolls under the floating dock; keep its padding equal to the dock height.
   useEffect(() => {
     const dock = dockRef.current;
@@ -338,6 +400,15 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
           <div class="center-pad">
             <Spinner size={22} />
           </div>
+        ) : empty && s.parentId !== undefined ? (
+          <div class="chat-empty" data-testid="side-empty">
+            <Icon name="split" size={40} />
+            <h2>Side chat</h2>
+            <p>
+              Ask about “{sessionById(s.parentId)?.title ?? 'that chat'}”. It knows that chat as it was just
+              now, and nothing here changes it.
+            </p>
+          </div>
         ) : empty ? (
           <div class="chat-empty">
             <Glyph kind="app" size={58} />
@@ -371,6 +442,7 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
         <Icon name="arrowDown" size={18} stroke={2.4} />
       </button>
       <div class="dock" ref={dockRef}>
+        {s?.parentId !== undefined && <SideChatBar s={s} parentId={s.parentId} />}
         {s && <AskBar sessionId={s.id} agent={agent} />}
         {chat && <RunningStrip chat={chat} />}
         <Composer

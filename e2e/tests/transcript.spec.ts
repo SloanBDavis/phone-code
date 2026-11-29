@@ -15,13 +15,14 @@ test('a turn with many steps folds into one line, live and once done, and opens 
   // Sent: something is happening before the agent's first word.
   await expect(phone.testId('working')).toBeVisible();
 
-  // A few steps in, they are one line that says what is going on now and counts them.
+  // A few steps in, they are one line that says what is going on now and counts them; what the
+  // agent says on the way stays in view, and the steps after it fold into a line of their own.
   const work = phone.testId('chat-work');
-  await expect(work).toHaveCount(1, { timeout: 15_000 });
-  await expect(work).toHaveAttribute('data-live', 'true');
-  const head = phone.testId('work-toggle');
+  await expect(work.last()).toHaveAttribute('data-live', 'true', { timeout: 15_000 });
+  const head = work.last().getByTestId('work-toggle');
   await expect(head).toContainText(/Reading|Working/);
-  await expect(head).toContainText(/\d steps/);
+  await expect(head).toContainText(/\d steps?/);
+  await expect(phone.testId('chat-item-text').first()).toContainText('On it');
   // The steps themselves are not in the way; the line already says the agent is at work.
   await expect(phone.testId('chat-item-tool')).toHaveCount(0);
   await expect(phone.testId('working')).toHaveCount(0);
@@ -29,26 +30,31 @@ test('a turn with many steps folds into one line, live and once done, and opens 
 
   // Open while it runs: every step so far, and the ones that follow join them.
   await head.click();
-  await expect(phone.testId('work-body')).toBeVisible();
+  await expect(work.last().getByTestId('work-body')).toBeVisible();
   await expect(phone.testId('chat-item-tool').first()).toBeVisible();
   await head.click();
   await expect(phone.testId('chat-item-tool')).toHaveCount(0);
 
-  // Done: the answer follows the folded line, which says how long and how much.
+  // Done: what it said, each stretch of steps as a line saying how long and how much, the answer.
   await waitTurn(phone, 1, 'completed', { folded: true });
-  await expect(work).toHaveAttribute('data-live', 'false');
-  await expect(head).toContainText(/^Worked/);
-  await expect(head).toContainText('6 steps');
-  await expect(phone.testId('chat-item-text')).toHaveCount(1);
-  await expect(phone.testId('chat-item-text')).toContainText('All six parts are in order.');
+  await expect(work).toHaveCount(2);
+  await expect(work.nth(0)).toHaveAttribute('data-live', 'false');
+  await expect(work.nth(1)).toHaveAttribute('data-live', 'false');
+  await expect(work.nth(0).getByTestId('work-toggle')).toContainText(/^Worked/);
+  await expect(work.nth(0).getByTestId('work-toggle')).toContainText('3 steps');
+  await expect(work.nth(1).getByTestId('work-toggle')).toContainText('3 steps');
+  await expect(phone.testId('chat-item-text')).toHaveText([
+    'On it: I will read through the project first.',
+    'Half way through.',
+    'All six parts are in order.',
+  ]);
   await expect(phone.testId('working')).toHaveCount(0);
   await shot(phone, 'work-done');
 
-  // A click shows all of it: what it said on the way and the six reads.
-  await head.click();
+  // A click shows a stretch's steps.
+  await work.nth(0).getByTestId('work-toggle').click();
+  await work.nth(1).getByTestId('work-toggle').click();
   await expect(phone.testId('chat-item-tool')).toHaveCount(6);
-  await expect(phone.testId('work-body')).toContainText('Half way through.');
-  await expect(phone.testId('work-body')).toContainText('On it');
   await shot(phone, 'work-open');
 });
 
@@ -198,4 +204,75 @@ test('a Mermaid diagram is drawn, with its source a tap away; one Mermaid cannot
   await expect(bad.locator('[data-diagram-source]')).toBeHidden();
   // Nothing Mermaid leaves behind outside the chat (its error banner, scratch elements).
   await expect(phone.page.locator('body > [id^="ddiagram"], body > svg[id^="diagram"]')).toHaveCount(0);
+});
+
+test('what the agent says between its steps stays in view; the steps around it fold', async ({ phone }) => {
+  await newChat(phone, 'claude');
+  await send(phone, 'talk while working');
+  await waitTurn(phone, 1, 'completed', { folded: true });
+  const transcript = phone.testId('transcript');
+  const work = transcript.getByTestId('chat-work');
+  await expect(work).toHaveCount(2);
+  await expect(work.nth(0)).toContainText('2 steps');
+  await expect(work.nth(1)).toContainText('2 steps');
+  await expect(transcript.getByTestId('chat-item-text')).toHaveText([
+    'Halfway there: a.txt and b.txt look fine.',
+    'All four files look fine.',
+  ]);
+  // In order: the first steps, what it said, the next steps, the answer.
+  const order = await transcript.evaluate((el) =>
+    [...el.querySelectorAll('[data-testid="chat-work"], [data-testid="chat-item-text"]')].map((x) =>
+      x.getAttribute('data-testid'),
+    ),
+  );
+  expect(order).toEqual(['chat-work', 'chat-item-text', 'chat-work', 'chat-item-text']);
+  // Opening a stretch shows its steps.
+  await work.nth(0).getByTestId('work-toggle').click();
+  await expect(work.nth(0).getByTestId('work-body')).toContainText('a.txt');
+});
+
+test('while an answer streams, a reader scrolled up into it stays put', async ({ phone }) => {
+  await phone.page.setViewportSize({ width: 390, height: 700 });
+  await newChat(phone, 'claude');
+  await send(phone, 'a structured report please');
+  const text = phone.testId('chat-item-text').last();
+  await expect(text).toContainText('Part 12', { timeout: 20_000 });
+  // Up into the middle of the answer while it goes on.
+  const scroller = phone.page.locator('.chat-scroll');
+  await scroller.hover();
+  await phone.page.mouse.wheel(0, -900);
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+    .toBeGreaterThan(300);
+  // A heading in view stays in the same place as new words come in further down.
+  const headingTop = (): Promise<number> =>
+    text.evaluate((el) => Math.round(el.querySelectorAll('h2')[5]?.getBoundingClientRect().top ?? 0));
+  const before = await headingTop();
+  await expect(text).toContainText('Part 20', { timeout: 20_000 });
+  expect(Math.abs((await headingTop()) - before)).toBeLessThan(2);
+  await waitTurn(phone, 1, 'completed', { folded: true });
+  // Once it is done, its code is highlighted as usual.
+  await expect(text.locator('.code-block').first()).toBeVisible();
+});
+
+test('moved up by a scrollbar (no wheel, finger or key), the view is not pulled back down as text comes', async ({
+  phone,
+}) => {
+  await phone.page.setViewportSize({ width: 390, height: 520 });
+  await newChat(phone, 'claude');
+  await send(phone, 'give me a long answer');
+  const scroller = phone.page.locator('.chat-scroll');
+  const text = phone.testId('chat-item-text').last();
+  const top = (): Promise<number> => scroller.evaluate((el) => el.scrollTop);
+  await expect(text).toContainText('word30', { timeout: 15_000 });
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+    .toBeLessThan(4);
+  // Up a little, the way the Mac app's scrollbar moves it: the page sees only the scroll.
+  await scroller.evaluate((el) => {
+    el.scrollTop -= 120;
+  });
+  const at = await top();
+  await expect(text).toContainText('word50', { timeout: 15_000 });
+  expect(Math.abs((await top()) - at)).toBeLessThan(2);
 });

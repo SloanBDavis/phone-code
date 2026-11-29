@@ -20,6 +20,13 @@
   gap: 14px;
 }
 
+/* A message still being written is never what the browser keeps the view on: it is
+   redrawn with each new word, and a view kept on a part of it that was just replaced
+   jumped (to the top of the message) while the reader was scrolled up into it. */
+.md.streaming {
+  overflow-anchor: none;
+}
+
 /* Drawn at their real size (no content-visibility): WebKit does not keep the scroll
    position when a block above the view changes from an estimate to its real height,
    so scrolling up through a long chat jumped. The transcript mounts a page at a time. */
@@ -1886,6 +1893,70 @@
   background: var(--label);
   color: var(--bg);
   cursor: pointer;
+}
+
+/* A side chat's bar, above its message box (and above an ask bar) */
+.side-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 5px;
+  border-radius: 20px;
+  font: 500 13px/1.25 var(--font);
+}
+
+/* Whose side chat: the whole of it goes back to that chat. */
+.side-bar-parent {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--label-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-bar-parent:disabled {
+  cursor: default;
+}
+
+.side-bar-parent .icon {
+  flex: none;
+}
+
+.side-bar-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-bar-text strong {
+  color: var(--label);
+  font-weight: 600;
+}
+
+.side-bar-btn {
+  flex: none;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--fill-2);
+  color: var(--label);
+  font: 600 13px/1.2 var(--font);
+  cursor: pointer;
+}
+
+.side-bar-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 /* Sticky ask bar */

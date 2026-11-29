@@ -150,6 +150,12 @@ public struct AgentInfo: Codable, Hashable, Sendable, Identifiable {
   public var commands: [SlashCommand]?
 }
 
+/// Tokens in the model's context and the size of its window (`SessionInfo.context`).
+public struct ContextUse: Codable, Hashable, Sendable {
+  public var tokens: Double
+  public var window: Double
+}
+
 public struct SessionInfo: Codable, Hashable, Sendable, Identifiable {
   public var id: String
   public var kind: SessionKind
@@ -174,6 +180,8 @@ public struct SessionInfo: Codable, Hashable, Sendable, Identifiable {
   public var archived: Bool?
   /// Followed from another app (Cursor's) and not opened on a phone yet.
   public var unopened: Bool?
+  /// How full the model's context is now (kept up to date during a turn where the agent reports it).
+  public var context: ContextUse?
 
   public var isArchived: Bool { archived == true }
   public var isUnread: Bool { unread == true }

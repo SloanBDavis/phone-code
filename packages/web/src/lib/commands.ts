@@ -37,7 +37,11 @@ export function sessionCommands(sessionId: string, refresh = false): Signal<Slas
   return entry.list;
 }
 
-const ORDER: Array<NonNullable<SlashCommand['source']> | 'other'> = [
+/** A command in the palette: the agent's, or one wandr runs itself (`source: 'wandr'`, e.g. /btw). */
+export type PaletteCommand = Omit<SlashCommand, 'source'> & { source?: SlashCommand['source'] | 'wandr' };
+
+const ORDER: Array<NonNullable<PaletteCommand['source']> | 'other'> = [
+  'wandr',
   'project',
   'user',
   'plugin',
@@ -47,6 +51,7 @@ const ORDER: Array<NonNullable<SlashCommand['source']> | 'other'> = [
 ];
 
 export const SOURCE_LABEL: Record<(typeof ORDER)[number], string> = {
+  wandr: 'wandr',
   project: 'This project',
   user: 'Yours',
   plugin: 'Plugins',
@@ -57,9 +62,9 @@ export const SOURCE_LABEL: Record<(typeof ORDER)[number], string> = {
 
 /** Commands matching what was typed after the slash, grouped by where they come from. */
 export function groupCommands(
-  list: SlashCommand[],
+  list: PaletteCommand[],
   typed: string,
-): Array<{ source: (typeof ORDER)[number]; items: SlashCommand[] }> {
+): Array<{ source: (typeof ORDER)[number]; items: PaletteCommand[] }> {
   const q = typed.toLowerCase();
   const hits = list
     .filter((c) => !q || c.name.toLowerCase().includes(q))

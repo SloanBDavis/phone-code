@@ -281,7 +281,8 @@ export class Connection implements Subscriber {
       case 'session.delete':
         this.rpc(msg.id, async () => {
           if (!(await manager.delete(msg.sessionId))) throw new RpcError('session not found');
-          this.subs.delete(msg.sessionId);
+          // Its side chats went with it.
+          for (const id of this.subs) if (manager.get(id) === undefined) this.subs.delete(id);
           return undefined;
         });
         return;

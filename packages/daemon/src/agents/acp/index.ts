@@ -32,7 +32,9 @@
  *   to log in on the computer. wandr does not call `authenticate` for
  *   browser logins (that would open a browser on an unattended computer); it
  *   does try once an API-key method when an *_API_KEY variable is set.
- * - Messages sent while a turn runs are queued and sent as the next prompt.
+ * - Messages sent while a turn runs are queued and sent as the next prompt, except
+ *   that an agent which takes a prompt at any time (`promptsAnytime`: Antigravity)
+ *   gets each one at once (handOver).
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -628,6 +630,7 @@ class AcpSession implements AgentSession {
           if (this.replay === 'none') {
             this.mainIdle = true;
             this.markBackgroundCommands();
+            this.handOver();
           }
         }
         this.appendText(kind === 'agent_message_chunk' ? 'text' : 'thinking', text, str(u.messageId));
@@ -682,8 +685,12 @@ class AcpSession implements AgentSession {
         if (amount !== undefined && str(cost.currency) === 'USD') this.costNow = amount;
         const used = num(u.used);
         const size = num(u.size);
-        if (used !== undefined && used > 0)
+        if (used !== undefined && used > 0) {
           this.context = { tokens: used, ...(size !== undefined && size > 0 ? { window: size } : {}) };
+          // Shown as it changes: a turn can run for long (or, waking itself, for good).
+          if (this.replay === 'none' && this.context.window !== undefined)
+            this.events.meta({ context: { tokens: used, window: this.context.window } });
+        }
         return;
       }
       case 'notice': {
@@ -1393,6 +1400,8 @@ class AcpSession implements AgentSession {
   ): Promise<void> {
     this.beginTurn();
     if (started) {
+      // The next message, if one waits, can follow it at once.
+      this.handOver();
       await this.awaitPrompt(started.res, started.rpcId);
       return;
     }
@@ -1427,6 +1436,7 @@ class AcpSession implements AgentSession {
         rpcId = id;
       },
     );
+    this.handOver();
     await this.awaitPrompt(res, rpcId);
   }
 
@@ -1497,25 +1507,20 @@ class AcpSession implements AgentSession {
   }
 
   /**
-   * Antigravity keeps a turn open while sub-agents or commands it started run in the
-   * background (a dev server: for good), long after the agent said its piece, and ends it
-   * when the next prompt comes in. So a message sent then goes out at once instead of waiting in
-   * the queue for a turn that would only end when the sub-agents do. Only when the agent
-   * itself is done: it spoke last and has no call of its own open.
+   * Send the next queued message while a turn runs, which ends that turn. An agent that
+   * takes a prompt at any time (`promptsAnytime`: Antigravity) gets it at once: it keeps
+   * a turn open while sub-agents or commands it started run in the background (a dev
+   * server, or its own wait before it wakes itself: for good), and a message held until
+   * then would never go out. Any other agent only when it is done with its own part and
+   * just waits on such background work: it spoke last and has no call of its own open.
+   * Tried when a message is queued, when a turn begins and when the agent speaks.
    */
   private handOver(): void {
     const next = this.queue[0];
     const sessionId = this.sessionId;
-    if (!this.prompting || !this.mainIdle || next === undefined || next.started !== undefined) return;
+    if (!this.prompting || next === undefined || next.started !== undefined) return;
     if (sessionId === undefined || !this.proc || this.cancelRequested) return;
-    const working =
-      [...this.subagents.values()].some((s) => !s.done) ||
-      [...this.backgroundCommands.keys()].some((id) => isOpen(this.tools.get(id)));
-    if (!working) return;
-    for (const [id, t] of this.tools) {
-      if (!isOpen(t) || this.backgroundCommands.has(id)) continue;
-      if (![...this.subagents.values()].some((s) => s.calls.has(id))) return;
-    }
+    if (this.cfg.promptsAnytime !== true && !this.waitsOnBackground()) return;
     let rpcId = 0;
     const res = this.call(
       'session/prompt',
@@ -1530,12 +1535,37 @@ class AcpSession implements AgentSession {
     next.started = { res, rpcId };
   }
 
+  /** The agent spoke last, has no call of its own open, and sub-agents or background commands still run. */
+  private waitsOnBackground(): boolean {
+    if (!this.mainIdle) return false;
+    const working =
+      [...this.subagents.values()].some((s) => !s.done) ||
+      [...this.backgroundCommands.keys()].some((id) => isOpen(this.tools.get(id)));
+    if (!working) return false;
+    for (const [id, t] of this.tools) {
+      if (!isOpen(t) || this.backgroundCommands.has(id)) continue;
+      if (![...this.subagents.values()].some((s) => s.calls.has(id))) return false;
+    }
+    return true;
+  }
+
   async interrupt(): Promise<void> {
     if (!this.prompting || !this.sessionId || !this.proc) {
       // No prompt is running, but the agent may still ask (e.g. after its turn ended).
       this.cancelAllPending();
       return;
     }
+    // Stop means stop: messages still waiting here are not sent after it (else each one
+    // would start the agent again, and Stop would take a press per message).
+    const unsent = this.queue.filter((q) => q.started === undefined).length;
+    this.queue.length = 0;
+    if (unsent > 0)
+      this.notice(
+        'info',
+        unsent === 1
+          ? 'Stopped. The message waiting to go out was not sent.'
+          : `Stopped. The ${unsent} messages waiting to go out were not sent.`,
+      );
     this.cancelRequested = true;
     this.notify('session/cancel', { sessionId: this.sessionId });
     this.cancelAllPending();

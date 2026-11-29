@@ -184,6 +184,8 @@ class ClaudeSession implements AgentSession {
   private lastCostTotal = 0;
   /** Tokens in the context as of the main thread's last model call. */
   private contextTokens: number | undefined;
+  /** The model's context window, from the last turn's result (shown with `contextTokens` during a turn). */
+  private contextWindow: number | undefined;
   private turnStartedAt = 0;
   private noticeSeq = 0;
   private lastRateLimit = '';
@@ -256,6 +258,8 @@ class ClaudeSession implements AgentSession {
     else {
       // Fix the session id up front so it can be persisted before the first turn.
       this.sessionId ??= randomUUID();
+      // A fork reads the original's file as it is now and writes nothing until its first message.
+      if (this.opts.forkFrom) args.push('--resume', this.opts.forkFrom, '--fork-session');
       args.push('--session-id', this.sessionId);
     }
     const bin = claudeBin(this.opts.env ?? process.env);
@@ -481,6 +485,8 @@ class ClaudeSession implements AgentSession {
             (num(u.cache_read_input_tokens) ?? 0) +
             (num(u.cache_creation_input_tokens) ?? 0) +
             (num(u.output_tokens) ?? 0);
+          if (this.contextWindow)
+            this.events.meta({ context: { tokens: this.contextTokens, window: this.contextWindow } });
         }
         this.mapper.onAssistant(msg);
         if (str(msg.error)) this.onAssistantError(msg);
@@ -660,6 +666,7 @@ class ClaudeSession implements AgentSession {
       .map((m) => num(rec(m).contextWindow) ?? 0)
       .filter((w) => w > 0);
     const contextWindow = windows.length > 0 ? Math.max(...windows) : undefined;
+    if (contextWindow) this.contextWindow = contextWindow;
     const errors = arr(msg.errors).map((e) => String(e));
     const error =
       outcome === 'error'
@@ -1073,6 +1080,7 @@ export function createClaudeAdapter(): AgentAdapter {
     name: 'Claude Code',
     shortName: 'Claude',
     monogram: 'CC',
+    canFork: true,
     history: { list: () => listClaudeFiles(), extract: extractClaude },
     async detect() {
       const bin = claudeBin();
