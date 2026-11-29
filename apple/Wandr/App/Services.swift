@@ -77,32 +77,50 @@ enum CredentialStore {
 
 #if os(macOS)
   /// The app was called PhoneCode before 0.6.0, with the bundle id
-  /// `<prefix>.phonecode`. Once, at launch: its settings and saved token come
-  /// over to `<prefix>.wandr`, and the old ones are removed.
+  /// `<prefix>.phonecode`. Once, at launch, before anything reads them: its
+  /// settings, saved token and web view data (the page's own settings, like
+  /// the theme and the tiles) come over to `<prefix>.wandr`, and what is left
+  /// under the old id is removed (macOS keeps an empty settings file for it).
   enum LegacyMigration {
     static func run() {
       guard let id = Bundle.main.bundleIdentifier, id.hasSuffix(".wandr") else { return }
       let old = String(id.dropLast("wandr".count)) + "phonecode"
+      let fm = FileManager.default
+      let library = fm.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+
       let defaults = UserDefaults.standard
       if let previous = defaults.persistentDomain(forName: old) {
-        if (defaults.persistentDomain(forName: id) ?? [:]).isEmpty {
+        if (defaults.persistentDomain(forName: id) ?? [:]).isEmpty, !previous.isEmpty {
           defaults.setPersistentDomain(previous, forName: id)
         }
         defaults.removePersistentDomain(forName: old)
         // Another app's domain: write the removal out now, or it stays in cfprefsd.
         CFPreferencesAppSynchronize(old as CFString)
       }
-      let fm = FileManager.default
-      let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      let oldDir = support.appendingPathComponent(old, isDirectory: true)
-      guard fm.fileExists(atPath: oldDir.path) else { return }
-      let oldFile = oldDir.appendingPathComponent("credentials.json")
-      if !fm.fileExists(atPath: CredentialStore.fileURL.path), let data = try? Data(contentsOf: oldFile),
-        let c = try? JSONDecoder().decode(HostCredentials.self, from: data)
-      {
-        CredentialStore.save(c)
+
+      let oldSupport = library.appendingPathComponent("Application Support/\(old)", isDirectory: true)
+      if fm.fileExists(atPath: oldSupport.path) {
+        if !fm.fileExists(atPath: CredentialStore.fileURL.path),
+          let data = try? Data(contentsOf: oldSupport.appendingPathComponent("credentials.json")),
+          let c = try? JSONDecoder().decode(HostCredentials.self, from: data)
+        {
+          CredentialStore.save(c)
+        }
+        try? fm.removeItem(at: oldSupport)
       }
-      try? fm.removeItem(at: oldDir)
+
+      // Moved when this app has none of its own yet; otherwise the old copy goes.
+      for (folder, suffix) in [("WebKit", ""), ("HTTPStorages", ""), ("HTTPStorages", ".binarycookies")] {
+        let from = library.appendingPathComponent("\(folder)/\(old)\(suffix)")
+        guard fm.fileExists(atPath: from.path) else { continue }
+        let to = library.appendingPathComponent("\(folder)/\(id)\(suffix)")
+        if fm.fileExists(atPath: to.path) {
+          try? fm.removeItem(at: from)
+        } else {
+          try? fm.moveItem(at: from, to: to)
+        }
+      }
+      try? fm.removeItem(at: library.appendingPathComponent("Caches/\(old)"))
     }
   }
 #endif
