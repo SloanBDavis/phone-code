@@ -75,7 +75,7 @@ export function installKind(): InstallKind {
 }
 
 const HOW: Record<Exclude<InstallKind['kind'], 'standalone'>, string> = {
-  app: 'This wandr is inside the Mac app: update the app (Wandr > Check for Updates).',
+  app: "This wandr is the Mac app's own: update the app (Wandr > Check for Updates) and the command updates with it.",
   npm: 'This wandr was installed with npm: run `npm install -g wandr@latest`.',
   source: 'This wandr runs from source: `git pull` updates it.',
 };

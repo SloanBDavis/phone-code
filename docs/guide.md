@@ -26,15 +26,17 @@ The install script picks the binary for your OS and CPU, checks it against the r
 
 On a Mac that can run the Mac app (Apple silicon, macOS 26 or newer) the script asks whether to install the command, the app or both. To skip the question, add `-s -- --cli`, `-s -- --app` or `-s -- --all` after `sh`. Anywhere else, and when there is no terminal to ask on, it installs the command.
 
+On a Mac with the app, the `wandr` command is the app's own `wandr` (`~/.local/bin/wandr` is a link into `Wandr.app`), not a second copy: there is one wandr, and updating the app updates the command.
+
 ### Updates
 
-`wandr update` installs the latest release over the `wandr` you are running, with the same script. When you start `wandr` at a terminal it looks for a newer release (at most once every 12 hours, by asking github.com where its latest release is) and offers to install it; say no and it only mentions it from then on. `WANDR_NO_UPDATE_CHECK=1` turns the check off. A `wandr` installed with npm, built from source or inside the Mac app is not replaced this way; it tells you how to update instead. The Mac app updates itself from **Wandr > Check for Updates…**.
+`wandr update` installs the latest release over the `wandr` you are running, with the same script. When you start `wandr` at a terminal it looks for a newer release (at most once every 12 hours, by asking github.com where its latest release is) and offers to install it; say no and it only mentions it from then on. `WANDR_NO_UPDATE_CHECK=1` turns the check off. A `wandr` installed with npm or built from source is not replaced this way; it tells you how to update instead. The Mac app updates itself from **Wandr > Check for Updates…**, and with it the `wandr` command, which is the app's own.
 
 ### Updating from phone-code
 
 wandr was called phone-code before 0.6.0. Update the way you always did (`phonecode update`, or **PhoneCode > Check for Updates…** in the Mac app) and the rest happens on its own:
 
-- `phonecode` becomes `wandr`. The old `phonecode` command stays as a stand-in that runs `wandr`, so you can delete it when you like.
+- `phonecode` becomes `wandr` (on a Mac with the app, a link to the app's own `wandr`). The old `phonecode` command stays as a stand-in that runs `wandr`, so you can delete it when you like.
 - The Mac app becomes Wandr.app, and PhoneCode.app is removed. It keeps its settings.
 - The first `wandr` to run moves `~/.phonecode` to `~/.wandr`, so your paired devices, chats and notifications carry on. If Cursor is connected, its hooks move over too. If phone-code is still running, `wandr` asks you to stop it first.
 - The iPhone app is a new app now (its bundle ID ends in `.wandr`). Build it from Xcode, pair it once, and delete the old one from your home screen.

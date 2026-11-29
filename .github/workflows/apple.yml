@@ -134,6 +134,34 @@ jobs:
             sh install.sh --app
           test -f "$RUNNER_TEMP/update-ready"
           "$RUNNER_TEMP/Applications/Wandr.app/Contents/Helpers/wandr" --version
+      # Updating from PhoneCode.app (before 0.6.0) with an old `phonecode` command:
+      # PHONECODE_* names; PhoneCode.app gives way to Wandr.app; the command becomes
+      # a link to the app's own wandr (one copy, updated with the app) and
+      # `phonecode` a stand-in that runs it.
+      - name: Update from PhoneCode.app and phonecode (the old names)
+        run: |
+          apps="$RUNNER_TEMP/OldApplications"
+          bin="$RUNNER_TEMP/old-bin"
+          mkdir -p "$apps/PhoneCode.app/Contents" "$bin"
+          printf '#!/bin/sh\necho 0.5.4\n' >"$bin/phonecode"
+          chmod 755 "$bin/phonecode"
+          PHONECODE_BASE_URL="file://$PWD/release-app" PHONECODE_APP_DIR="$apps" PHONECODE_INSTALL="$bin" \
+            PHONECODE_WAIT_PID=999999 PHONECODE_READY_FILE="$RUNNER_TEMP/old-ready" PHONECODE_QUIET=1 sh install.sh --app
+          test -f "$RUNNER_TEMP/old-ready"
+          test -d "$apps/Wandr.app"
+          test ! -e "$apps/PhoneCode.app"
+          test "$(readlink "$bin/wandr")" = "$apps/Wandr.app/Contents/Helpers/wandr"
+          want="$("$apps/Wandr.app/Contents/Helpers/wandr" --version)"
+          test "$("$bin/wandr" --version)" = "$want"
+          test "$("$bin/phonecode" --version 2>/dev/null)" = "$want"
+      # --all, and --cli on a Mac that has the app: the command is the app's own.
+      - name: The command is the app's own wandr
+        run: |
+          WANDR_BASE_URL="file://$PWD/release-app" WANDR_APP_DIR="$RUNNER_TEMP/AllApps" WANDR_INSTALL="$RUNNER_TEMP/all-bin" sh install.sh --all
+          test "$(readlink "$RUNNER_TEMP/all-bin/wandr")" = "$RUNNER_TEMP/AllApps/Wandr.app/Contents/Helpers/wandr"
+          WANDR_APP_DIR="$RUNNER_TEMP/AllApps" WANDR_INSTALL="$RUNNER_TEMP/cli-bin" sh install.sh --cli
+          test "$(readlink "$RUNNER_TEMP/cli-bin/wandr")" = "$RUNNER_TEMP/AllApps/Wandr.app/Contents/Helpers/wandr"
+          "$RUNNER_TEMP/cli-bin/wandr" --version
       - if: always()
         uses: actions/upload-artifact@v4
         with:

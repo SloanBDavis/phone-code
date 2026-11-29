@@ -98,8 +98,8 @@ Not sure which applies, or something is not working? Run `wandr setup`. It check
 
 ## Updates
 
-- **The Mac app** tells you when a new version is out, or choose **Wandr > Check for Updates…**. It downloads it and reopens.
-- **The command:** `wandr update`. When a newer version is out, `wandr` also offers it when it starts.
+- **The Mac app** tells you when a new version is out, or choose **Wandr > Check for Updates…**. It downloads it and reopens. On a Mac with the app, the `wandr` command is the app's own, so it updates too.
+- **The command on its own** (Linux, or a Mac without the app): `wandr update`. When a newer version is out, `wandr` also offers it when it starts.
 
 wandr was called phone-code before 0.6.0. Updating from phone-code moves everything over by itself; see [Updating from phone-code](docs/guide.md#updating-from-phone-code).
 

@@ -8,7 +8,7 @@
 # Without the question:
 #   ... | sh -s -- --cli     the wandr command only
 #   ... | sh -s -- --app     the Mac app only (it has its own wandr inside)
-#   ... | sh -s -- --all     both
+#   ... | sh -s -- --all     both (the command is then the app's own wandr)
 #
 # Environment:
 #   WANDR_INSTALL   where the command goes (default: ~/.local/bin)
@@ -159,7 +159,55 @@ download() {
 
 # ---------------------------------------------------------------- the command
 
+# The command was called phonecode before 0.6.0. It becomes a stand-in that
+# runs wandr: `phonecode` updating itself at startup restarts by that path.
+phonecode_stand_in() {
+  if [ -f "$INSTALL_DIR/phonecode" ] || [ -L "$INSTALL_DIR/phonecode" ]; then
+    printf '#!/bin/sh\necho "phonecode is now called wandr: run wandr from now on. (You can delete %s.)" >&2\nexec "%s" "$@"\n' \
+      "$INSTALL_DIR/phonecode" "$INSTALL_DIR/wandr" >"$INSTALL_DIR/.phonecode.new"
+    chmod 755 "$INSTALL_DIR/.phonecode.new"
+    mv -f "$INSTALL_DIR/.phonecode.new" "$INSTALL_DIR/phonecode"
+    say "phonecode is now called wandr: run wandr from now on."
+  fi
+}
+
+# On a Mac with the app, the wandr command is the app's own wandr (a link to
+# it): one copy, so updating the app updates the command too.
+link_cli() {
+  helper="$app_dir/Wandr.app/Contents/Helpers/wandr"
+  [ -x "$helper" ] || die "$helper is missing"
+  mkdir -p "$INSTALL_DIR"
+  rm -f "$INSTALL_DIR/.wandr.new"
+  ln -s "$helper" "$INSTALL_DIR/.wandr.new"
+  mv -f "$INSTALL_DIR/.wandr.new" "$INSTALL_DIR/wandr"
+  say "$INSTALL_DIR/wandr is the app's own wandr now: updating the app updates it too."
+  linked=1
+  phonecode_stand_in
+}
+
+# The app's folder, as install_app picks it.
+pick_app_dir() {
+  if [ -n "${WANDR_APP_DIR:-}" ]; then
+    app_dir="$WANDR_APP_DIR"
+  elif [ -w /Applications ]; then
+    app_dir=/Applications
+  else
+    app_dir="$HOME/Applications"
+  fi
+}
+
+
 install_cli() {
+  # The app is here already: the command is its wandr, not a second copy.
+  if [ "$os" = darwin ]; then
+    for d in "${WANDR_APP_DIR:-}" /Applications "$HOME/Applications"; do
+      if [ -n "$d" ] && [ -x "$d/Wandr.app/Contents/Helpers/wandr" ]; then
+        app_dir="$d"
+        link_cli
+        return
+      fi
+    done
+  fi
   if [ "$os" = linux ] && [ -e /etc/alpine-release ]; then
     die "Alpine/musl is not supported by the prebuilt binaries (they need glibc); build from source instead"
   fi
@@ -181,27 +229,13 @@ install_cli() {
   [ -n "$installed" ] || die "installed $INSTALL_DIR/wandr but it does not run on this machine"
   say "Installed wandr $installed to $INSTALL_DIR/wandr"
 
-  # The command was called phonecode before 0.6.0. It becomes a stand-in that
-  # runs wandr: `phonecode` updating itself at startup restarts by that path.
-  if [ -f "$INSTALL_DIR/phonecode" ] || [ -L "$INSTALL_DIR/phonecode" ]; then
-    printf '#!/bin/sh\necho "phonecode is now called wandr: run wandr from now on. (You can delete %s.)" >&2\nexec "%s" "$@"\n' \
-      "$INSTALL_DIR/phonecode" "$INSTALL_DIR/wandr" >"$INSTALL_DIR/.phonecode.new"
-    chmod 755 "$INSTALL_DIR/.phonecode.new"
-    mv -f "$INSTALL_DIR/.phonecode.new" "$INSTALL_DIR/phonecode"
-    say "phonecode is now called wandr: run wandr from now on."
-  fi
+  phonecode_stand_in
 }
 
 # ---------------------------------------------------------------- the Mac app
 
 install_app() {
-  if [ -n "${WANDR_APP_DIR:-}" ]; then
-    app_dir="$WANDR_APP_DIR"
-  elif [ -w /Applications ]; then
-    app_dir=/Applications
-  else
-    app_dir="$HOME/Applications"
-  fi
+  pick_app_dir
 
   say "Downloading the wandr app ($VERSION)..."
   download "$APP_ASSET" "$APP_ASSET.sha256"
@@ -239,6 +273,11 @@ install_app() {
       say "Removed $app_dir/PhoneCode.app (wandr's old name)."
     fi
   fi
+
+  # The command too, when asked for or already here: the app's own wandr.
+  if [ "$want" = both ] || [ -e "$INSTALL_DIR/wandr" ] || [ -L "$INSTALL_DIR/wandr" ] || [ -e "$INSTALL_DIR/phonecode" ]; then
+    link_cli
+  fi
   if [ "${WANDR_OPEN_APP:-}" = 1 ]; then open "$app_dir/Wandr.app"; fi
 }
 
@@ -247,11 +286,7 @@ install_app() {
 case "$want" in
   cli) install_cli ;;
   app) install_app ;;
-  both)
-    install_cli
-    say ""
-    install_app
-    ;;
+  both) install_app ;;
 esac
 
 [ "${WANDR_QUIET:-}" = 1 ] && exit 0
@@ -274,7 +309,7 @@ if [ "$want" = app ] || [ "$want" = both ]; then
   say "     For a private https URL the phone can reach from anywhere, install Tailscale"
   say "     on both and enable HTTPS certificates (https://tailscale.com/kb/1153/enabling-https)."
   say ""
-  say "Update later from the app (Wandr > Check for Updates)$([ "$want" = both ] && printf ' and with: wandr update')."
+  say "Update later from the app (Wandr > Check for Updates)$([ "$want" = both ] && printf '; the wandr command is the app'"'"'s own, so it updates with it')."
 else
   say "  1. For a private https URL, install Tailscale and enable HTTPS certificates"
   say "     (https://tailscale.com/kb/1153/enabling-https). Without it wandr"
@@ -282,5 +317,9 @@ else
   say "  2. Run: wandr"
   say "  3. Scan the QR code with your phone's camera."
   say ""
-  say "Update later with: wandr update"
+  if [ -n "${linked:-}" ]; then
+    say "wandr is the Mac app's own, so it updates with the app (Wandr > Check for Updates)."
+  else
+    say "Update later with: wandr update"
+  fi
 fi
