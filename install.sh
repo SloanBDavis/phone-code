@@ -223,10 +223,13 @@ install_cli() {
   # Write next to the target and rename, so a running wandr is not clobbered mid-write.
   cp "$tmp/wandr-$target/wandr" "$INSTALL_DIR/.wandr.new"
   chmod 755 "$INSTALL_DIR/.wandr.new"
+  # Only one that runs here replaces the wandr that is there.
+  installed="$("$INSTALL_DIR/.wandr.new" --version 2>/dev/null || true)"
+  if [ -z "$installed" ]; then
+    rm -f "$INSTALL_DIR/.wandr.new"
+    die "the downloaded wandr does not run on this machine; nothing was changed"
+  fi
   mv -f "$INSTALL_DIR/.wandr.new" "$INSTALL_DIR/wandr"
-
-  installed="$("$INSTALL_DIR/wandr" --version 2>/dev/null || true)"
-  [ -n "$installed" ] || die "installed $INSTALL_DIR/wandr but it does not run on this machine"
   say "Installed wandr $installed to $INSTALL_DIR/wandr"
 
   phonecode_stand_in
@@ -255,13 +258,21 @@ install_app() {
     done
   fi
   mkdir -p "$app_dir"
+  # The app that is there steps aside, and comes back if the new one cannot be put in its place.
+  old="$app_dir/.Wandr.app.old"
+  rm -rf "$old"
   if [ -d "$app_dir/Wandr.app" ]; then
     if [ -z "${WANDR_WAIT_PID:-}" ] && pgrep -x Wandr >/dev/null 2>&1; then
       die "Wandr is running: quit it and run this again (or update from the app: Wandr > Check for Updates)"
     fi
-    rm -rf "$app_dir/Wandr.app"
+    mv "$app_dir/Wandr.app" "$old"
   fi
-  mv "$tmp/app/Wandr.app" "$app_dir/Wandr.app"
+  if ! mv "$tmp/app/Wandr.app" "$app_dir/Wandr.app"; then
+    rm -rf "$app_dir/Wandr.app"
+    if [ -d "$old" ]; then mv "$old" "$app_dir/Wandr.app"; fi
+    die "could not install $app_dir/Wandr.app; nothing was changed"
+  fi
+  rm -rf "$old"
   say "Installed $app_dir/Wandr.app"
 
   # The app was called PhoneCode before 0.6.0. Updating from it, it has quit by now.

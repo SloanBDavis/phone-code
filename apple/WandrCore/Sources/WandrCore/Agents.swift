@@ -3,8 +3,13 @@ import Foundation
 /// Harness helpers shared by the composer pickers and the chat header (ported
 /// from packages/web/src/lib/agents.ts and lib/harness.ts).
 public enum Agents {
+  /// Names for daemons that send no `agentCatalog` (or no `shortName` in it).
   static let nativeNames = ["claude": "Claude Code", "codex": "Codex"]
   static let shortNames = ["claude": "Claude", "codex": "Codex"]
+  /// For daemons that send no `monogram`, and Cursor's app (not in the catalog).
+  static let monograms = [
+    "claude": "CC", "codex": "Cx", "gemini": "Ge", "opencode": "Oc", "copilot": "Co", "cursor": "Cu", "cursor-app": "Cu",
+  ]
   /// Cursor's desktop app, followed through its hooks (its chats start in Cursor).
   public static let cursorApp = "cursor-app"
 
@@ -33,7 +38,18 @@ public enum Agents {
 
   /// "Claude", "Codex", else the display name.
   public static func shortLabel(_ s: SessionInfo, _ h: HostInfo?) -> String {
-    shortNames[s.agent ?? "claude"] ?? label(s, h)
+    let id = s.agent ?? "claude"
+    return find(h, id)?.shortName ?? shortNames[id] ?? label(s, h)
+  }
+
+  /// Two letters for an agent's glyph: its own ("CC", "Cx"), or the id's first two, capitalized.
+  public static func monogram(_ id: String, _ h: HostInfo?) -> String {
+    find(h, id)?.monogram ?? monograms[id] ?? String(id.prefix(2)).capitalized
+  }
+
+  /// A chat a side chat can start from: an agent's chat that wandr runs.
+  public static func canSideChat(_ s: SessionInfo) -> Bool {
+    s.kind == .agent && s.agent != cursorApp
   }
 
   public static func modelOptions(models: [String]?, options: [ModelOption]?) -> [ModelOption] {

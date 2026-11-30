@@ -21,7 +21,7 @@ bun install
 | `packages/daemon`   | The `wandr` CLI and daemon (Bun). `src/cli.ts` is the entry point. Agents: `src/agents/README.md`. |
 | `packages/web`      | The phone app (Preact, Vite). `TESTIDS.md` lists the `data-testid` hooks the e2e suite relies on.  |
 | `packages/protocol` | WebSocket protocol types shared by both.                                                           |
-| `e2e`               | Playwright suite against the real daemon, with fake `claude` / `codex` binaries in `e2e/fakes`.    |
+| `e2e`               | Playwright suite against the real daemon, with scripted fake agents in `e2e/fakes`.                |
 | `formal`            | TLA+ specs, checked by `formal/check.sh`.                                                          |
 | `scripts`           | Release build, npm launcher, screenshots, protocol doc generator, binary smoke test.               |
 | `docs`              | Protocol reference and README screenshots.                                                         |

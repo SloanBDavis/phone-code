@@ -9,10 +9,17 @@
 //   no-magicdns      Running, MagicDNS off
 //   no-https         Running, MagicDNS on, no CertDomains
 //   serve-disabled   ready, but `serve` prints the "Serve is not enabled" link and waits
+// FAKE_TAILSCALE_STATE_FILE names a file to read the state from instead, on every call, so a
+// test can change it while the daemon runs; `serve` leaves its pid in <file>.serve-pid, to be killed.
 // The shapes follow `tailscale status --json` and `tailscale serve` as documented; the real CLI
 // was not available when this was written.
 /* oxlint-disable no-await-in-loop */
-const state = process.env.FAKE_TAILSCALE_STATE ?? 'ready';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const stateFile = process.env.FAKE_TAILSCALE_STATE_FILE;
+const state = stateFile
+  ? readFileSync(stateFile, 'utf8').trim()
+  : (process.env.FAKE_TAILSCALE_STATE ?? 'ready');
 const [cmd, ...rest] = process.argv.slice(2);
 const DNS = 'box.tail-e2e.ts.net';
 
@@ -48,6 +55,7 @@ if (cmd === 'status') {
     process.exit(0);
   }
 } else if (cmd === 'serve') {
+  if (stateFile) writeFileSync(`${stateFile}.serve-pid`, String(process.pid));
   if (state === 'serve-disabled') {
     process.stdout.write(
       'Serve is not enabled on your tailnet.\nTo enable, visit:\n\n         https://login.tailscale.com/f/serve?node=nFAKE\n\n',

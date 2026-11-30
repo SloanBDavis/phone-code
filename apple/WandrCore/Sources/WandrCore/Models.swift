@@ -139,6 +139,10 @@ public struct SlashCommand: Codable, Hashable, Sendable, Identifiable {
 public struct AgentInfo: Codable, Hashable, Sendable, Identifiable {
   public var id: String
   public var name: String
+  /// The name where space is short ("Claude"); nil: `name`.
+  public var shortName: String?
+  /// Two letters for its glyph ("CC"); nil: the id's first two.
+  public var monogram: String?
   public var impl: AgentImpl
   public var available: Bool
   public var version: String?
@@ -182,10 +186,29 @@ public struct SessionInfo: Codable, Hashable, Sendable, Identifiable {
   public var unopened: Bool?
   /// How full the model's context is now (kept up to date during a turn where the agent reports it).
   public var context: ContextUse?
+  /// A side chat: the chat it was forked from (`CreateSessionParams.forkOf`).
+  public var parentId: String?
+  /// Messages sent while the agent could not take one, oldest first; nil when there are none.
+  public var queued: [QueuedMessage]?
 
   public var isArchived: Bool { archived == true }
   public var isUnread: Bool { unread == true }
   public var isTerminal: Bool { kind == .terminal }
+}
+
+/// A message that waits for the agent (`SessionInfo.queued`). It is not in the transcript yet.
+public struct QueuedMessage: Codable, Hashable, Sendable, Identifiable {
+  /// A file sent with it: what it is, not its bytes.
+  public struct File: Codable, Hashable, Sendable {
+    public var mediaType: String
+    public var name: String?
+  }
+
+  /// The id its UserItem gets when it goes out (what `chat.send` returned).
+  public var id: String
+  public var text: String
+  public var images: [ImageRef]?
+  public var files: [File]?
 }
 
 public struct ConnectionInfo: Codable, Hashable, Sendable {
@@ -651,13 +674,15 @@ public struct CreateSessionParams: Codable, Hashable, Sendable {
   public var effort: String?
   public var permissionMode: PermissionMode?
   public var resumeId: String?
+  /// Start a side chat: a fork of this agent session, which gives it its agent and folder.
+  public var forkOf: String?
   public var cols: Int?
   public var rows: Int?
   public var command: String?
   public init(
     kind: SessionKind, agent: String? = nil, cwd: String? = nil, title: String? = nil, model: String? = nil,
-    effort: String? = nil, permissionMode: PermissionMode? = nil, resumeId: String? = nil, cols: Int? = nil,
-    rows: Int? = nil, command: String? = nil
+    effort: String? = nil, permissionMode: PermissionMode? = nil, resumeId: String? = nil, forkOf: String? = nil,
+    cols: Int? = nil, rows: Int? = nil, command: String? = nil
   ) {
     self.kind = kind
     self.agent = agent
@@ -667,6 +692,7 @@ public struct CreateSessionParams: Codable, Hashable, Sendable {
     self.effort = effort
     self.permissionMode = permissionMode
     self.resumeId = resumeId
+    self.forkOf = forkOf
     self.cols = cols
     self.rows = rows
     self.command = command

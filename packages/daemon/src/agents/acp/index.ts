@@ -32,9 +32,13 @@
  *   to log in on the computer. wandr does not call `authenticate` for
  *   browser logins (that would open a browser on an unattended computer); it
  *   does try once an API-key method when an *_API_KEY variable is set.
- * - Messages sent while a turn runs are queued and sent as the next prompt, except
- *   that an agent which takes a prompt at any time (`promptsAnytime`: Antigravity)
- *   gets each one at once (handOver).
+ * - Reopening a chat's conversation: it is replaced by a new one only when the
+ *   agent says it is gone (-32002, resource not found). Any other failure is a
+ *   failed start that leaves the chat on its conversation: a new one in its place
+ *   would orphan the old one, and the next message tries to reopen it.
+ * - A message sent while a turn runs waits in the core's queue until the turn ends,
+ *   or until the agent can take a prompt in the middle of it (acceptsMessage): that
+ *   prompt goes out at once and ends the turn that runs.
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -101,6 +105,17 @@ import { childEnv, runQuick, spawnAgent, type SpawnedAgent } from '../shared/pro
 
 export const ACP_PROTOCOL_VERSION = 1;
 const AUTH_REQUIRED = -32000;
+/** ACP's "resource not found": what `session/load` answers for a session the agent no longer has. */
+const SESSION_NOT_FOUND = -32002;
+
+/**
+ * The agent says it no longer has the conversation: with ACP's code (Antigravity), or in
+ * words under a generic one (OpenCode answers -32603 "Session not found"). Anything else
+ * (a load that timed out, an error reading it) may work next time.
+ */
+function conversationGone(e: unknown): boolean {
+  return e instanceof AcpRpcError && (e.code === SESSION_NOT_FOUND || /\bnot found\b/i.test(e.message));
+}
 const REQUEST_CANCELLED = -32800;
 const MAX_MODELS = 100;
 const CANCEL_GRACE_MS = 15_000;
@@ -122,6 +137,12 @@ interface Pending {
   toolCallId: string;
   options: Rec[];
   item: PermissionItem;
+}
+
+/** A session/prompt that is out: its answer ends its turn. */
+interface Prompt {
+  res: Promise<unknown>;
+  rpcId: number;
 }
 
 /** One selector (modes or models) and how to change it. */
@@ -225,13 +246,10 @@ class AcpSession implements AgentSession {
   private replayUser: { item: UserItem; messageId: string | undefined } | undefined;
   private replayAgentSinceUser = false;
 
-  /** Prompts to send, in order; `started` when one went out before the turn ended (see handOver). */
-  private readonly queue: Array<{
-    text: string;
-    attachments: Attachment[] | undefined;
-    started?: { res: Promise<unknown>; rpcId: number };
-  }> = [];
+  /** A turn runs, or is about to (see run). */
   private prompting = false;
+  /** The prompt sent while a turn was open (see send): its turn begins when that one ends. */
+  private next: Prompt | undefined;
   /** The main agent spoke last, with no call of its own open: the turn is waiting on sub-agents. */
   private mainIdle = false;
   private turnSeq = 0;
@@ -319,6 +337,9 @@ class AcpSession implements AgentSession {
         this.notice('error', `Could not start ${this.cfg.name}: ${rpcErrorText(e)}`);
         this.status.crashed = true;
         this.status.emit();
+        // Nothing to talk to: the next message starts it afresh.
+        this.proc = undefined;
+        void proc.kill();
       }
       throw e;
     }
@@ -361,16 +382,18 @@ class AcpSession implements AgentSession {
           const res = await reopen(resumeId);
           if (res) return res;
         } catch (e) {
-          if (e instanceof AcpRpcError && e.code === AUTH_REQUIRED) throw e;
-          if (!this.proc) throw e;
+          // A new conversation only when the agent says the earlier one is gone. Any other
+          // failure is a failed start: the chat keeps its conversation, and the next message
+          // tries to reopen it (a new one would leave the agent with two).
+          if (!conversationGone(e)) throw e;
           this.notice(
             'warn',
-            `Could not reopen the earlier ${this.cfg.name} conversation (${rpcErrorText(e)}), so this is a new one: it does not remember earlier messages.`,
+            `${this.cfg.name} no longer has the earlier conversation, so this is a new one: it does not remember earlier messages.`,
           );
           return rec(await this.call('session/new', base, 60_000));
         }
       }
-      if (resumeId !== undefined && replay === 'history') {
+      if (resumeId !== undefined) {
         this.notice(
           'warn',
           `${this.cfg.name} cannot resume a session, so this is a new conversation: it does not remember earlier messages.`,
@@ -488,7 +511,7 @@ class AcpSession implements AgentSession {
     if (this.disposed) return;
     const wasActive = this.status.turnActive;
     this.finishOpenItems('error');
-    this.queue.length = 0;
+    this.next = undefined;
     this.clearCancelTimer();
     this.notice('error', text);
     if (wasActive) this.emitTurn('error', text);
@@ -500,8 +523,7 @@ class AcpSession implements AgentSession {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    this.queue.length = 0;
-    for (const bg of this.backgroundCommands.values()) clearInterval(bg.timer);
+    this.next = undefined;
     this.clearCancelTimer();
     if (this.prompting && this.sessionId) this.notify('session/cancel', { sessionId: this.sessionId });
     this.cancelAllPending();
@@ -630,7 +652,6 @@ class AcpSession implements AgentSession {
           if (this.replay === 'none') {
             this.mainIdle = true;
             this.markBackgroundCommands();
-            this.handOver();
           }
         }
         this.appendText(kind === 'agent_message_chunk' ? 'text' : 'thinking', text, str(u.messageId));
@@ -883,8 +904,6 @@ class AcpSession implements AgentSession {
           sub.done = true;
           this.renderTool(subId);
         }
-    const bg = this.backgroundCommands.get(id);
-    if (bg !== undefined && !isOpen(state)) clearInterval(bg.timer);
     this.renderTool(id);
     if (this.subagentOf(id) === undefined && !this.backgroundCommands.has(id)) this.mainIdle = false;
   }
@@ -910,7 +929,12 @@ class AcpSession implements AgentSession {
     const since = (this.toolTs.get(toolCallId) ?? Date.now()) - 2000;
     let busy = false;
     const read = async (): Promise<void> => {
-      if (busy || this.disposed) return;
+      // Over, however it ended (done, stopped with its turn, the session closed): nothing to follow.
+      if (this.disposed || !isOpen(this.tools.get(toolCallId))) {
+        clearInterval(bg.timer);
+        return;
+      }
+      if (busy) return;
       busy = true;
       try {
         bg.log ??= await this.findCommandLog(dirs, since);
@@ -1216,6 +1240,7 @@ class AcpSession implements AgentSession {
     return p;
   }
 
+  /** A `cancelled` answer to everything the agent still asks: the one answer it expects at any time. */
   private cancelAllPending(): void {
     for (const id of this.pending.keys()) {
       const p = this.settle(id, 'cancelled');
@@ -1313,8 +1338,8 @@ class AcpSession implements AgentSession {
   }
 
   private emitTurn(outcome: TurnItem['outcome'], error?: string, usage?: Rec): void {
-    // Handed over (see handOver), the sub-agents carry on into the next turn.
-    if (this.queue[0]?.started === undefined) this.finishSubagents(false);
+    // Ended for the next prompt (see send), the sub-agents carry on into its turn.
+    if (this.next === undefined) this.finishSubagents(false);
     const live = this.replay === 'none';
     const cost =
       live && this.costNow !== undefined && this.costAtTurnStart !== undefined
@@ -1375,15 +1400,18 @@ class AcpSession implements AgentSession {
     return blocks;
   }
 
-  private async pump(): Promise<void> {
-    if (this.prompting) return;
+  /** Turn after turn until no prompt is out: this message's, then that of each one sent meanwhile (see send). */
+  private async run(text: string, attachments: Attachment[] | undefined): Promise<void> {
     this.prompting = true;
     try {
-      while (this.queue.length > 0 && !this.disposed) {
-        const next = this.queue.shift();
-        if (!next) break;
-        // oxlint-disable-next-line no-await-in-loop -- prompts run one after another
-        await this.runPrompt(next.text, next.attachments, next.started);
+      this.beginTurn();
+      let prompt = await this.firstPrompt(text, attachments);
+      while (prompt !== undefined && !this.disposed) {
+        // oxlint-disable-next-line no-await-in-loop -- turns run one after another
+        await this.awaitPrompt(prompt);
+        prompt = this.next;
+        this.next = undefined;
+        if (prompt !== undefined) this.beginTurn();
       }
     } finally {
       this.prompting = false;
@@ -1393,29 +1421,23 @@ class AcpSession implements AgentSession {
     }
   }
 
-  private async runPrompt(
+  /** Sends a turn's prompt, starting the agent again if it is gone. Undefined: it could not (the turn ended as an error). */
+  private async firstPrompt(
     text: string,
     attachments: Attachment[] | undefined,
-    started?: { res: Promise<unknown>; rpcId: number },
-  ): Promise<void> {
-    this.beginTurn();
-    if (started) {
-      // The next message, if one waits, can follow it at once.
-      this.handOver();
-      await this.awaitPrompt(started.res, started.rpcId);
-      return;
-    }
-    if (!this.proc) this.ready = this.boot(this.sessionId, 'drop');
+  ): Promise<Prompt | undefined> {
+    if (!this.proc) this.ready = this.boot(this.sessionId ?? this.opts.resumeId, 'drop');
     try {
       await this.ready;
     } catch {
-      this.emitTurn('error', `${this.cfg.name} is not running`);
-      return;
+      // A process that died while starting has ended the turn already (see lost).
+      if (this.status.turnActive) this.emitTurn('error', `${this.cfg.name} is not running`);
+      return undefined;
     }
     if (!this.sessionId && this.proc) {
-      // Not logged in earlier (or session/new failed): try again now.
+      // Not logged in earlier: try again now.
       try {
-        await this.openSession(undefined, 'drop');
+        await this.openSession(this.opts.resumeId, 'drop');
       } catch (e) {
         this.notice('error', `Could not start a ${this.cfg.name} session: ${rpcErrorText(e)}`);
       }
@@ -1423,10 +1445,14 @@ class AcpSession implements AgentSession {
     const sessionId = this.sessionId;
     if (!sessionId) {
       this.emitTurn('error', this.needsAuth ? 'Not logged in' : `${this.cfg.name} has no session`);
-      return;
+      return undefined;
     }
     this.status.crashed = false;
     this.status.emit();
+    return this.prompt(sessionId, text, attachments);
+  }
+
+  private prompt(sessionId: string, text: string, attachments: Attachment[] | undefined): Prompt {
     let rpcId = 0;
     const res = this.call(
       'session/prompt',
@@ -1436,21 +1462,24 @@ class AcpSession implements AgentSession {
         rpcId = id;
       },
     );
-    this.handOver();
-    await this.awaitPrompt(res, rpcId);
+    // Awaited when its turn begins, which may be later (see send).
+    res.catch(() => undefined);
+    return { res, rpcId };
   }
 
   /** The rest of a turn: its session/prompt answered, then the turn's end reported. */
-  private async awaitPrompt(pending: Promise<unknown>, rpcId: number): Promise<void> {
-    this.promptRpcId = rpcId;
+  private async awaitPrompt(prompt: Prompt): Promise<void> {
+    this.promptRpcId = prompt.rpcId;
     let outcome: TurnItem['outcome'] = 'completed';
     let error: string | undefined;
     let usage: Rec | undefined;
     try {
-      const res = rec(await pending);
+      const res = rec(await prompt.res);
       usage = rec(res.usage);
       const stop = str(res.stopReason);
-      if (stop === 'cancelled' || this.cancelRequested) outcome = 'interrupted';
+      // A turn the next prompt ended (see send) was not stopped, whatever the agent calls it:
+      // as an interrupted turn it would pause what still waits in the queue.
+      if (this.cancelRequested || (stop === 'cancelled' && this.next === undefined)) outcome = 'interrupted';
       else if (stop === 'refusal') {
         outcome = 'error';
         error = `${this.cfg.name} refused to continue`;
@@ -1478,8 +1507,9 @@ class AcpSession implements AgentSession {
       this.promptRpcId = undefined;
       this.clearCancelTimer();
     }
-    // Handed over: what is still asked belongs to the sub-agents, which go on.
-    if (this.queue[0]?.started === undefined) this.cancelAllPending();
+    // What it still asks ended with the turn, also when the turn ended for the next prompt
+    // (see send): an answer given later could land on a step the agent has closed.
+    this.cancelAllPending();
     this.settleHeld(true);
     if (outcome === 'completed' && this.errorReply?.last) {
       // The agent reported a failure as its reply (errorReplyPrefix) and ended the turn.
@@ -1496,57 +1526,55 @@ class AcpSession implements AgentSession {
 
   async send(text: string, attachments?: Attachment[]): Promise<void> {
     if (this.disposed) throw new Error('Session is closed');
-    this.queue.push({ text, attachments });
-    if (!this.status.turnActive) {
+    if (!this.prompting) {
       this.status.turnActive = true;
       this.status.emit();
+      void this.run(text, attachments);
+      return Promise.resolve();
     }
-    this.handOver();
-    void this.pump();
+    // In the middle of a turn, which the core only does after acceptsMessage(): the prompt
+    // goes out now, the agent ends the turn that runs, and this one's begins (see run).
+    const sessionId = this.sessionId;
+    if (sessionId === undefined || this.next !== undefined) throw new Error(`${this.cfg.name} is busy`);
+    this.next = this.prompt(sessionId, text, attachments);
     return Promise.resolve();
   }
 
   /**
-   * Send the next queued message while a turn runs, which ends that turn. An agent that
-   * takes a prompt at any time (`promptsAnytime`: Antigravity) gets it at once: it keeps
-   * a turn open while sub-agents or commands it started run in the background (a dev
-   * server, or its own wait before it wakes itself: for good), and a message held until
-   * then would never go out. Any other agent only when it is done with its own part and
-   * just waits on such background work: it spoke last and has no call of its own open.
-   * Tried when a message is queued, when a turn begins and when the agent speaks.
+   * A prompt sent while a turn runs ends that turn. An agent that takes one at any time
+   * (`promptsAnytime`: Antigravity) gets it between two steps only, not while a tool call
+   * of its own is open: its turns have died with "expected pending tool step ... got
+   * status DONE" after a prompt sent in the middle of one, most likely because the prompt
+   * closed a step whose result or approval was still to come (not reproduced).
+   * It does get it while commands or sub-agents it started run in the background: it
+   * keeps a turn open for those (waking itself: for good), and a message held until the
+   * turn ends would never go out. Any other agent only when it is done with its own part
+   * and just waits on such background work. Never while something waits for the user.
    */
-  private handOver(): void {
-    const next = this.queue[0];
-    const sessionId = this.sessionId;
-    if (!this.prompting || next === undefined || next.started !== undefined) return;
-    if (sessionId === undefined || !this.proc || this.cancelRequested) return;
-    if (this.cfg.promptsAnytime !== true && !this.waitsOnBackground()) return;
-    let rpcId = 0;
-    const res = this.call(
-      'session/prompt',
-      { sessionId, prompt: this.buildPrompt(next.text, next.attachments) },
-      0,
-      (id) => {
-        rpcId = id;
-      },
-    );
-    // Awaited when its turn begins, right after this one ends.
-    res.catch(() => undefined);
-    next.started = { res, rpcId };
+  acceptsMessage(): boolean {
+    // The agent runs, this turn's own prompt is out, and no other waits for its turn.
+    if (!this.proc || this.promptRpcId === undefined || this.next !== undefined) return false;
+    if (this.cancelRequested) return false;
+    if (this.pending.size > 0 || this.questions.size > 0) return false;
+    return this.cfg.promptsAnytime === true ? !this.ownCallOpen() : this.waitsOnBackground();
+  }
+
+  /** A tool call of the agent's own is open: not a sub-agent's, not a command left running in the background. */
+  private ownCallOpen(): boolean {
+    for (const [id, t] of this.tools) {
+      if (!isOpen(t) || this.backgroundCommands.has(id)) continue;
+      if (![...this.subagents.values()].some((s) => s.calls.has(id))) return true;
+    }
+    return false;
   }
 
   /** The agent spoke last, has no call of its own open, and sub-agents or background commands still run. */
   private waitsOnBackground(): boolean {
-    if (!this.mainIdle) return false;
-    const working =
+    if (!this.mainIdle || this.ownCallOpen()) return false;
+    return (
       [...this.subagents.values()].some((s) => !s.done) ||
-      [...this.backgroundCommands.keys()].some((id) => isOpen(this.tools.get(id)));
-    if (!working) return false;
-    for (const [id, t] of this.tools) {
-      if (!isOpen(t) || this.backgroundCommands.has(id)) continue;
-      if (![...this.subagents.values()].some((s) => s.calls.has(id))) return false;
-    }
-    return true;
+      [...this.backgroundCommands.keys()].some((id) => isOpen(this.tools.get(id)))
+    );
   }
 
   async interrupt(): Promise<void> {
@@ -1555,17 +1583,6 @@ class AcpSession implements AgentSession {
       this.cancelAllPending();
       return;
     }
-    // Stop means stop: messages still waiting here are not sent after it (else each one
-    // would start the agent again, and Stop would take a press per message).
-    const unsent = this.queue.filter((q) => q.started === undefined).length;
-    this.queue.length = 0;
-    if (unsent > 0)
-      this.notice(
-        'info',
-        unsent === 1
-          ? 'Stopped. The message waiting to go out was not sent.'
-          : `Stopped. The ${unsent} messages waiting to go out were not sent.`,
-      );
     this.cancelRequested = true;
     this.notify('session/cancel', { sessionId: this.sessionId });
     this.cancelAllPending();

@@ -117,6 +117,16 @@ async function piPath(
 const NODE_HINT =
   'Pi needs Node.js 22.19 or newer. Install a newer Node (or reinstall Pi with its installer: curl -fsSL https://pi.dev/install.sh | sh).';
 
+/**
+ * After an uncaught error Node says its version last ("Node.js v23.3.0"). On one too old
+ * for pi that error is the Node's (pi 1.7.0 on 23.3: "Cannot read properties of undefined
+ * (reading 'bind')" in undici); on any other, pi crashed for a reason of its own.
+ */
+function crashedOnOldNode(stderr: string): boolean {
+  const version = /\nNode\.js (v\d+\.\d+\.\d+)\s*$/.exec(stderr)?.[1];
+  return version !== undefined && !nodeOk(version);
+}
+
 /** The thinking levels a model takes (Model.thinkingLevelMap: a null level is not offered). */
 function modelEfforts(m: Rec): string[] {
   if (m.reasoning !== true) return [];
@@ -256,14 +266,11 @@ class PiSession implements AgentSession {
     if (this.opts.resumeId) {
       try {
         const file = await findPiSession(this.opts.resumeId, env);
+        // No file: a chat never messaged (pi saves a session with its first message), which
+        // `--session-id` starts under this id.
         if (file) {
           for (const item of await loadPiTranscript(file, this.opts.cwd, (d) => this.events.image(d)))
             this.events.upsert(item);
-        } else {
-          this.notice(
-            'warn',
-            `Could not find Pi's session ${this.opts.resumeId}; it starts again from here.`,
-          );
         }
       } catch (e) {
         this.notice('warn', `Could not load the earlier conversation: ${errorMessage(e)}`);
@@ -306,8 +313,7 @@ class PiSession implements AgentSession {
     let text: string;
     if (info.error && /ENOENT/.test(info.error.message))
       text = `Pi was not found (${piBin(env)}). Install it: curl -fsSL https://pi.dev/install.sh | sh`;
-    else if (/createZstdDecompress|reading 'bind'|SyntaxError: Unexpected token|engines/i.test(tail))
-      text = NODE_HINT;
+    else if (crashedOnOldNode(tail)) text = NODE_HINT;
     else {
       const last = oneLine(tail.trim().split('\n').slice(-3).join(' '), 300);
       text = `Pi exited unexpectedly (${info.signal ?? `code ${info.code ?? '?'}`})${last ? `: ${last}` : ''}`;
@@ -360,8 +366,9 @@ class PiSession implements AgentSession {
     this.cancelUi();
     if (this.disposed) return;
     this.notice('error', text);
-    if (this.turn) this.finishTurn('error', text);
+    // First: the end of a turn sends what is queued, which would start pi again.
     this.queue.length = 0;
+    if (this.turn) this.finishTurn('error', text);
     this.status.crashed = true;
     this.status.turnActive = false;
     this.status.emit(true);
@@ -375,7 +382,12 @@ class PiSession implements AgentSession {
     this.proc = undefined;
     for (const w of this.waiters.values()) w.reject(new Error('Session is closed'));
     this.waiters.clear();
+    this.settleOpen('interrupted');
     await proc?.kill();
+    this.status.turnActive = false;
+    this.status.crashed = false;
+    this.status.exited = true;
+    this.status.emit();
   }
 
   // ------------------------------------------------------------ rpc
@@ -593,17 +605,7 @@ class PiSession implements AgentSession {
     const t = this.turn;
     if (!t) return;
     this.turn = undefined;
-    this.closeBlocks();
-    for (const tool of this.tools.values()) {
-      if (tool.item.status !== 'running') continue;
-      tool.item = {
-        ...tool.item,
-        status: 'error',
-        output: tool.item.output ?? (outcome === 'interrupted' ? 'Interrupted' : 'Failed'),
-      };
-      this.events.upsert(tool.item);
-    }
-    this.cancelUi();
+    this.settleOpen(outcome);
     const message = error ?? t.error;
     this.events.upsert({
       kind: 'turn',
@@ -622,6 +624,21 @@ class PiSession implements AgentSession {
     this.status.emit();
     const next = this.queue.shift();
     if (next) void this.prompt(next.text, next.attachments);
+  }
+
+  /** Nothing stays open past its turn (or its session): streaming text, running tools, questions. */
+  private settleOpen(outcome: 'completed' | 'interrupted' | 'error'): void {
+    this.closeBlocks();
+    for (const tool of this.tools.values()) {
+      if (tool.item.status !== 'running') continue;
+      tool.item = {
+        ...tool.item,
+        status: 'error',
+        output: tool.item.output ?? (outcome === 'interrupted' ? 'Interrupted' : 'Failed'),
+      };
+      this.events.upsert(tool.item);
+    }
+    this.cancelUi();
   }
 
   private async prompt(text: string, attachments: Attachment[] | undefined): Promise<void> {

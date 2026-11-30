@@ -166,10 +166,11 @@ class EchoSession implements AgentSession {
   }
 }
 
-function echoAdapter(kind: AgentKind, name: string): AgentAdapter {
+function echoAdapter(kind: AgentKind, name: string, shortName = name): AgentAdapter {
   return {
     kind,
     name,
+    shortName,
     detect: () => Promise.resolve({ available: true, version: 'echo', models: ['echo-small', 'echo-large'] }),
     start(opts, events) {
       events.nativeSessionId(opts.resumeId ?? `echo-${randomId()}`);
@@ -191,5 +192,5 @@ function echoAdapter(kind: AgentKind, name: string): AgentAdapter {
 }
 
 export function createEchoAdapters(): AdapterRegistry {
-  return { claude: echoAdapter('claude', 'Claude Code'), codex: echoAdapter('codex', 'Codex') };
+  return { claude: echoAdapter('claude', 'Claude Code', 'Claude'), codex: echoAdapter('codex', 'Codex') };
 }

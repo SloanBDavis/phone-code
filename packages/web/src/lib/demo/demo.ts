@@ -5,6 +5,7 @@ import {
   type ResumableSession,
   type ChatItem,
   type ClientMessage,
+  type QueuedMessage,
   type ServerMessage,
   type SessionInfo,
   type TextItem,
@@ -33,6 +34,8 @@ interface Sim {
   shell?: DemoShell;
   /** Cancels whatever scripted activity is in flight. */
   abort?: () => void;
+  /** After Stop: what is queued (`info.queued`) waits for the user. */
+  held?: boolean;
 }
 
 const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -284,8 +287,27 @@ export class DemoTransport implements Transport {
         costUsd: Math.round(Math.random() * 8 + 2) / 100,
       });
       this.touch(sim, { status: 'idle' });
+      this.pump(sim);
     };
     void run();
+  }
+
+  /**
+   * The first queued message goes out once nothing runs, as with the daemon's agents
+   * that take one message at a time. After Stop the queue waits for the user.
+   */
+  private pump(sim: Sim): void {
+    const [next, ...rest] = sim.info.queued ?? [];
+    if (!next || sim.held || sim.info.status === 'running' || sim.info.status === 'waiting') return;
+    this.put(sim, {
+      id: next.id,
+      ts: Date.now(),
+      kind: 'user',
+      text: next.text,
+      ...(next.images ? { images: next.images } : {}),
+    });
+    this.touch(sim, { queued: rest, preview: next.text.slice(0, 90) });
+    this.reply(sim);
   }
 
   private interrupted(sim: Sim, started: number): void {
@@ -516,7 +538,8 @@ export class DemoTransport implements Transport {
       try {
         await script();
       } catch {
-        return; // interrupted by the user
+        this.interrupted(sim, started);
+        return;
       }
       if (sim.abort) sim.abort = undefined;
       this.put(sim, {
@@ -528,6 +551,7 @@ export class DemoTransport implements Transport {
         costUsd: 0.37,
       });
       this.touch(sim, { status: 'idle', preview: 'Billing module split into tax.ts and render.ts.' });
+      this.pump(sim);
     };
     void run();
   }
@@ -624,6 +648,9 @@ export class DemoTransport implements Transport {
       case 'cursor.disconnect':
         this.ok(msg.id, { installed: true, connected: msg.t === 'cursor.connect' });
         return;
+      case 'host.info':
+        this.ok(msg.id, demoHost);
+        return;
       case 'history.list':
         this.ok(msg.id, this.search(msg.agent, msg.query ?? {}));
         return;
@@ -689,7 +716,6 @@ export class DemoTransport implements Transport {
       case 'chat.send': {
         const sim = this.sims.get(msg.sessionId);
         if (!sim) return this.fail(msg.id, 'Session not found');
-        const itemId = this.nid('u');
         const images: ImageRef[] = (msg.attachments ?? []).map((a) => {
           const id = this.nid('up');
           const bytes = Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0));
@@ -698,24 +724,42 @@ export class DemoTransport implements Transport {
           if (a.name) ref.name = a.name;
           return ref;
         });
-        // Sending brings an archived chat back to the sidebar.
-        if (sim.info.archived) sim.info = { ...sim.info, archived: false };
-        this.put(sim, {
-          id: itemId,
-          ts: Date.now(),
-          kind: 'user',
+        const message: QueuedMessage = {
+          id: this.nid('u'),
           text: msg.text,
           ...(images.length ? { images } : {}),
+        };
+        // Answered and queued in one step, like the daemon: the message goes out at once
+        // when nothing runs, and a new one lets go of what Stop left waiting.
+        this.emit({ t: 'res', id: msg.id, ok: true, data: { itemId: message.id } });
+        sim.held = false;
+        this.touch(sim, {
+          queued: [...(sim.info.queued ?? []), message],
+          // Sending brings an archived chat back to the sidebar.
+          archived: false,
+          ...(sim.info.title === 'New session' ? { title: msg.text.slice(0, 40) } : {}),
         });
-        this.touch(sim, { preview: msg.text.slice(0, 90) });
-        if (sim.info.title === 'New session') this.touch(sim, { title: msg.text.slice(0, 40) });
-        this.ok(msg.id, { itemId });
-        this.reply(sim);
+        this.pump(sim);
+        return;
+      }
+      case 'chat.unqueue': {
+        const sim = this.sims.get(msg.sessionId);
+        if (sim) this.touch(sim, { queued: sim.info.queued?.filter((m) => m.id !== msg.itemId) ?? [] });
+        return;
+      }
+      case 'chat.sendQueued': {
+        const sim = this.sims.get(msg.sessionId);
+        if (!sim) return;
+        sim.held = false;
+        this.pump(sim);
         return;
       }
       case 'chat.interrupt': {
         const sim = this.sims.get(msg.sessionId);
-        sim?.abort?.();
+        if (!sim) return;
+        // Stop means stop: what is queued stays until the user sends it.
+        sim.held = true;
+        sim.abort?.();
         return;
       }
       case 'chat.permission': {

@@ -63,7 +63,9 @@ export function haptic(kind: 'light' | 'medium' | 'success' | 'warning' = 'light
     const now = document.activeElement;
     if (now === had || !(now instanceof HTMLElement) || !hapticEl.contains(now)) return;
     if (had instanceof HTMLElement) had.focus({ preventScroll: true });
-    else now.blur();
+    // Nothing had it (the page itself cannot take it back): the switch does not keep it,
+    // or the next key would be typed into it.
+    if (document.activeElement === now) now.blur();
   } catch {
     // no haptics available
   }

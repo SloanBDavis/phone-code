@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { chmod, mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { AdapterRegistry } from './agents/types.ts';
 import { DeviceStore, publicDevice } from './auth/devices.ts';
@@ -9,7 +9,13 @@ import { HostInfoProvider } from './host-info.ts';
 import { startServer } from './http/server.ts';
 import { WebAssets } from './http/web-assets.ts';
 import { log } from './log.ts';
-import { connectionInfo, resolvePublicUrl, type UrlSource } from './net/url.ts';
+import {
+  connectionInfo,
+  keepPublicUrl,
+  resolvePublicUrl,
+  type ResolveOptions,
+  type UrlSource,
+} from './net/url.ts';
 import { PushService } from './push.ts';
 import { SessionManager } from './sessions/manager.ts';
 import { ScreenWorker } from './sessions/screen.ts';
@@ -46,6 +52,7 @@ export interface PairCode {
 }
 
 export interface Daemon {
+  /** `url`, `urlSource`, `phoneReachable` and `pair` follow the https proxy as it comes and goes. */
   url: string;
   urlSource: UrlSource;
   /** False when only this computer can open `url` (no secure phone-reachable URL found). */
@@ -55,6 +62,8 @@ export interface Daemon {
   hostname: string;
   home: string;
   pair: PairCode;
+  /** Set it to hear about a new `url` (the fields above are already updated). */
+  onUrlChange?: () => void;
   /** Mint a fresh pairing code (the previous ones stay valid until they expire). */
   newPairCode(): PairCode;
   stop(): Promise<void>;
@@ -86,6 +95,10 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   const home = opts.home ?? stateDir();
   const paths = statePaths(home);
   await mkdir(home, { recursive: true, mode: 0o700 });
+  // mkdir leaves the mode of a directory that is already there. The Mac app's log of
+  // this process's output (it has pairing links) is made before the daemon runs.
+  await chmod(home, 0o700).catch((err: unknown) => log.warn(`could not make ${home} private`, err));
+  await chmod(join(home, 'daemon.log'), 0o600).catch(() => undefined);
   const controlToken = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
   // Claim the state dir before reading devices.json: from here on an offline
   // `wandr revoke` sees a live daemon and refuses to edit the file under it.
@@ -167,28 +180,30 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   // Off the startup path: start the screen worker (it loads the terminal emulator).
   ScreenWorker.shared();
 
-  const resolved = await resolvePublicUrl({
+  const resolveOpts: ResolveOptions = {
     ...(opts.publicUrl === undefined ? {} : { explicit: opts.publicUrl }),
     tunnel: opts.tunnel === true,
     insecure,
     auto: opts.autoTunnel !== false,
     bindHost: hostname,
     port,
-  });
-  const tunnel = resolved.helper;
+  };
+  const resolved = await resolvePublicUrl(resolveOpts);
   publicUrl = resolved.url;
   host.setConnection(connectionInfo(resolved));
   manager.historyIndex.warm();
 
   const fixed = process.env['WANDR_PAIR_CODE'];
-  let pair: PairCode;
+  let fixedCode: string | undefined;
   if (fixed !== undefined && fixed !== '') {
-    const code = pairing.addFixed(fixed);
+    fixedCode = pairing.addFixed(fixed);
     log.warn('WANDR_PAIR_CODE is set: that pairing code never expires and can be reused (testing only)');
-    pair = { code, expiresAt: Number.POSITIVE_INFINITY, pairUrl: pairUrlFor(code) };
-  } else {
-    pair = newPairCode();
   }
+  /** The code the terminal shows, for the URL as it is now. */
+  const shownPair = (): PairCode =>
+    fixedCode === undefined
+      ? newPairCode()
+      : { code: fixedCode, expiresAt: Number.POSITIVE_INFINITY, pairUrl: pairUrlFor(fixedCode) };
 
   const control: ControlFile = { pid: process.pid, port, token: controlToken };
   await writeFileAtomic(paths.control, JSON.stringify(control));
@@ -199,7 +214,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
       log.info('shutting down…');
       registry.closeAll();
       await server.stop(true);
-      tunnel?.stop();
+      proxy.stop();
       assets.close();
       await manager.shutdown();
       ScreenWorker.shared().terminate();
@@ -209,7 +224,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     return stopping;
   };
 
-  return {
+  const daemon: Daemon = {
     url: publicUrl,
     urlSource: resolved.source,
     phoneReachable: resolved.phoneReachable,
@@ -217,8 +232,20 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     port,
     hostname,
     home,
-    pair,
+    pair: shownPair(),
     newPairCode,
     stop,
   };
+  // Everything that names the public URL reads `publicUrl` when asked (pairing links,
+  // /_control/status, the allowed Host and Origin); connected clients ask with `host.info`.
+  const proxy = keepPublicUrl(resolveOpts, resolved, (next) => {
+    publicUrl = next.url;
+    host.setConnection(connectionInfo(next));
+    daemon.url = next.url;
+    daemon.urlSource = next.source;
+    daemon.phoneReachable = next.phoneReachable;
+    daemon.pair = shownPair();
+    daemon.onUrlChange?.();
+  });
+  return daemon;
 }

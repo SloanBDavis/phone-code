@@ -1,12 +1,15 @@
 /**
  * Transport-level checks with plain HTTP and WebSocket clients from the test
  * process (no browser): authentication, hostile input, static file serving
- * and the plain-http proxy rule.
+ * and the plain-http proxy rule. Then the daemon's own house: a private state
+ * directory, and stray errors that must not take it down uncleanly.
  */
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { join } from 'node:path';
 import { expect, test } from '../lib/fixtures.ts';
-import type { Daemon } from '../lib/daemon.ts';
-import { record } from '../lib/json.ts';
+import { REPO, type Daemon } from '../lib/daemon.ts';
+import { num, parse, record } from '../lib/json.ts';
 
 interface WsResult {
   messages: Array<Record<string, unknown>>;
@@ -196,4 +199,41 @@ test('/api and /ws refuse requests that came through a proxy over plain http', a
     body: JSON.stringify({ code: daemon.pairCode, deviceName: 'ok' }),
   });
   expect(ok.status).toBe(200);
+});
+
+const mode = (path: string): number => statSync(path).mode & 0o777;
+
+test('the state directory is made private again at every start', async ({ daemon }) => {
+  // What an older wandr and the Mac app left: a directory and a log anyone can read.
+  const log = join(daemon.home, 'daemon.log');
+  await daemon.stop();
+  writeFileSync(log, 'a pairing link\n');
+  chmodSync(log, 0o644);
+  chmodSync(daemon.home, 0o755);
+  await daemon.restart();
+  expect(mode(daemon.home)).toBe(0o700);
+  expect(mode(log)).toBe(0o600);
+  for (const file of ['control.json', 'devices.json'])
+    expect(mode(join(daemon.home, file)), file).toBe(0o600);
+});
+
+test('a stray rejection is survived and a stray exception shuts down cleanly', async ({ daemon }) => {
+  const { ready } = await daemon.relaunch({
+    env: { BUN_OPTIONS: `--preload=${join(REPO, 'e2e/fakes/stray-errors.mjs')}` },
+  });
+  await ready;
+  const control = join(daemon.home, 'control.json');
+  const pid = num(parse(readFileSync(control, 'utf8')), 'pid');
+
+  process.kill(pid, 'SIGUSR1');
+  await expect.poll(() => daemon.output).toContain('unhandled rejection: Error: stray rejection');
+  expect((await fetch(`${daemon.url}/api/health`)).status).toBe(200);
+  expect(daemon.alive).toBe(true);
+
+  process.kill(pid, 'SIGUSR2');
+  await expect.poll(() => daemon.alive).toBe(false);
+  expect(daemon.output).toContain('uncaught exception: Error: stray exception');
+  // The cleanup a signal gets: nothing claims the state directory any more.
+  expect(daemon.output).toContain('shutting down');
+  expect(existsSync(control)).toBe(false);
 });

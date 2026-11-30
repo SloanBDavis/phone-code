@@ -13,7 +13,7 @@
  */
 import { parseArgs } from 'node:util';
 import { DeviceStore } from './auth/devices.ts';
-import { banner, bold, dim, pairingBlock, secureUrlHelp } from './banner.ts';
+import { banner, bold, dim, pairingBlock, secureUrlHelp, urlChange } from './banner.ts';
 import { DAEMON_VERSION, DEFAULT_PORT, envFlag, stateDir, statePaths } from './config.ts';
 import { ControlClient, liveDaemonPid } from './control-client.ts';
 import { startDaemon, type DaemonOptions } from './daemon.ts';
@@ -142,6 +142,11 @@ async function loadAdapters(): Promise<DaemonOptions['adapters']> {
   return createAdapters();
 }
 
+/** An error with where it came from, for the log. */
+function withStack(err: unknown): unknown {
+  return err instanceof Error ? (err.stack ?? err) : err;
+}
+
 async function serve(values: Record<string, string | boolean | undefined>): Promise<number> {
   // --port, else WANDR_PORT (the Mac app sets it when it runs its own wandr elsewhere).
   const portRaw = typeof values['port'] === 'string' ? values['port'] : process.env['WANDR_PORT'];
@@ -195,6 +200,7 @@ async function serve(values: Record<string, string | boolean | undefined>): Prom
   } else {
     const help = daemon.phoneReachable || daemon.insecure ? undefined : await setupHelp(daemon.port);
     process.stdout.write(await banner(daemon, showQr, interactive, help));
+    daemon.onUrlChange = () => void urlChange(daemon, showQr).then((text) => process.stdout.write(text));
   }
 
   if (interactive) {
@@ -206,25 +212,32 @@ async function serve(values: Record<string, string | boolean | undefined>): Prom
   }
 
   return new Promise<number>((resolve) => {
-    let signals = 0;
-    const onSignal = (): void => {
-      signals += 1;
-      if (signals > 1) {
+    let stopping = false;
+    /** Save everything and exit with `code`; asked a second time, exit at once. */
+    const shutdown = (code: number): void => {
+      if (stopping) {
         resolve(1);
         return;
       }
+      stopping = true;
       process.stdin.pause();
       daemon.stop().then(
-        () => resolve(0),
+        () => resolve(code),
         (err: unknown) => {
           log.error('shutdown failed', err);
           resolve(1);
         },
       );
     };
-    process.on('SIGINT', onSignal);
-    process.on('SIGTERM', onSignal);
-    process.on('SIGHUP', onSignal);
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => shutdown(0));
+    // Bun exits on either of these, with nothing saved. A rejection nobody handled is
+    // one operation gone wrong: log it and carry on. After an exception anything may be
+    // half done: shut down the way a signal does, and exit non-zero.
+    process.on('unhandledRejection', (err) => log.error('unhandled rejection:', withStack(err)));
+    process.on('uncaughtException', (err) => {
+      log.error('uncaught exception:', withStack(err));
+      if (!stopping) shutdown(1);
+    });
   });
 }
 

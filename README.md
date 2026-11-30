@@ -42,6 +42,7 @@ That's it. Pick an agent, type a message and send.
 
 - **Chat with any agent** on your computer. Pick the agent, model, thinking level, mode and folder on the bar, then send.
 - **Approve or deny** what the agent wants to do with one tap, and answer its questions. Chats that need you come first, with a notification.
+- **Keep sending while it works.** Messages wait in a queue above the message box, where you can take them back, and go out when the agent can take one. After a turn you stop, or one that fails, they wait for you.
 - **Watch the work:** answers in Markdown with code and Mermaid diagrams, commands with their output, edits as diffs, and how full the model's context is.
 - **Follow sub-agents and background commands** while they run, each as a compact card you can open.
 - **Send photos, screenshots and files** to the agent; open any image full screen, zoom in and copy it.
@@ -58,7 +59,7 @@ Want to look before installing? The app has a built-in demo: tap **Try the demo*
 | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | [Claude Code](https://claude.com/claude-code)                        | Works, the most tested                                                                                          |
 | [Antigravity](https://github.com/google-antigravity/antigravity-cli) | Works                                                                                                           |
-| [Codex](https://github.com/openai/codex)                             | Experimental                                                                                                    |
+| [Codex](https://github.com/openai/codex)                             | Works                                                                                                           |
 | [Pi](https://pi.dev)                                                 | Experimental                                                                                                    |
 | Gemini CLI, OpenCode, Qwen Code                                      | Experimental, through the [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol) |
 | Cursor (desktop app)                                                 | Follow its chats and reply when a turn ends                                                                     |

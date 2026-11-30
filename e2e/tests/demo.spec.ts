@@ -121,3 +121,20 @@ test('dark theme renders the main screens', async ({ newPhone }) => {
   await expect(phone.testId('chat-item-permission').last()).toBeVisible();
   await shot(phone, 'dark-perm');
 });
+
+test('the caret and selected text take the app’s own colors, light and dark', async ({ newPhone }) => {
+  const phone = await newPhone();
+  await phone.page.goto('/?demo=1#/s/demo-vite');
+  for (const [scheme, ink, tint] of [
+    ['light', 'rgb(24, 24, 27)', 'rgba(24, 24, 27, 0.2)'],
+    ['dark', 'rgb(244, 244, 245)', 'rgba(244, 244, 245, 0.26)'],
+  ] as const) {
+    await phone.page.emulateMedia({ colorScheme: scheme });
+    await expect(phone.page.locator('html')).toHaveAttribute('data-theme', scheme);
+    for (const el of [phone.testId('composer-input'), phone.testId('chat-item-text').first()]) {
+      await expect(el).toBeVisible();
+      expect(await el.evaluate((e) => getComputedStyle(e).caretColor)).toBe(ink);
+      expect(await el.evaluate((e) => getComputedStyle(e, '::selection').backgroundColor)).toBe(tint);
+    }
+  }
+});

@@ -20,6 +20,8 @@ public struct PendingSend: Identifiable, Hashable, Sendable {
   public var localId: String
   public var text: String
   public var attachments: [Attachment]
+  /// Sent with it, and again when it is retried, so the daemon sends it once (`chat.send.key`).
+  public var key: String
   public var ts: Double
   public var status: Status
   /// The daemon's item id, once it acknowledged the send.
@@ -261,7 +263,20 @@ public final class WandrClient {
   /// (unless it waits for a reply), like a chat started at the computer.
   public var sidebar: (needsYou: [SessionInfo], chats: [SessionInfo]) {
     let shown = sessions.filter { !$0.isArchived && ($0.unopened != true || $0.status == .waiting) }
-    return (shown.filter { $0.status == .waiting }, shown.filter { $0.status != .waiting })
+    return (shown.filter { $0.status == .waiting }, Self.nested(shown.filter { $0.status != .waiting }))
+  }
+
+  /// Side chats right after the chat they come from (when it is in the same
+  /// list), in the list's own order; one whose chat is not there stands alone.
+  static func nested(_ list: [SessionInfo]) -> [SessionInfo] {
+    let ids = Set(list.map(\.id))
+    var out: [SessionInfo] = []
+    func add(_ s: SessionInfo) {
+      out.append(s)
+      for c in list where c.parentId == s.id { add(c) }
+    }
+    for s in list where s.parentId.map(ids.contains) != true { add(s) }
+    return out
   }
 
   public var agents: [AgentInfo] { Agents.catalog(host) }
@@ -309,6 +324,11 @@ public final class WandrClient {
       }
     }
     if next != sessions { sessions = next }
+    // A send the daemon holds for the agent shows among the queued messages, not as a bubble.
+    for s in list {
+      guard let queued = s.queued, let c = chats[s.id], !c.pending.isEmpty else { continue }
+      c.pending.removeAll { p in queued.contains { $0.id == p.awaitId } }
+    }
   }
 
   @ObservationIgnored private var localArchive: [String: Bool] = [:]
@@ -421,6 +441,11 @@ public final class WandrClient {
 
   public func interrupt(_ sessionId: String) { send(.chatInterrupt(sessionId: sessionId)) }
 
+  /// Takes a message back out of `SessionInfo.queued` before it goes out.
+  public func unqueue(_ sessionId: String, itemId: String) { send(.chatUnqueue(sessionId: sessionId, itemId: itemId)) }
+  /// Sends what waits in `SessionInfo.queued` after a turn that was stopped or failed.
+  public func sendQueued(_ sessionId: String) { send(.chatSendQueued(sessionId: sessionId)) }
+
   public func answerPermission(_ sessionId: String, itemId: String, _ decision: PermissionDecision, message: String? = nil) {
     send(.chatPermission(sessionId: sessionId, itemId: itemId, decision: decision, message: message))
   }
@@ -444,17 +469,22 @@ public final class WandrClient {
 
   // MARK: sending
 
-  /// Optimistic send: the bubble shows at once and settles when the daemon echoes it.
-  public func sendChat(_ sessionId: String, text: String, attachments: [Attachment] = []) async {
+  /// Optimistic send: the bubble shows at once and settles when the daemon echoes it,
+  /// or holds it for the agent (`SessionInfo.queued`). A retry passes the first try's `key`.
+  public func sendChat(
+    _ sessionId: String, text: String, attachments: [Attachment] = [], key: String = UUID().uuidString
+  ) async {
     let c = chat(sessionId)
     let id = localId()
     c.pending.append(
-      PendingSend(localId: id, text: text, attachments: attachments, ts: Date().timeIntervalSince1970 * 1000, status: .sending))
+      PendingSend(
+        localId: id, text: text, attachments: attachments, key: key, ts: Date().timeIntervalSince1970 * 1000,
+        status: .sending))
     do {
       let res = try await conn().rpc(
-        .chatSend(sessionId: sessionId, text: text, attachments: attachments.isEmpty ? nil : attachments),
+        .chatSend(sessionId: sessionId, text: text, attachments: attachments.isEmpty ? nil : attachments, key: key),
         as: SendResult.self, timeout: attachments.isEmpty ? nil : 120)
-      if c.boxes[res.itemId] != nil {
+      if c.boxes[res.itemId] != nil || session(sessionId)?.queued?.contains(where: { $0.id == res.itemId }) == true {
         c.pending.removeAll { $0.localId == id }
       } else if let i = c.pending.firstIndex(where: { $0.localId == id }) {
         c.pending[i].awaitId = res.itemId
@@ -471,7 +501,7 @@ public final class WandrClient {
     let c = chat(sessionId)
     guard let p = c.pending.first(where: { $0.localId == localId }) else { return }
     c.pending.removeAll { $0.localId == localId }
-    await sendChat(sessionId, text: p.text, attachments: p.attachments)
+    await sendChat(sessionId, text: p.text, attachments: p.attachments, key: p.key)
   }
 
   public func discardPending(_ sessionId: String, localId: String) {
@@ -483,7 +513,8 @@ public final class WandrClient {
   @discardableResult
   public func startChat(_ draft: NewChatChoices, text: String, attachments: [Attachment] = []) async throws -> SessionInfo {
     let p = PendingSend(
-      localId: localId(), text: text, attachments: attachments, ts: Date().timeIntervalSince1970 * 1000, status: .sending)
+      localId: localId(), text: text, attachments: attachments, key: UUID().uuidString,
+      ts: Date().timeIntervalSince1970 * 1000, status: .sending)
     starting = p
     do {
       let s = try await createSession(
@@ -491,7 +522,7 @@ public final class WandrClient {
           kind: .agent, agent: draft.harness, cwd: draft.cwd, model: draft.model, effort: draft.effort,
           permissionMode: draft.mode))
       starting = nil
-      Task { await self.sendChat(s.id, text: text, attachments: attachments) }
+      Task { await self.sendChat(s.id, text: text, attachments: attachments, key: p.key) }
       return s
     } catch {
       if starting?.localId == p.localId {
@@ -514,6 +545,12 @@ public final class WandrClient {
     }
     let s = try await createSession(CreateSessionParams(kind: .agent, agent: r.agent, cwd: r.cwd, title: r.title, resumeId: r.resumeId))
     return s.id
+  }
+
+  /// A side chat of an agent's chat: a fork that knows the chat as it is now,
+  /// where nothing that happens reaches the chat.
+  public func startSideChat(of sessionId: String) async throws -> SessionInfo {
+    try await createSession(CreateSessionParams(kind: .agent, forkOf: sessionId))
   }
 
   /// A terminal in `cwd`, sized for the view that will show it.

@@ -64,6 +64,25 @@ test('key bar: ctrl-C, tab completion, history arrows, ctrl modifier', async ({ 
   await expect(screen(phone)).toContainText('file-body-xyz');
 });
 
+test('offline, the terminal says so and what is typed is dropped, not run later', async ({ phone }) => {
+  await term(phone);
+  await run(phone, 'echo before-$((1+1))');
+  await expect(screen(phone)).toContainText('before-2');
+  const link = phone.testId('term-title').locator('.title-sub');
+  await expect(link).toHaveAttribute('data-link', 'open');
+  await phone.goOffline();
+  await expect(link).toContainText('Offline');
+  await shot(phone, 'terminal-offline');
+  await run(phone, 'echo typed-while-$((40+2))');
+  await phone.testId('key-ctrl-c').click();
+  await phone.goOnline();
+  await expect(link).toHaveAttribute('data-link', 'open');
+  await expect(link).not.toContainText('Offline');
+  await run(phone, 'echo after-$((2+1))');
+  await expect(screen(phone)).toContainText('after-3');
+  await expect(screen(phone)).not.toContainText('typed-while');
+});
+
 test('resizes the PTY when the viewport changes', async ({ phone }) => {
   await term(phone);
   await run(phone, 'echo "size=$(tput cols)x$(tput lines)"');

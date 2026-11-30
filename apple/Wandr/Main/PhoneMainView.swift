@@ -6,12 +6,12 @@ import SwiftUI
 /// the back button away (the native counterpart of the web app's drawer).
 struct PhoneMainView: View {
   @Environment(AppModel.self) private var model
-  @State private var column: NavigationSplitViewColumn = .detail
   @State private var visibility: NavigationSplitViewVisibility = .automatic
 
   var body: some View {
-    NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
-      SidebarView(onOpen: { column = .detail })
+    @Bindable var model = model
+    NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $model.column) {
+      SidebarView(onOpen: { model.column = .detail })
     } detail: {
       NavigationStack {
         ChatScreen(route: model.route)

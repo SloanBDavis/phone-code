@@ -19,6 +19,7 @@ import {
   pickHarness,
   pickMode,
   pickModel,
+  refreshHost,
   type Harness,
 } from '../../lib/harness';
 import { openNew } from '../../lib/nav';
@@ -168,7 +169,8 @@ export function HarnessChip({
       data-testid="composer-harness"
       data-harness={current}
       aria-label={`Harness: ${named ?? harnessName(current)}`}
-      onClick={(e) =>
+      onClick={(e) => {
+        void refreshHost();
         openMenu(
           e.currentTarget,
           [
@@ -179,8 +181,8 @@ export function HarnessChip({
             { title: 'Not set up', items: list.filter((h) => !h.available).map(item) },
           ],
           { testid: 'harness-menu' },
-        )
-      }
+        );
+      }}
     >
       {current === 'terminal' && <Icon name="terminal" size={13} stroke={2.2} />}
       <span class="chip-text">{label}</span>

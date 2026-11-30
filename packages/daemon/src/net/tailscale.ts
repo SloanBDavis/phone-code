@@ -84,9 +84,16 @@ export async function detectTailscale(): Promise<string | undefined> {
   return (await status())?.address;
 }
 
-/** Serve the local port at https://<machine>.<tailnet>.ts.net via `tailscale serve`. */
-export async function startTailscaleServe(port: number, timeoutMs = 15_000): Promise<Tunnel | undefined> {
-  const info = await status();
+/**
+ * Serve the local port at https://<machine>.<tailnet>.ts.net via `tailscale serve`.
+ * `statusTimeoutMs`: how long `tailscale status` may take to answer.
+ */
+export async function startTailscaleServe(
+  port: number,
+  statusTimeoutMs?: number,
+  timeoutMs = 15_000,
+): Promise<Tunnel | undefined> {
+  const info = await status(statusTimeoutMs);
   if (info?.certDomain === undefined) return undefined; // not running, or HTTPS not enabled for the tailnet
   const proc = Bun.spawn([info.bin, 'serve', `http://127.0.0.1:${port}`], {
     stdin: 'ignore',

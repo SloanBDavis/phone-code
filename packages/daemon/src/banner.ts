@@ -64,6 +64,14 @@ export function secureUrlHelp(port: number): string {
   ].join('\n');
 }
 
+/** Printed when the https proxy came up or went away while wandr runs. */
+export async function urlChange(d: Daemon, showQr: boolean): Promise<string> {
+  if (!d.phoneReachable)
+    return `\n  ${yellow('!')} Your phone cannot reach wandr right now. wandr keeps trying to get its address back.\n\n`;
+  const how = dim(`· ${SOURCE_LABEL[d.urlSource]}`);
+  return `\n  ${green('●')} Your phone can reach wandr now ${how}\n\n${await pairingBlock(d.pair, showQr)}\n\n`;
+}
+
 const INSECURE_WARNING = [
   red('  !!! INSECURE: plain HTTP on your network !!!'),
   red('  Anyone on this network can read the pairing code, your device token and everything'),

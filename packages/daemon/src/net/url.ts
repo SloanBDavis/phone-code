@@ -1,6 +1,6 @@
 import { networkInterfaces } from 'node:os';
 import type { ConnectionInfo } from '@wandr/protocol';
-import { log } from '../log.ts';
+import { describeError, log } from '../log.ts';
 import { detectTailscale, startTailscaleServe } from './tailscale.ts';
 import { isLoopbackUrl } from './transport.ts';
 import { startQuickTunnel, type Tunnel } from './tunnel.ts';
@@ -56,16 +56,25 @@ export interface ResolveOptions {
   auto: boolean;
   bindHost: string;
   port: number;
+  /** How long `tailscale status` may take. Startup must not wait on it; a later try can. */
+  statusTimeoutMs?: number;
 }
+
+/** What the last failed helper said: one that fails the same way on every retry says it once. */
+let lastFailure: string | undefined;
 
 async function tryHelper(
   name: string,
   start: () => Promise<Tunnel | undefined>,
 ): Promise<Tunnel | undefined> {
   try {
-    return await start();
+    const helper = await start();
+    if (helper !== undefined) lastFailure = undefined;
+    return helper;
   } catch (err) {
-    log.warn(`${name} failed`, err);
+    const failure = `${name} failed: ${describeError(err)}`;
+    if (failure !== lastFailure) log.warn(failure);
+    lastFailure = failure;
     return undefined;
   }
 }
@@ -100,11 +109,70 @@ export async function resolvePublicUrl(opts: ResolveOptions): Promise<PublicUrl>
     return { url, source: 'lan', phoneReachable: !isLoopbackUrl(url), secure: isLoopbackUrl(url) };
   }
   if (opts.auto) {
-    const ts = await tryHelper('tailscale serve', () => startTailscaleServe(opts.port));
+    const ts = await tryHelper('tailscale serve', () => startTailscaleServe(opts.port, opts.statusTimeoutMs));
     if (ts !== undefined)
       return { url: ts.url, source: 'tailscale', phoneReachable: true, secure: true, helper: ts };
   }
   return local;
+}
+
+const RETRY_MIN_MS = 2000;
+const RETRY_MAX_MS = 60_000;
+
+/**
+ * Keeps the https proxy the daemon asked for (tailscale serve, cloudflared) for as
+ * long as the daemon runs: starts it again when it exits, and keeps trying while
+ * there is none (Tailscale slow to answer at startup, not running or not signed in
+ * yet), waiting longer after each try. `onChange` gets the new answer whenever the
+ * URL changed. With --url, --insecure or --local no proxy was asked for, and none is
+ * ever started.
+ */
+export function keepPublicUrl(
+  opts: ResolveOptions,
+  first: PublicUrl,
+  onChange: (next: PublicUrl) => void,
+): { stop(): void } {
+  let current = first;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = async (): Promise<void> => {
+    let delay = RETRY_MIN_MS;
+    for (;;) {
+      const { helper, url } = current;
+      if (helper !== undefined) {
+        const since = Date.now();
+        // oxlint-disable-next-line no-await-in-loop -- one step after the other, for as long as the daemon runs
+        await helper.exited;
+        if (stopped) return;
+        log.warn(`${helper.name} exited: ${url} does not work until it is back`);
+        // One that had been up for a while is started again quickly; one that keeps dying is not.
+        if (Date.now() - since > RETRY_MAX_MS) delay = RETRY_MIN_MS;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- see above
+      await new Promise((resolve) => {
+        timer = setTimeout(resolve, delay);
+      });
+      delay = Math.min(delay * 2, RETRY_MAX_MS);
+      // oxlint-disable-next-line no-await-in-loop -- see above
+      const next = await resolvePublicUrl({ ...opts, statusTimeoutMs: 10_000 });
+      if (stopped) {
+        next.helper?.stop();
+        return;
+      }
+      if (next.helper !== undefined) log.info(`${next.helper.name} is running: ${next.url}`);
+      const changed = next.url !== current.url;
+      current = next;
+      if (changed) onChange(next);
+    }
+  };
+  if (opts.explicit === undefined && (opts.tunnel || (opts.auto && !opts.insecure))) void run();
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      current.helper?.stop();
+    },
+  };
 }
 
 /** HostInfo.connection for a resolved URL. */

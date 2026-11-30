@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
   DEFAULT_AGENT,
@@ -10,11 +10,11 @@ import {
   type NoticeItem,
   type PermissionDecision,
   type PermissionMode,
+  type QueuedMessage,
   type ServerMessage,
   type SessionInfo,
   type SessionStatus,
   type SlashCommand,
-  type UserItem,
 } from '@wandr/protocol';
 import {
   agentDisplayName,
@@ -36,6 +36,8 @@ import { TranscriptFile } from './transcript-file.ts';
 import type { LiveSession, PersistedSession, SessionHost, Subscriber } from './types.ts';
 
 const DELTA_COALESCE_MS = 30;
+/** How many `chat.send` keys a session remembers (see ChatSession.send). */
+const SENT_KEYS_MAX = 64;
 /** Restored sessions start their seq far past anything a client may still hold. */
 const RESTORE_SEQ_MARGIN = 100_000;
 /** Item kinds an adapter replays when resuming; dropped if we already own the transcript. */
@@ -63,11 +65,9 @@ async function normalizeImage(bytes: Uint8Array): Promise<Uint8Array | undefined
   }
 }
 
-const AGENT_NAMES: Partial<Record<AgentId, string>> = { claude: 'Claude', codex: 'Codex' };
-
-/** Short name for titles and notices: "Claude", "Codex", else the agent's display name ("Gemini CLI"). */
+/** Short name for titles and notices: the adapter's ("Claude"), else its display name ("Gemini CLI"). */
 function shortName(adapters: AdapterRegistry, agent: AgentId): string {
-  return AGENT_NAMES[agent] ?? agentDisplayName(adapters, agent);
+  return adapters[agent]?.shortName ?? agentDisplayName(adapters, agent);
 }
 
 function oneLine(text: string, max = 140): string {
@@ -118,6 +118,17 @@ export class ChatSession implements LiveSession {
   private readonly scanned = new Set<string>();
   /** A side chat before its first turn: where it starts from (see fork.ts). */
   private fork: ForkStart | undefined;
+  /** Where the files sent with each queued message (`info.queued`) were saved, by message id. */
+  private readonly queuedFiles = new Map<string, string[]>();
+  /** The queue waits for the user: a turn was stopped or failed, or the daemon restarted. */
+  private held = false;
+  /** The user stopped the turn that runs: its `interrupted` end is no news (see upsert). */
+  private stopping = false;
+  private pumping = false;
+  /** Recent `chat.send` keys and the item id each got, oldest first. */
+  private readonly sentKeys = new Map<string, string>();
+  /** The user was already called for the question or permission that waits now. */
+  private alerted = false;
 
   private constructor(
     private readonly deps: ChatDeps,
@@ -205,6 +216,9 @@ export class ChatSession implements LiveSession {
       asForkStart(rec.fork),
     );
     s.autoTitle = false;
+    for (const [id, paths] of Object.entries(rec.queuedFiles ?? {})) s.queuedFiles.set(id, paths);
+    // Nothing runs after a restart: what was queued waits for the user.
+    s.held = true;
     return s;
   }
 
@@ -293,12 +307,15 @@ export class ChatSession implements LiveSession {
         if (!live()) return;
         if (this.suppressHistory && !this.index.has(item.id) && HISTORY_KINDS.has(item.kind)) return;
         this.upsert(item);
+        void this.pump();
       },
       delta: (itemId, text) => {
         if (live()) this.delta(itemId, text);
       },
       status: (status) => {
-        if (live()) this.setStatus(status);
+        if (!live()) return;
+        this.setStatus(status);
+        void this.pump();
       },
       nativeSessionId: (id) => {
         if (!live() || id === this.nativeSessionId) return;
@@ -408,6 +425,12 @@ export class ChatSession implements LiveSession {
     this.emit({ t: 'chat.item', sessionId: this.info.id, seq: this.seq, item });
     this.file.touch(item);
     this.activity(previewOf(item));
+    if (item.kind === 'turn') {
+      // After a turn that failed, or that was stopped from elsewhere, the queue waits.
+      if (item.outcome === 'error' || (item.outcome === 'interrupted' && !this.stopping)) this.held = true;
+      this.stopping = false;
+      this.file.compact(this.items);
+    }
     if (item.kind === 'turn' && this.fanout.size === 0) this.deps.host.attention(this.info, 'turn');
     if (item.kind === 'turn' && item.contextTokens && item.contextWindow) {
       this.info.context = { tokens: item.contextTokens, window: item.contextWindow };
@@ -468,11 +491,21 @@ export class ChatSession implements LiveSession {
   }
 
   private setStatus(status: SessionStatus): void {
+    // After a failure the queue waits, also when the agent fails again.
+    if (status === 'error') this.held = true;
     if (this.info.status === status) return;
     this.flushDelta();
     this.info.status = status;
+    this.alerted = false;
     this.deps.host.changed('structure');
-    if (status === 'waiting' && this.fanout.size === 0) this.deps.host.attention(this.info, 'waiting');
+    this.alert();
+  }
+
+  /** Call the user, once, to a chat that waits for an answer with nobody looking at it. */
+  private alert(): void {
+    if (this.info.status !== 'waiting' || this.alerted || this.fanout.size > 0) return;
+    this.alerted = true;
+    this.deps.host.attention(this.info, 'waiting');
   }
 
   private notice(level: NoticeItem['level'], text: string): void {
@@ -507,6 +540,8 @@ export class ChatSession implements LiveSession {
 
   unsubscribe(sub: Subscriber): void {
     this.fanout.delete(sub);
+    // A locked phone keeps its chat open for a while: it left without seeing the question.
+    this.alert();
   }
 
   hasSubscribers(): boolean {
@@ -521,24 +556,24 @@ export class ChatSession implements LiveSession {
   }
 
   /**
-   * Images go to the session's image store (type sniffed from the bytes) and
-   * reach the agent with their stored path; other files pass through as before.
+   * Images go to the session's image store (type sniffed from the bytes); any
+   * other file is kept on this computer, where the agent opens it itself.
    */
   private async storeAttachments(
     attachments: Attachment[],
-  ): Promise<{ forAgent: AgentAttachment[]; images: ImageRef[]; others: Attachment[] }> {
-    const forAgent: AgentAttachment[] = [];
+  ): Promise<{ images: ImageRef[]; files: NonNullable<QueuedMessage['files']>; paths: string[] }> {
     const images: ImageRef[] = [];
-    const others: Attachment[] = [];
+    const files: NonNullable<QueuedMessage['files']> = [];
+    const paths: string[] = [];
     for (const a of attachments) {
       const raw = Buffer.from(a.data, 'base64');
       const looksImage = a.mediaType.startsWith('image/') || sniffImage(raw) !== undefined;
       if (!looksImage) {
-        // Any other file is kept on this computer: the agent gets where, and opens it itself.
         // oxlint-disable-next-line no-await-in-loop -- at most 10, in order
-        const path = await this.saveUpload(raw, a.name);
-        forAgent.push({ ...a, ...(path === undefined ? {} : { path }) });
-        others.push(a);
+        paths.push(await this.saveUpload(raw, a.name));
+        files.push(
+          a.name === undefined ? { mediaType: a.mediaType } : { mediaType: a.mediaType, name: a.name },
+        );
         continue;
       }
       // oxlint-disable-next-line no-await-in-loop -- at most 10, in order
@@ -547,18 +582,9 @@ export class ChatSession implements LiveSession {
         throw new UserError(`${a.name ?? 'That file'} is not a PNG, JPEG, GIF or WebP image.`);
       const res = this.deps.images.put(this.info.id, bytes, a.name);
       if (!res.ok) throw new UserError(`Could not attach ${a.name ?? 'the image'}: ${res.error}`);
-      // oxlint-disable-next-line no-await-in-loop -- see above
-      const path = await this.deps.images.pathOf(this.info.id, res.ref.id);
       images.push(res.ref);
-      forAgent.push({
-        mediaType: res.ref.mediaType,
-        data: bytes === raw ? a.data : Buffer.from(bytes).toString('base64'),
-        ...(a.name === undefined ? {} : { name: a.name }),
-        ...(path === undefined ? {} : { path }),
-        ref: res.ref,
-      });
     }
-    return { forAgent, images, others };
+    return { images, files, paths };
   }
 
   /** Where the files sent to this chat are kept (next to its images). */
@@ -566,7 +592,7 @@ export class ChatSession implements LiveSession {
     return join(dirname(this.deps.images.root), 'uploads', this.info.id);
   }
 
-  private async saveUpload(bytes: Buffer, name: string | undefined): Promise<string | undefined> {
+  private async saveUpload(bytes: Buffer, name: string | undefined): Promise<string> {
     const safe = (name ?? 'file').replace(/[^\w.\- ]+/g, '_').slice(-120) || 'file';
     const path = join(this.uploadsDir(), `${Date.now().toString(36)}-${randomId().slice(0, 4)}-${safe}`);
     try {
@@ -575,42 +601,136 @@ export class ChatSession implements LiveSession {
       return path;
     } catch (err) {
       log.warn(`could not save an attached file for ${this.info.id}`, err);
-      return undefined;
+      throw new UserError(`Could not attach ${name ?? 'the file'}: it could not be saved on the computer.`);
     }
   }
 
-  /** Adds the UserItem and hands the message to the agent. Returns the item id. */
-  async send(text: string, attachments: Attachment[] | undefined): Promise<string> {
-    await this.ensureLoaded();
-    const item: UserItem = { id: `u_${randomId()}`, ts: Date.now(), kind: 'user', text };
-    let forAgent: AgentAttachment[] | undefined;
-    if (attachments !== undefined && attachments.length > 0) {
-      const stored = await this.storeAttachments(attachments);
-      forAgent = stored.forAgent;
-      if (stored.images.length > 0) item.images = stored.images;
-      // Transcripts carry no inline bytes any more: only what the other files were.
-      if (stored.others.length > 0)
-        item.attachments = stored.others.map((a) =>
-          a.name === undefined ? { mediaType: a.mediaType } : { mediaType: a.mediaType, name: a.name },
-        );
+  /** What the agent gets with a message: its images and files, read back from where they were stored. */
+  private async attachmentsOf(m: QueuedMessage): Promise<AgentAttachment[]> {
+    const { images } = this.deps;
+    const id = this.info.id;
+    const out: AgentAttachment[] = [];
+    for (const ref of m.images ?? []) {
+      // oxlint-disable-next-line no-await-in-loop -- at most 10, in order
+      const [data, path] = await Promise.all([
+        images.base64(id, ref.id).catch(() => undefined),
+        images.pathOf(id, ref.id),
+      ]);
+      if (data === undefined) continue;
+      out.push({
+        mediaType: ref.mediaType,
+        data,
+        ...(ref.name === undefined ? {} : { name: ref.name }),
+        ...(path === undefined ? {} : { path }),
+        ref,
+      });
     }
-    if (this.info.archived === true) {
-      // Sending to an archived chat brings it back to the sidebar.
-      delete this.info.archived;
-      this.deps.host.changed('structure');
+    const paths = this.queuedFiles.get(m.id) ?? [];
+    for (const [i, file] of (m.files ?? []).entries()) {
+      const path = paths[i];
+      if (path === undefined) continue;
+      // oxlint-disable-next-line no-await-in-loop -- see above
+      const bytes = await readFile(path).catch(() => undefined);
+      if (bytes !== undefined) out.push({ ...file, data: bytes.toString('base64'), path });
     }
-    this.upsert(item);
+    return out;
+  }
+
+  private setQueued(queued: QueuedMessage[]): void {
+    if (queued.length > 0) this.info.queued = queued;
+    else delete this.info.queued;
+    this.deps.host.changed('structure');
+  }
+
+  /**
+   * Queues the message, which goes out as soon as the agent can take it (see
+   * pump): at once when no turn runs. Returns the id of its UserItem. A `key`
+   * seen before is answered with the id it got then, and sends nothing.
+   */
+  async send(text: string, attachments: Attachment[] | undefined, key?: string): Promise<string> {
+    const sent = key === undefined ? undefined : this.sentKeys.get(key);
+    if (sent !== undefined) return sent;
+    const message: QueuedMessage = { id: `u_${randomId()}`, text };
+    if (key !== undefined) {
+      this.sentKeys.set(key, message.id);
+      for (const old of this.sentKeys.keys()) {
+        if (this.sentKeys.size <= SENT_KEYS_MAX) break;
+        this.sentKeys.delete(old);
+      }
+    }
+    try {
+      await this.ensureLoaded();
+      if (attachments !== undefined && attachments.length > 0) {
+        // Stored now, so a file that cannot be attached fails this send, not a later one.
+        const stored = await this.storeAttachments(attachments);
+        if (stored.images.length > 0) message.images = stored.images;
+        if (stored.files.length > 0) message.files = stored.files;
+        if (stored.paths.length > 0) this.queuedFiles.set(message.id, stored.paths);
+      }
+    } catch (err) {
+      if (key !== undefined) this.sentKeys.delete(key);
+      throw err;
+    }
+    // Sending to an archived chat brings it back to the sidebar.
+    if (this.info.archived === true) delete this.info.archived;
     if (this.autoTitle && text.trim() !== '') {
       this.info.title = oneLine(text, 60).replace(/^…/, '');
       this.autoTitle = false;
-      this.deps.host.changed('structure');
     }
-    void this.deliver(text, forAgent);
-    return item.id;
+    this.setQueued([...(this.info.queued ?? []), message]);
+    // A new message also lets go of what a stopped or failed turn left waiting, in order.
+    this.held = false;
+    void this.pump();
+    return message.id;
   }
 
-  private async deliver(text: string, attachments: AgentAttachment[] | undefined): Promise<void> {
-    const agent = await this.ensureAgent();
+  /** Can the first queued message go out now: no turn runs, or the agent takes one in the middle of its turn? */
+  private canDeliver(): boolean {
+    if (this.info.queued === undefined || this.held || this.disposed) return false;
+    const busy = this.info.status === 'running' || this.info.status === 'waiting';
+    return !busy || this.agent?.acceptsMessage?.() === true;
+  }
+
+  /**
+   * Sends queued messages for as long as the agent can take one. Called whenever
+   * that may have changed: a message joined the queue, the agent reported
+   * something, the user let a held queue go.
+   */
+  private async pump(): Promise<void> {
+    if (this.pumping || !this.canDeliver()) return;
+    this.pumping = true;
+    try {
+      await this.ensureLoaded();
+      while (this.canDeliver()) {
+        const next = this.info.queued?.[0];
+        if (next === undefined) break;
+        // oxlint-disable-next-line no-await-in-loop -- one message after another
+        const attachments = await this.attachmentsOf(next);
+        // The agent went on meanwhile, or the message was taken back: look again.
+        if (!this.canDeliver() || this.info.queued?.[0] !== next) continue;
+        this.setQueued(this.info.queued.slice(1));
+        this.queuedFiles.delete(next.id);
+        // Its place in the transcript is where its turn starts.
+        this.upsert({
+          id: next.id,
+          ts: Date.now(),
+          kind: 'user',
+          text: next.text,
+          ...(next.images === undefined ? {} : { images: next.images }),
+          // Transcripts carry no inline bytes: only what the other files were.
+          ...(next.files === undefined ? {} : { attachments: next.files }),
+        });
+        // oxlint-disable-next-line no-await-in-loop -- see above
+        await this.deliver(next.text, attachments);
+      }
+    } finally {
+      this.pumping = false;
+    }
+  }
+
+  private async deliver(text: string, attachments: AgentAttachment[]): Promise<void> {
+    // No await when the agent runs: it said it can take the message now, not later.
+    const agent = this.agent ?? (await this.ensureAgent());
     if (agent === undefined) return;
     // A pending permission / question keeps the session `waiting`: the adapter only
     // reports status changes, so it would not correct an overwrite here.
@@ -622,14 +742,33 @@ export class ChatSession implements LiveSession {
       this.deps.host.changed('structure');
     }
     try {
-      await agent.send(body, attachments);
+      await agent.send(body, attachments.length > 0 ? attachments : undefined);
     } catch (err) {
       this.notice('error', `Failed to send: ${err instanceof Error ? err.message : String(err)}`);
       this.setStatus('error');
     }
   }
 
+  /** Take a message out of the queue (SessionInfo.queued). */
+  unqueue(itemId: string): void {
+    const queued = this.info.queued ?? [];
+    if (!queued.some((m) => m.id === itemId)) return;
+    this.setQueued(queued.filter((m) => m.id !== itemId));
+    for (const path of this.queuedFiles.get(itemId) ?? [])
+      void rm(path, { force: true }).catch(() => undefined);
+    this.queuedFiles.delete(itemId);
+  }
+
+  /** Send what the queue holds after a stopped or failed turn. */
+  sendQueued(): void {
+    this.held = false;
+    void this.pump();
+  }
+
   interrupt(): void {
+    // Stop means stop: what waits in the queue stays there until the user sends it.
+    this.held = true;
+    this.stopping = this.info.status === 'running' || this.info.status === 'waiting';
     this.agent?.interrupt().catch((err: unknown) => log.warn(`interrupt failed in ${this.info.id}`, err));
   }
 
@@ -699,6 +838,8 @@ export class ChatSession implements LiveSession {
     // Late events of the stopped process are ignored from here on.
     this.generation += 1;
     this.commands = undefined;
+    // What is queued stays, and waits for the user.
+    this.held = true;
     if (!this.disposed) this.setStatus('idle');
     await this.file.flush();
   }
@@ -710,6 +851,7 @@ export class ChatSession implements LiveSession {
       titleLocked: this.titleLocked,
       ...(this.nativeSessionId === undefined ? {} : { nativeSessionId: this.nativeSessionId }),
       ...(this.fork === undefined ? {} : { fork: this.fork }),
+      ...(this.queuedFiles.size === 0 ? {} : { queuedFiles: Object.fromEntries(this.queuedFiles) }),
     };
   }
 
@@ -744,6 +886,15 @@ export class ChatSession implements LiveSession {
         .catch((err: unknown) => log.warn(`agent dispose failed for ${this.info.id}`, err));
     }
     await this.file.flush();
+  }
+
+  /**
+   * Start the agent now instead of with the next message: a chat followed from
+   * another app (Cursor) gets events before anyone sends one. Does nothing when
+   * it already runs.
+   */
+  async startAgentNow(): Promise<void> {
+    await this.ensureAgent();
   }
 
   async removeFiles(): Promise<void> {

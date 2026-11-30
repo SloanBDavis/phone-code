@@ -1,13 +1,15 @@
 import { batch } from '@preact/signals';
-import type { Attachment, ClientMessage, RpcResults, ServerMessage } from '@wandr/protocol';
+import type { Attachment, ChatItem, ClientMessage, RpcResults, ServerMessage } from '@wandr/protocol';
 import {
   applySessions,
   appendDelta,
+  type ChatState,
   chatOf,
   conn,
   deviceId,
   host,
   isDemo,
+  isPendingAsk,
   type PendingSend,
   resetChat,
   sessions,
@@ -37,8 +39,23 @@ interface PendingRpc {
 const RPC_TIMEOUT = 20_000;
 
 type Batched = Extract<ServerMessage, { t: 'sessions' | 'chat.snapshot' | 'chat.item' | 'chat.delta' }>;
+type Decision = Extract<ClientMessage, { t: 'chat.permission' | 'chat.answer' }>;
 
-const withPatch = (p: PendingSend, patch: Partial<PendingSend>): PendingSend => ({ ...p, ...patch });
+/**
+ * Sent now or not at all. Later they would act on a moment that has passed: a key typed
+ * into a terminal, or Stop, or a word about the queue, minutes ago. Subscriptions are
+ * made again on every connection.
+ */
+const NOW_OR_NEVER: ReadonlySet<ClientMessage['t']> = new Set([
+  'ping',
+  'hello',
+  'sub',
+  'unsub',
+  'term.input',
+  'chat.interrupt',
+  'chat.unqueue',
+  'chat.sendQueued',
+]);
 
 let counter = 0;
 export const uid = (prefix = 'c'): string =>
@@ -46,8 +63,9 @@ export const uid = (prefix = 'c'): string =>
 
 /**
  * Everything above the transport: rpc bookkeeping, ref-counted
- * subscriptions with resume-from-seq, an outbox while disconnected, and
- * per-frame batching of chat updates into the signal store.
+ * subscriptions with resume-from-seq (held only while the page is on screen),
+ * an outbox while disconnected, and per-frame batching of chat updates into
+ * the signal store.
  */
 class Client {
   private transport: Transport | null = null;
@@ -56,6 +74,8 @@ class Client {
   private readonly subs = new Map<string, number>();
   private readonly seqs = new Map<string, number>();
   private readonly term = new Map<string, Set<TermListener>>();
+  /** Approvals and answers the daemon has not confirmed yet, by item id. */
+  private readonly decisions = new Map<string, Decision>();
   private inbox: Batched[] = [];
   private flushScheduled = false;
 
@@ -69,9 +89,11 @@ class Client {
         conn.value = { status, detail };
       },
     });
+    document.addEventListener('visibilitychange', this.onVisibility);
   }
 
   stop(): void {
+    document.removeEventListener('visibilitychange', this.onVisibility);
     this.transport?.stop();
     this.transport = null;
     for (const p of this.rpcs.values()) {
@@ -82,6 +104,7 @@ class Client {
     this.outbox = [];
     this.subs.clear();
     this.seqs.clear();
+    this.decisions.clear();
     batch(() => {
       conn.value = { status: 'idle' };
       sessions.value = [];
@@ -100,21 +123,41 @@ class Client {
     return this.transport.image(sessionId, imageId, width);
   }
 
-  send(msg: ClientMessage): void {
-    if (this.transport?.send(msg)) return;
-    if (msg.t === 'ping' || msg.t === 'hello') return;
+  /** Sends now, or once connected. False when it did neither (see NOW_OR_NEVER). */
+  send(msg: ClientMessage): boolean {
+    if (this.transport?.send(msg)) return true;
+    if (NOW_OR_NEVER.has(msg.t)) return false;
     this.outbox.push(msg);
+    return true;
+  }
+
+  /**
+   * Answers an approval or a question. The card shows the answer at once and the daemon
+   * confirms it by sending the item with its new status. Until it has, the answer is
+   * kept and sent again when the connection is back: the first may have gone into a
+   * dead socket, and answering twice does no harm.
+   */
+  decide(msg: Decision): void {
+    this.decisions.set(msg.itemId, msg);
+    this.transport?.send(msg);
   }
 
   rpc<R extends RpcRequest>(req: R): Promise<RpcResults[R['t']]> {
     const id = uid('r');
     return new Promise<RpcResults[R['t']]>((resolve, reject) => {
-      const timer = window.setTimeout(() => {
+      const expire = (): void => {
+        // Still going out (photos on a slow link): the host has had nothing to answer
+        // yet. Its time starts when the bytes have left.
+        if ((this.transport?.buffered() ?? 0) > 0) {
+          pending.timer = window.setTimeout(expire, RPC_TIMEOUT);
+          return;
+        }
         this.rpcs.delete(id);
         this.outbox = this.outbox.filter((m) => !('id' in m) || m.id !== id);
         reject(new Error('The host did not answer in time'));
-      }, RPC_TIMEOUT);
-      this.rpcs.set(id, { resolve, reject, timer });
+      };
+      const pending = { resolve, reject, timer: window.setTimeout(expire, RPC_TIMEOUT) };
+      this.rpcs.set(id, pending);
       this.send({ ...req, id });
     });
   }
@@ -123,7 +166,7 @@ class Client {
   subscribe(sessionId: string): () => void {
     const n = this.subs.get(sessionId) ?? 0;
     this.subs.set(sessionId, n + 1);
-    if (n === 0) this.sendSub(sessionId);
+    if (n === 0 && !document.hidden) this.sendSub(sessionId);
     let done = false;
     return () => {
       if (done) return;
@@ -159,15 +202,31 @@ class Client {
   /** Optimistic send: the bubble appears immediately and settles on ack. */
   async sendChat(sessionId: string, text: string, attachments: Attachment[] = []): Promise<void> {
     const c = chatOf(sessionId);
-    const localId = uid('local');
     const images = attachments.map((a) => `data:${a.mediaType};base64,${a.data}`);
-    c.pending.value = [
-      ...c.pending.value,
-      { localId, text, images, ts: Date.now(), status: 'sending' as const },
-    ];
-    const patch = (p: Partial<PendingSend>): void => {
-      c.pending.value = c.pending.value.map((x) => (x.localId === localId ? withPatch(x, p) : x));
+    const p: PendingSend = {
+      localId: uid('local'),
+      text,
+      attachments,
+      images,
+      ts: Date.now(),
+      status: 'sending',
     };
+    c.pending.value = [...c.pending.value, p];
+    await this.deliver(c, p);
+  }
+
+  /** The same message again, under the same key: if the first did arrive, nothing is sent twice. */
+  retrySend(sessionId: string, localId: string): void {
+    const c = chatOf(sessionId);
+    const p = c.pending.value.find((x) => x.localId === localId);
+    if (p) void this.deliver(c, p);
+  }
+
+  private async deliver(c: ChatState, { localId, text, attachments }: PendingSend): Promise<void> {
+    const patch = (v: Partial<PendingSend>): void => {
+      c.pending.value = c.pending.value.map((x) => (x.localId === localId ? { ...x, ...v } : x));
+    };
+    patch({ status: 'sending', error: undefined });
     // Upload progress: how much of the message the socket has handed to the network.
     let timer: number | undefined;
     if (attachments.length) {
@@ -181,33 +240,16 @@ class Client {
     try {
       const res = await this.rpc({
         t: 'chat.send',
-        sessionId,
+        sessionId: c.sessionId,
         text,
         ...(attachments.length ? { attachments } : {}),
+        key: localId,
       }).finally(() => clearInterval(timer));
-      if (c.items.has(res.itemId)) c.pending.value = c.pending.value.filter((p) => p.localId !== localId);
-      else
-        c.pending.value = c.pending.value.map((p) =>
-          p.localId === localId ? withPatch(p, { awaitId: res.itemId }) : p,
-        );
+      if (c.items.has(res.itemId)) c.pending.value = c.pending.value.filter((x) => x.localId !== localId);
+      else patch({ awaitId: res.itemId });
     } catch (e) {
-      const error = e instanceof Error ? e.message : undefined;
-      c.pending.value = c.pending.value.map((p) =>
-        p.localId === localId ? withPatch(p, { status: 'failed', progress: undefined, error }) : p,
-      );
+      patch({ status: 'failed', progress: undefined, error: e instanceof Error ? e.message : undefined });
     }
-  }
-
-  retrySend(sessionId: string, localId: string): void {
-    const c = chatOf(sessionId);
-    const p = c.pending.value.find((x) => x.localId === localId);
-    if (!p) return;
-    c.pending.value = c.pending.value.filter((x) => x.localId !== localId);
-    const attachments: Attachment[] = p.images.map((url) => {
-      const [head = '', data = ''] = url.split(',');
-      return { mediaType: head.slice(5, head.indexOf(';')), data };
-    });
-    void this.sendChat(sessionId, p.text, attachments);
   }
 
   private sendSub(sessionId: string): void {
@@ -226,8 +268,9 @@ class Client {
         const out = this.outbox;
         this.outbox = [];
         // Subscriptions first so queued sends land in a subscribed session.
-        for (const id of this.subs.keys()) this.sendSub(id);
-        for (const msg of out) if (msg.t !== 'sub' && msg.t !== 'unsub') this.send(msg);
+        if (!document.hidden) for (const id of this.subs.keys()) this.sendSub(id);
+        for (const msg of out) this.send(msg);
+        for (const d of this.decisions.values()) this.transport?.send(d);
         return;
       }
       case 'res': {
@@ -269,6 +312,22 @@ class Client {
     }
   }
 
+  /**
+   * A hidden page watches nothing, so the daemon knows nobody is looking and notifies.
+   * Back on screen, each session resumes after the last event seen.
+   */
+  private readonly onVisibility = (): void => {
+    for (const id of this.subs.keys()) {
+      if (document.hidden) this.send({ t: 'unsub', sessionId: id });
+      else this.sendSub(id);
+    }
+  };
+
+  /** The daemon's word on an item: an approval or question it no longer waits on has its answer. */
+  private confirm(item: ChatItem): void {
+    if (!isPendingAsk(item)) this.decisions.delete(item.id);
+  }
+
   private fresh(sessionId: string, seq: number): boolean {
     const last = this.seqs.get(sessionId);
     if (last !== undefined && seq <= last) return false;
@@ -297,9 +356,12 @@ class Client {
           case 'chat.snapshot':
             this.seqs.set(m.sessionId, m.seq);
             resetChat(m.sessionId, m.items);
+            for (const item of m.items) this.confirm(item);
             break;
           case 'chat.item':
-            if (this.fresh(m.sessionId, m.seq)) upsertItem(m.sessionId, m.item);
+            if (!this.fresh(m.sessionId, m.seq)) break;
+            upsertItem(m.sessionId, m.item);
+            this.confirm(m.item);
             break;
           case 'chat.delta':
             if (this.fresh(m.sessionId, m.seq)) appendDelta(m.sessionId, m.itemId, m.text);

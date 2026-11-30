@@ -73,6 +73,20 @@ export class WsClient {
     }
   }
 
+  /** Resolves once `cond` holds: it is looked at again with every frame that arrives. */
+  async until(cond: () => boolean, ms = 10_000): Promise<void> {
+    const deadline = Date.now() + ms;
+    while (!cond()) {
+      if (this.closed) throw new Error(`socket closed (${this.closeCode}) while waiting`);
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error('timed out');
+      await new Promise<void>((r) => {
+        this.waiters.push(r);
+        setTimeout(r, left);
+      });
+    }
+  }
+
   /** Resolves with the close code once the daemon closed the socket. */
   async waitClosed(ms = 10_000): Promise<number | undefined> {
     const deadline = Date.now() + ms;

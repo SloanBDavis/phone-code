@@ -12,7 +12,7 @@ export function openViewer(pics: Pic[], index: number): void {
   openLayer((close, closing) => <Viewer pics={pics} start={index} close={close} closing={closing} />);
 }
 
-const WIDTH = { bubble: 220, inline: 260, tool: 72 } as const;
+const WIDTH = { bubble: 220, inline: 260, tool: 72, queue: 32 } as const;
 
 function Thumb({
   pic,
@@ -54,7 +54,7 @@ function Thumb({
   );
 }
 
-/** Images in a bubble, a message or a tool card: thumbnails, tap for the viewer. */
+/** Images in a bubble, a message, a tool card or a queued message: thumbnails, tap for the viewer. */
 export function Thumbs({
   pics,
   variant,

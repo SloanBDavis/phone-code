@@ -5,10 +5,10 @@
  * without the "jsonrpc" field). Chosen over `codex exec --json` because only
  * app-server has approvals, interrupt and resume. Message shapes come from
  * `codex app-server generate-ts` of codex-cli 0.171.0 (stable API only, no
- * `experimentalApi`), and the framing was checked against the real binary
- * (initialize, thread/start, turn/start, error/turn/completed notifications,
- * thread/resume, thread/turns/list); model turns themselves could not be run
- * here (no OpenAI credentials).
+ * `experimentalApi`). Run for real against codex-cli 0.153.4, signed in
+ * (e2e/tests/codex-real.spec.ts): an answer, a command and a file edit with their
+ * approvals, turn/interrupt, and thread/resume after a daemon restart. Questions,
+ * sub-agents, plan updates, skills and images were only run against the fake.
  *
  * Flow: initialize -> initialized -> thread/start | thread/resume (+ thread/turns/list
  * for history) -> turn/start per message, turn/interrupt to stop. The server
@@ -68,8 +68,8 @@ import {
   attachmentText,
 } from '../shared/common.ts';
 import { childEnv, runQuick, spawnAgent, type SpawnedAgent } from '../shared/proc.ts';
+import { DAEMON_VERSION } from '../../config.ts';
 
-const CLIENT_VERSION = '0.1.0';
 const DEFAULT_MODELS: ModelOption[] = [{ id: 'gpt-5-codex' }, { id: 'gpt-5' }];
 
 /**
@@ -251,7 +251,7 @@ class CodexSession implements AgentSession {
     void proc.exited.then((info) => this.onExit(proc, info));
     try {
       await this.call('initialize', {
-        clientInfo: { name: 'wandr', title: 'wandr', version: CLIENT_VERSION },
+        clientInfo: { name: 'wandr', title: 'wandr', version: DAEMON_VERSION },
         capabilities: { experimentalApi: false, requestAttestation: false },
       });
       this.notify('initialized');
@@ -263,9 +263,7 @@ class CodexSession implements AgentSession {
         ...(this.model ? { model: this.model } : {}),
       };
       const res = rec(
-        resumeId
-          ? await this.call('thread/resume', { threadId: resumeId, ...common, excludeTurns: true })
-          : await this.call('thread/start', common),
+        resumeId ? await this.resumeThread(resumeId, common) : await this.call('thread/start', common),
       );
       const thread = rec(res.thread);
       this.threadId = str(thread.id);
@@ -281,7 +279,8 @@ class CodexSession implements AgentSession {
         permissionMode: this.mode,
         ...(name ? { title: name } : {}),
       });
-      if (resumeId && loadHistory && this.threadId) await this.loadHistory(this.threadId);
+      // Only of the thread asked for: one that took its place (resumeThread) has no past.
+      if (loadHistory && this.threadId && this.threadId === resumeId) await this.loadHistory(resumeId);
       // A chosen level goes out with the first turn.
       this.overridesDirty = this.effort !== undefined;
       void this.discoverModels();
@@ -291,8 +290,24 @@ class CodexSession implements AgentSession {
         this.notice('error', `Could not start Codex: ${errorMessage(e)}`);
         this.status.crashed = true;
         this.status.emit();
+        // Not usable as it is: stop it, so the next message starts a new one.
+        this.proc = undefined;
+        void proc.kill();
       }
       throw e;
+    }
+  }
+
+  /**
+   * Codex saves a thread with its first turn, so one that never had a message cannot
+   * be resumed ("no rollout found for thread id …"): a new thread takes its place.
+   */
+  private async resumeThread(threadId: string, common: Rec): Promise<unknown> {
+    try {
+      return await this.call('thread/resume', { threadId, ...common, excludeTurns: true });
+    } catch (e) {
+      if (!/no rollout found/i.test(errorMessage(e))) throw e;
+      return this.call('thread/start', common);
     }
   }
 
@@ -451,6 +466,7 @@ class CodexSession implements AgentSession {
     this.finishOpenItems('error');
     this.status.turnActive = false;
     this.turnId = undefined;
+    this.interruptRequested = false;
     this.notice('error', text);
     if (wasActive) {
       this.events.upsert({
@@ -634,8 +650,7 @@ class CodexSession implements AgentSession {
     }
     switch (method) {
       case 'turn/started': {
-        const turn = rec(p.turn);
-        this.turnId = str(turn.id) ?? this.turnId;
+        this.turnStarted(str(rec(p.turn).id));
         if (!this.status.turnActive) this.beginTurn();
         return;
       }
@@ -801,6 +816,13 @@ class CodexSession implements AgentSession {
     }
     const item: ChatItem = { kind, id: itemId, ts: Date.now(), text: delta, streaming: true };
     this.upsertItem(item);
+  }
+
+  /** The running turn's id, from whichever says it first. A stop asked for before goes out now. */
+  private turnStarted(id: string | undefined): void {
+    if (!id || id === this.turnId) return;
+    this.turnId = id;
+    if (this.interruptRequested) void this.interruptTurn(id);
   }
 
   private beginTurn(): void {
@@ -1084,8 +1106,8 @@ class CodexSession implements AgentSession {
   async send(text: string, attachments?: AgentAttachment[]): Promise<void> {
     if (this.disposed) throw new Error('Session is closed');
     if (!this.proc) {
-      // Crashed earlier: start a fresh app-server on the same thread.
-      this.ready = this.boot(this.threadId, false);
+      // Crashed earlier, or never got going: start a fresh app-server on the same thread.
+      this.ready = this.boot(this.threadId ?? this.opts.resumeId, false);
     }
     try {
       await this.ready;
@@ -1120,22 +1142,24 @@ class CodexSession implements AgentSession {
       if (this.model) params.model = this.model;
       if (this.effort) params.effort = this.effort;
     }
-    if (!this.status.turnActive) this.beginTurn();
+    const duringTurn = this.status.turnActive;
+    if (!duringTurn) this.beginTurn();
     const proc = this.proc;
     try {
       const res = rec(await this.call('turn/start', params));
-      this.turnId = str(rec(res.turn).id) ?? this.turnId;
+      this.turnStarted(str(rec(res.turn).id));
       this.overridesDirty = false;
     } catch (e) {
       if (this.proc !== proc) return; // lost the process: lost() ended the turn
-      this.failTurn(`Codex rejected the message: ${errorMessage(e)}`);
+      this.rejected(duringTurn, `Codex rejected the message: ${errorMessage(e)}`);
     }
   }
 
   /** Built-in commands mapped to app-server methods. True when `name` was one of them. */
   private async runCommand(name: string, args: string): Promise<boolean> {
     if (!this.threadId || (name !== 'compact' && name !== 'review')) return false;
-    if (!this.status.turnActive) this.beginTurn();
+    const duringTurn = this.status.turnActive;
+    if (!duringTurn) this.beginTurn();
     try {
       if (name === 'compact') await this.call('thread/compact/start', { threadId: this.threadId });
       else
@@ -1144,9 +1168,18 @@ class CodexSession implements AgentSession {
           target: args ? { type: 'custom', instructions: args } : { type: 'uncommittedChanges' },
         });
     } catch (e) {
-      this.failTurn(`Codex could not run /${name}: ${errorMessage(e)}`);
+      this.rejected(duringTurn, `Codex could not run /${name}: ${errorMessage(e)}`);
     }
     return true;
+  }
+
+  /**
+   * Codex did not take a message. A turn that was already running goes on; otherwise
+   * the message's own turn ends here.
+   */
+  private rejected(duringTurn: boolean, text: string): void {
+    if (duringTurn) this.notice('error', text);
+    else this.failTurn(text);
   }
 
   /** A message that never started a turn: say why and end it as an error (the core shows it running). */
@@ -1160,20 +1193,28 @@ class CodexSession implements AgentSession {
       error: text,
     });
     this.status.turnActive = false;
+    this.interruptRequested = false;
     this.status.emit(true);
   }
 
   async interrupt(): Promise<void> {
-    if (!this.threadId || !this.turnId || !this.proc) {
+    if (!this.proc || !this.status.turnActive) {
       // No turn to interrupt, but the app-server may still be asking: decline what is pending.
       this.declineAllPending();
       return;
     }
     this.interruptRequested = true;
     this.cancelAllPending();
+    // A turn whose id is not known yet is interrupted when it arrives (turnStarted).
+    if (this.turnId) await this.interruptTurn(this.turnId);
+  }
+
+  private async interruptTurn(turnId: string): Promise<void> {
     try {
-      await this.call('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }, 10_000);
+      await this.call('turn/interrupt', { threadId: this.threadId, turnId }, 10_000);
     } catch (e) {
+      // Not stopped: the turn goes on, and its end is not an interruption.
+      this.interruptRequested = false;
       this.notice('warn', `Interrupt failed: ${errorMessage(e)}`);
     }
   }
@@ -1219,7 +1260,7 @@ async function probeModels(): Promise<ModelOption[] | undefined> {
     id: 1,
     method: 'initialize',
     params: {
-      clientInfo: { name: 'wandr', title: 'wandr', version: CLIENT_VERSION },
+      clientInfo: { name: 'wandr', title: 'wandr', version: DAEMON_VERSION },
       capabilities: null,
     },
   });
@@ -1237,6 +1278,7 @@ export function createCodexAdapter(): AgentAdapter {
   return {
     kind: 'codex',
     name: 'Codex',
+    shortName: 'Codex',
     monogram: 'Cx',
     history: { list: () => listCodexFiles(), extract: extractCodex },
     // Its image generation tool saves under $CODEX_HOME.

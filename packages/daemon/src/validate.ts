@@ -160,6 +160,7 @@ function parseObject(o: Obj): ClientMessage {
       return { t, id: str(o, 'id', ID_MAX, 1), sessionId: str(o, 'sessionId', ID_MAX, 1) };
     case 'cursor.connect':
     case 'cursor.disconnect':
+    case 'host.info':
       return { t, id: str(o, 'id', ID_MAX, 1) };
     case 'fs.list': {
       const path = optStr(o, 'path', 4096);
@@ -194,15 +195,20 @@ function parseObject(o: Obj): ClientMessage {
       return { t, sessionId: str(o, 'sessionId', ID_MAX, 1) };
     case 'chat.send': {
       const att = attachments(o['attachments']);
+      const key = optStr(o, 'key', ID_MAX);
       return {
         t,
         id: str(o, 'id', ID_MAX, 1),
         sessionId: str(o, 'sessionId', ID_MAX, 1),
         text: str(o, 'text', TEXT_MAX),
         ...(att === undefined ? {} : { attachments: att }),
+        ...(key === undefined ? {} : { key }),
       };
     }
+    case 'chat.unqueue':
+      return { t, sessionId: str(o, 'sessionId', ID_MAX, 1), itemId: str(o, 'itemId', ID_MAX, 1) };
     case 'chat.interrupt':
+    case 'chat.sendQueued':
       return { t, sessionId: str(o, 'sessionId', ID_MAX, 1) };
     case 'chat.permission': {
       const message = optStr(o, 'message', 10_000);

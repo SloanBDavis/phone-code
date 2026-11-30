@@ -522,9 +522,10 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
                 data-testid="settings-unpair"
                 onClick={() =>
                   void alertDialog({
-                    title: 'Unpair this phone?',
-                    message:
-                      'You will need to scan a new QR code from your computer to connect again. A Home Screen app set up from this page is unpaired too.',
+                    title: inMacApp() ? 'Unpair this app?' : 'Unpair this phone?',
+                    message: inMacApp()
+                      ? 'It will need to be paired again to connect.'
+                      : 'You will need to scan a new QR code from your computer to connect again. A Home Screen app set up from this page is unpaired too.',
                     confirm: 'Unpair',
                     destructive: true,
                     testid: 'unpair-dialog',

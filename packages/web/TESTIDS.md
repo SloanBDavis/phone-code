@@ -12,17 +12,18 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 
 ## Shell
 
-| id                            | element                                                                         |
-| ----------------------------- | ------------------------------------------------------------------------------- |
-| `shell`                       | app shell [`data-drawer`: open, closed; class `wide` on two-pane layouts]       |
-| `sidebar`, `sidebar-list`     | the chats sidebar (drawer on phones) and its scrolling list                     |
-| `open-sidebar`, `new-chat`    | top-bar buttons on phones: open the drawer, start a new chat                    |
-| `edge-swipe`, `drawer-scrim`  | left-edge strip that drags the drawer open; dimmed chat that drags/taps it shut |
-| `screen-chat`                 | chat pane [`data-session-id` (empty in a new chat), `data-draft`]               |
-| `screen-terminal`             | terminal [`data-session-id`]                                                    |
-| `screen-loading`              | a session not loaded yet                                                        |
-| `lazy-loading`, `lazy-failed` | a code-split view loading / failed to load (with retry)                         |
-| `toast`, `toast-undo`         | transient toast, its Undo action (after Archive)                                |
+| id                            | element                                                                                                          |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `shell`                       | app shell [`data-drawer`: open, closed; class `wide` on two-pane layouts]                                        |
+| `sidebar`, `sidebar-list`     | the chats sidebar (drawer on phones) and its scrolling list                                                      |
+| `open-sidebar`, `new-chat`    | top-bar buttons on phones: open the drawer, start a new chat                                                     |
+| `edge-swipe`, `drawer-scrim`  | left-edge strip that drags the drawer open; dimmed chat that drags/taps it shut                                  |
+| `screen-chat`                 | chat pane [`data-session-id` (empty in a new chat), `data-draft`]                                                |
+| `screen-terminal`             | terminal [`data-session-id`]                                                                                     |
+| `screen-loading`              | a session not loaded yet                                                                                         |
+| `away-note`, `away-action`    | in a session not loaded yet: why the computer is not there (unreachable, offline, outdated), and Retry or Reload |
+| `lazy-loading`, `lazy-failed` | a code-split view loading / failed to load (with retry)                                                          |
+| `toast`, `toast-undo`         | transient toast, its Undo action (after Archive)                                                                 |
 
 ## Pairing
 
@@ -43,21 +44,21 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 
 ## Sidebar
 
-| id                                                              | element                                                                                                |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `open-computer`                                                 | host name + connection, opens "This computer"                                                          |
-| `conn-state`                                                    | connection label [`data-status`: connecting, open, reconnecting, offline, unauthorized; `data-secure`] |
-| `conn-retry`                                                    | retry link while reconnecting/offline                                                                  |
-| `sidebar-new-chat`                                              | New chat                                                                                               |
-| `demo-banner`                                                   | demo notice                                                                                            |
-| `section-waiting`, `section-chats`                              | "Needs you" and the other chats                                                                        |
-| `session-row`                                                   | a row [`data-session-id`, `data-status`, `data-agent` (agent id, agent sessions only)]                 |
-| `session-unread`                                                | unread dot inside a row                                                                                |
-| `session-archive`                                               | swipe action (a full swipe runs it)                                                                    |
-| `row-menu`, `menu-rename`, `menu-archive`, `menu-delete`        | long-press / right-click menu of a row                                                                 |
-| `sessions-empty`                                                | no chats yet                                                                                           |
-| `rename-dialog`, `rename-dialog-input`, `rename-dialog-confirm` | rename alert                                                                                           |
-| `delete-dialog`, `delete-dialog-confirm`                        | delete confirmation                                                                                    |
+| id                                                              | element                                                                                                                       |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `open-computer`                                                 | host name + connection, opens "This computer"                                                                                 |
+| `conn-state`                                                    | connection label [`data-status`: connecting, unreachable, open, reconnecting, offline, unauthorized, outdated; `data-secure`] |
+| `conn-retry`                                                    | Retry while reconnecting, offline or unreachable; Reload when outdated                                                        |
+| `sidebar-new-chat`                                              | New chat                                                                                                                      |
+| `demo-banner`                                                   | demo notice                                                                                                                   |
+| `section-waiting`, `section-chats`                              | "Needs you" and the other chats                                                                                               |
+| `session-row`                                                   | a row [`data-session-id`, `data-status`, `data-agent` (agent id, agent sessions only)]                                        |
+| `session-unread`                                                | unread dot inside a row                                                                                                       |
+| `session-archive`                                               | swipe action (a full swipe runs it)                                                                                           |
+| `row-menu`, `menu-rename`, `menu-archive`, `menu-delete`        | long-press / right-click menu of a row                                                                                        |
+| `sessions-empty`                                                | no chats yet                                                                                                                  |
+| `rename-dialog`, `rename-dialog-input`, `rename-dialog-confirm` | rename alert                                                                                                                  |
+| `delete-dialog`, `delete-dialog-confirm`                        | delete confirmation                                                                                                           |
 
 ## All chats (search)
 
@@ -102,41 +103,42 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 
 ## Chat
 
-| id                                                                                                         | element                                                                  |
-| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `chat-title`, `chat-menu`                                                                                  | title capsule (opens the menu), the menu                                 |
-| `menu-rename`, `menu-copy`, `menu-archive`, `menu-delete`                                                  | menu items                                                               |
-| `menu-side-chat`                                                                                           | starts a side chat beside this one                                       |
-| `transcript`                                                                                               | transcript container                                                     |
-| `chat-item-user`, `chat-item-text` [`data-streaming`], `chat-item-thinking`                                | messages                                                                 |
-| `chat-item-tool` [`data-tool`, `data-status`], `tool-group`, `diff-view`                                   | tool calls                                                               |
-| `chat-item-todo`, `todo-list`, `chat-item-task` [`data-status`]                                            | plan and sub-agent cards                                                 |
-| `task-open`, `task-status`, `running-strip`, `running-chip`, `running-steps`, `watch-sheet`, `watch-close` | a sub-agent's card, the strip of what runs, and the sheet that shows one |
-| `shortcuts-sheet`, `shortcuts-list`, `shortcuts-close`, `show-sidebar`                                     | the keyboard shortcuts (⌘/), and the chats put away (⌘B)                 |
-| `chat-item-document` [`data-status`], `document-open`, `document-proceed`                                  | a document the agent wrote, and Proceed on a plan                        |
-| `document-sheet`, `document-view`, `document-close`                                                        | the document, full screen                                                |
-| `chat-item-permission` [`data-status`]                                                                     | permission card                                                          |
-| `permission-allow`, `permission-allow-always`, `permission-deny`                                           | its buttons                                                              |
-| `permission-deny-feedback`, `permission-deny-message`, `permission-deny-send`                              | deny with a message (not for ACP agents)                                 |
-| `chat-item-question` [`data-status`]                                                                       | question card                                                            |
-| `question-option`, `question-other`, `question-other-input`, `question-submit`                             | its controls                                                             |
-| `chat-item-notice`, `chat-item-turn` [`data-outcome`]                                                      | notices, turn footers                                                    |
-| `chat-item-pending` [`data-status`: sending, failed]                                                       | optimistic user bubble                                                   |
-| `ask-bar` [`data-kind`], `askbar-allow`, `askbar-deny`, `askbar-answer`                                    | sticky ask bar (hidden while its card is on screen)                      |
-| `side-bar`, `side-parent`, `side-send`, `side-done`                                                        | a side chat's bar: its parent, Send to main, Done (archives it)          |
-| `side-empty`                                                                                               | a side chat before its first message                                     |
-| `jump-latest`                                                                                              | jump-to-latest pill                                                      |
-| `composer`, `composer-input`, `composer-send`, `composer-stop`                                             | composer                                                                 |
-| `composer-attach`, `composer-file`, `composer-att`, `att-remove`                                           | add photos, file input, a thumbnail, remove it                           |
-| `chat-image` (class `loaded`), `upload-progress`                                                           | an image in a bubble/message/tool card, upload ring                      |
-| `image-viewer` [`data-index`, `data-zoomed`], `viewer-count`, `viewer-close`, `viewer-share`               | full-screen viewer                                                       |
+| id                                                                                                         | element                                                                                      |
+| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `chat-title`, `chat-menu`                                                                                  | title capsule (opens the menu), the menu                                                     |
+| `menu-rename`, `menu-copy`, `menu-archive`, `menu-delete`                                                  | menu items                                                                                   |
+| `menu-side-chat`                                                                                           | starts a side chat beside this one                                                           |
+| `transcript`                                                                                               | transcript container                                                                         |
+| `chat-item-user`, `chat-item-text` [`data-streaming`], `chat-item-thinking`                                | messages                                                                                     |
+| `chat-item-tool` [`data-tool`, `data-status`], `tool-group`, `diff-view`                                   | tool calls                                                                                   |
+| `chat-item-todo`, `todo-list`, `chat-item-task` [`data-status`]                                            | plan and sub-agent cards                                                                     |
+| `task-open`, `task-status`, `running-strip`, `running-chip`, `running-steps`, `watch-sheet`, `watch-close` | a sub-agent's card, the strip of what runs, and the sheet that shows one                     |
+| `shortcuts-sheet`, `shortcuts-list`, `shortcuts-close`, `show-sidebar`                                     | the keyboard shortcuts (⌘/), and the chats put away (⌘B)                                     |
+| `chat-item-document` [`data-status`], `document-open`, `document-proceed`                                  | a document the agent wrote, and Proceed on a plan                                            |
+| `document-sheet`, `document-view`, `document-close`                                                        | the document, full screen                                                                    |
+| `chat-item-permission` [`data-status`]                                                                     | permission card                                                                              |
+| `permission-allow`, `permission-allow-always`, `permission-deny`                                           | its buttons                                                                                  |
+| `permission-deny-feedback`, `permission-deny-message`, `permission-deny-send`                              | deny with a message (not for ACP agents)                                                     |
+| `chat-item-question` [`data-status`]                                                                       | question card                                                                                |
+| `question-option`, `question-other`, `question-other-input`, `question-submit`                             | its controls                                                                                 |
+| `chat-item-notice`, `chat-item-turn` [`data-outcome`]                                                      | notices, turn footers                                                                        |
+| `chat-item-pending` [`data-status`: sending, failed]                                                       | optimistic user bubble                                                                       |
+| `ask-bar` [`data-kind`], `askbar-allow`, `askbar-deny`, `askbar-answer`                                    | sticky ask bar (hidden while its card is on screen)                                          |
+| `side-bar`, `side-parent`, `side-send`, `side-done`                                                        | a side chat's bar: its parent, Send to main, Done (archives it)                              |
+| `side-empty`                                                                                               | a side chat before its first message                                                         |
+| `jump-latest`                                                                                              | jump-to-latest pill                                                                          |
+| `composer`, `composer-input`, `composer-send`, `composer-stop`                                             | composer (Stop while the agent works: alone, or beside Send once there is something to send) |
+| `queue` [`data-held`], `queue-label`, `queue-item`, `queue-take-back`, `queue-send`                        | queued messages in the composer: the line (Queued, Paused), one, take it back, Send now      |
+| `composer-attach`, `composer-file`, `composer-att`, `att-remove`                                           | add photos, file input, a thumbnail, remove it                                               |
+| `chat-image` (class `loaded`), `upload-progress`                                                           | an image in a bubble/message/tool card, upload ring                                          |
+| `image-viewer` [`data-index`, `data-zoomed`], `viewer-count`, `viewer-close`, `viewer-share`               | full-screen viewer                                                                           |
 
 ## Terminal
 
-| id                                                                                                                                                     | element              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
-| `terminal`                                                                                                                                             | xterm container      |
-| `term-title`                                                                                                                                           | title capsule (menu) |
-| `term-font-smaller`, `term-font-larger`                                                                                                                | text size            |
-| `term-keybar`                                                                                                                                          | accessory key bar    |
-| `key-esc`, `key-tab`, `key-ctrl`, `key-alt` [`aria-pressed`], `key-left`, `key-up`, `key-down`, `key-right`, `key-paste`, `key-ctrl-c`, `key-keyboard` | keys                 |
+| id                                                                                                                                                     | element                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `terminal`                                                                                                                                             | xterm container                                                                               |
+| `term-title`                                                                                                                                           | title capsule (menu); its `.title-sub` says the connection while it is not open [`data-link`] |
+| `term-font-smaller`, `term-font-larger`                                                                                                                | text size                                                                                     |
+| `term-keybar`                                                                                                                                          | accessory key bar                                                                             |
+| `key-esc`, `key-tab`, `key-ctrl`, `key-alt` [`aria-pressed`], `key-left`, `key-up`, `key-down`, `key-right`, `key-paste`, `key-ctrl-c`, `key-keyboard` | keys                                                                                          |

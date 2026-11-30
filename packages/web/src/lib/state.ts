@@ -1,5 +1,5 @@
 import { signal, type Signal } from '@preact/signals';
-import type { ChatItem, HostInfo, SessionInfo, ToolDetail } from '@wandr/protocol';
+import type { Attachment, ChatItem, HostInfo, SessionInfo, ToolDetail } from '@wandr/protocol';
 import type { TransportStatus } from './transport';
 
 /**
@@ -21,8 +21,11 @@ export const sessionsLoaded = signal(false);
 export const isDemo = signal(false);
 
 export interface PendingSend {
+  /** Also the `key` it is sent with: sent again (Retry), the host still takes it once. */
   localId: string;
   text: string;
+  /** What goes with it, as sent (a retry sends the same files under the same names). */
+  attachments: Attachment[];
   images: string[]; // object/data URLs for preview
   ts: number;
   status: 'sending' | 'failed';
@@ -98,7 +101,7 @@ export function childrenOf(c: ChatState, parentId: string): Signal<string[]> {
   return s;
 }
 
-function isPendingAsk(item: ChatItem): boolean {
+export function isPendingAsk(item: ChatItem): boolean {
   return (item.kind === 'permission' || item.kind === 'question') && item.status === 'pending';
 }
 
@@ -110,9 +113,18 @@ function syncAsk(c: ChatState, item: ChatItem): void {
   else if (!want && has) c.asks.value = c.asks.value.filter((x) => x !== item.id);
 }
 
-function settlePending(c: ChatState, itemId: string): void {
+/**
+ * The host has the message, in the transcript or in the queue (shown above the message
+ * box): its optimistic bubble goes. Known by its id once the host has acknowledged the
+ * send; before that (or when the acknowledgement was lost and the bubble says "Not
+ * sent") it is the oldest unacknowledged one with the same text, as a message does not
+ * carry the key it was sent with.
+ */
+function settlePending(c: ChatState, m: { id: string; text: string }): void {
   const p = c.pending.value;
-  if (p.some((x) => x.awaitId === itemId)) c.pending.value = p.filter((x) => x.awaitId !== itemId);
+  const sent =
+    p.find((x) => x.awaitId === m.id) ?? p.find((x) => x.awaitId === undefined && x.text === m.text);
+  if (sent) c.pending.value = p.filter((x) => x !== sent);
 }
 
 /** The card an item is shown inside: a sub-agent's calls and messages go under its Task. */
@@ -177,7 +189,7 @@ export function upsertItem(sessionId: string, item: ChatItem): void {
     } else {
       c.ids.value = [...c.ids.value, item.id];
     }
-    if (item.kind === 'user') settlePending(c, item.id);
+    if (item.kind === 'user') settlePending(c, item);
   }
   syncAsk(c, item);
 }
@@ -209,9 +221,30 @@ export function applySessions(list: SessionInfo[]): void {
     if (list.some((x) => x.id === id) || now - s.createdAt > 15_000) justCreated.delete(id);
     else extra.push(s);
   }
+  // A message that joined a queue is with the host (see settlePending).
+  const before = new Set(sessions.peek().flatMap((s) => (s.queued ?? []).map((m) => m.id)));
   sessions.value = extra.length ? [...extra, ...list] : list;
+  for (const s of list) {
+    const c = chats.get(s.id);
+    if (c) for (const m of s.queued ?? []) if (!before.has(m.id)) settlePending(c, m);
+  }
 }
 
 export function sessionById(id: string): SessionInfo | undefined {
   return sessions.value.find((s) => s.id === id);
+}
+
+/**
+ * Messages wait and nothing runs: a turn was stopped or failed (or the computer
+ * restarted), and they stay until the user sends them.
+ */
+export function queueHeld(s: SessionInfo): boolean {
+  return (s.queued?.length ?? 0) > 0 && s.status !== 'running' && s.status !== 'waiting';
+}
+
+/** Local view of a message taken out of the queue, until the daemon's session list agrees. */
+export function unqueueLocally(sessionId: string, itemId: string): void {
+  const queued = sessionById(sessionId)?.queued?.filter((m) => m.id !== itemId) ?? [];
+  // oxlint-disable-next-line oxc/no-map-spread -- a signal's value is replaced, never changed in place
+  sessions.value = sessions.value.map((s) => (s.id === sessionId ? { ...s, queued } : s));
 }

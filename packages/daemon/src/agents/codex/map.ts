@@ -42,8 +42,11 @@ export function fileChangeDetail(changes: unknown, cwd: string): { detail: ToolD
     const movePath = str(rec(c.kind).move_path);
     const diff = str(c.diff) ?? '';
     let body: string;
-    if (/^@@ /m.test(diff)) {
-      body = diff.replace(/^(---|\+\+\+) .*\n/gm, '');
+    const firstHunk = diff.search(/^@@ /m);
+    if (firstHunk >= 0) {
+      // Its own file headers come before the first hunk. Further down, a `--- x`
+      // line is a removed line (an SQL or Lua comment).
+      body = diff.slice(firstHunk);
     } else {
       // add / delete carry the whole file content
       const lines = diff.split('\n');

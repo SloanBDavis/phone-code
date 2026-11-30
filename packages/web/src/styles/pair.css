@@ -158,10 +158,6 @@ code.cmd.block {
   min-width: 0;
 }
 
-.pair-input::placeholder {
-  color: var(--label-3);
-}
-
 .pair-go {
   position: absolute;
   right: 6px;

@@ -95,6 +95,8 @@
         NSWorkspace.shared.open(URL(string: "https://github.com/SloanBDavis/wandr/releases/tag/v\(version)")!)
         return
       }
+      // Installing quits the app, and with it the wandr it started.
+      guard MacAppDelegate.mayQuit(toUpdate: true) else { return }
       state = .installing(version)
       progress = nil
       Task {
@@ -173,6 +175,14 @@
       progress = 1
     }
 
+    /// What an update does to the chats: the app's own wandr restarts with it, one
+    /// started in a terminal does not.
+    static func chatsNote(_ model: AppModel) -> String {
+      model.hub.runsOwnDaemon
+        ? "Chats that are working stop when it quits; you can continue them afterwards."
+        : "Your chats keep running on the computer."
+    }
+
     /// The size of a release's Mac app download, in bytes; nil when it cannot be asked.
     private static func downloadSize(_ version: String) async -> Int64? {
       guard let url = URL(string: "https://github.com/SloanBDavis/wandr/releases/download/v\(version)/Wandr-mac.zip")
@@ -187,6 +197,7 @@
 
   /// The alerts for updates, on the main window.
   struct UpdatePrompt: ViewModifier {
+    @Environment(AppModel.self) private var model
     @State private var updater = Updater.shared
 
     func body(content: Content) -> some View {
@@ -196,7 +207,8 @@
         .alert(title, isPresented: shown, presenting: updater.alert) { alert in
           switch alert {
           case .available(let version):
-            Button(updater.selfUpdating ? "Update and Restart" : "Show Release") { updater.install(version) }
+            // Once this alert has closed: installing asks again when chats are working.
+            Button(updater.selfUpdating ? "Update and Restart" : "Show Release") { Task { updater.install(version) } }
               .keyboardShortcut(.defaultAction)
             Button("Later", role: .cancel) {}
           case .upToDate, .failed:
@@ -207,7 +219,7 @@
           case .available(let version):
             Text(
               updater.selfUpdating
-                ? "You have \(updater.current). The app downloads \(version), quits and opens again; your chats keep running on the computer."
+                ? "You have \(updater.current). The app downloads \(version), quits and opens again. \(Updater.chatsNote(model))"
                 : "You have \(updater.current). This copy was built from source, so it does not replace itself.")
           case .upToDate:
             Text("Wandr \(updater.current) is the latest version.")
@@ -229,6 +241,7 @@
 
   /// While an update downloads: what is happening and how far it is, over the window.
   struct UpdateProgress: View {
+    @Environment(AppModel.self) private var model
     @State private var updater = Updater.shared
 
     var body: some View {
@@ -245,7 +258,7 @@
               ProgressView().progressViewStyle(.linear).frame(width: 240)
               Text("Downloading…").font(.callout).foregroundStyle(.secondary)
             }
-            Text("Your chats keep running on the computer.").font(.footnote).foregroundStyle(.tertiary)
+            Text(Updater.chatsNote(model)).font(.footnote).foregroundStyle(.tertiary)
           }
           .padding(24)
           .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))

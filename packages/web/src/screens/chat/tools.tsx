@@ -140,11 +140,16 @@ function parsePatch(patch: string): DiffLine[] {
   const out: DiffLine[] = [];
   let a = 0;
   let b = 0;
-  for (const raw of patch.split('\n')) {
-    if (raw.startsWith('---') || raw.startsWith('+++') || raw.startsWith('diff ') || raw.startsWith('index '))
-      continue;
+  // The file's header ends at the first hunk: after it a line that starts with --- or +++
+  // is a removed or added line (an SQL or Lua comment), not the names of the files.
+  let header = true;
+  // The patch ends with a line end: nothing follows it, not one more (empty) line of the file.
+  for (const raw of patch.replace(/\n$/, '').split('\n')) {
+    if (raw.startsWith('diff ') || raw.startsWith('index ')) continue;
+    if (header && (raw.startsWith('---') || raw.startsWith('+++'))) continue;
     const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(raw);
     if (m) {
+      header = false;
       a = Number(m[1]);
       b = Number(m[2]);
       out.push({ key: `h${out.length}`, kind: 'hunk', text: (m[3] ?? '').trim() });

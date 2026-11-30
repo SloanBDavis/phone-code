@@ -2,7 +2,7 @@ import type { JSX } from 'preact';
 import { useEffect } from 'preact/hooks';
 import type { SessionInfo } from '@wandr/protocol';
 import { archiveSession, copyLastResponse, deleteSession, renameSession } from '../lib/actions';
-import { ALT, MOD, SHIFT, isTyping, keyOf, plain, withMod } from '../lib/keys';
+import { ALT, MOD, SHIFT, composing, isTyping, keyOf, plain, withMod } from '../lib/keys';
 import { MAX_PANES, closePane, focusPane, focused, openBeside, openNew, panes, route } from '../lib/nav';
 import { canSideChat, startSideChat } from '../lib/side';
 import { sessions } from '../lib/state';
@@ -177,20 +177,19 @@ export function approvalButtons(card: ParentNode): HTMLElement[] {
     .filter((b): b is HTMLElement => b !== null);
 }
 
-/** 1, 2, 3…: answers the approval or the question waiting in the focused tile. */
+/**
+ * 1, 2, 3…: answers the approval or the question waiting in the focused tile. With
+ * several waiting, the oldest: the one the bar above the message box offers.
+ */
 function answerByNumber(n: number): boolean {
   const root = paneRoot();
-  const perm = [
-    ...root.querySelectorAll<HTMLElement>('[data-testid="chat-item-permission"][data-status="pending"]'),
-  ].at(-1);
+  const perm = root.querySelector<HTMLElement>('[data-testid="chat-item-permission"][data-status="pending"]');
   if (perm) {
     const b = approvalButtons(perm)[n - 1];
     b?.click();
     return b !== undefined;
   }
-  const q = [
-    ...root.querySelectorAll<HTMLElement>('[data-testid="chat-item-question"][data-status="pending"]'),
-  ].at(-1);
+  const q = root.querySelector<HTMLElement>('[data-testid="chat-item-question"][data-status="pending"]');
   if (q) {
     const opt = [...q.querySelectorAll<HTMLElement>('[data-testid="question-option"]')][n - 1];
     opt?.click();
@@ -303,6 +302,7 @@ export const SHORTCUTS: Shortcut[] = [
     whileTyping: true,
   },
   { group: 'In a chat', keys: ['⏎'], label: 'Send (⇧⏎ for a new line)' },
+  { group: 'In a chat', keys: [MOD, '⏎'], label: 'Send, also where ⏎ is a new line' },
   {
     group: 'In a chat',
     keys: [MOD, '.'],
@@ -382,7 +382,7 @@ export const SHORTCUTS: Shortcut[] = [
 // ------------------------------------------------------------ handler
 
 function onKey(e: KeyboardEvent): void {
-  if (e.defaultPrevented || e.isComposing) return;
+  if (e.defaultPrevented || composing(e)) return;
   // A sheet, menu or dialog has the keyboard (it handles Escape and Tab itself).
   if (overlayOpen()) return;
   const typing = isTyping(e);
@@ -415,8 +415,9 @@ function onKey(e: KeyboardEvent): void {
       e.target.blur();
     return;
   }
-  // 1, 2, 3…: the approval or question waiting in the chat.
-  if (plain(e) && /^[1-9]$/.test(e.key) && answerByNumber(Number(e.key))) e.preventDefault();
+  // 1, 2, 3…: the approval or question waiting in the chat. One press, one answer: a key
+  // held down does not go on to the next request.
+  if (plain(e) && !e.repeat && /^[1-9]$/.test(e.key) && answerByNumber(Number(e.key))) e.preventDefault();
 }
 
 /** Installs the shortcuts (once, at the app's root). */

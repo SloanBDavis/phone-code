@@ -133,7 +133,7 @@ function ManualPair(): JSX.Element {
         </li>
         <li>
           <span class="step-n">2</span>
-          <span>Scan the QR code it shows with your iPhone camera, or with the scanner below.</span>
+          <span>Scan the QR code it shows with your phone’s camera, or with the scanner below.</span>
         </li>
       </ol>
       <div class="pair-actions">

@@ -539,6 +539,13 @@
         Button("Check for Updates…") {
           Task { await Updater.shared.check(userAsked: true) }
         }
+        Toggle(
+          "Open at Login",
+          isOn: Binding(get: { LoginItem.shared.enabled }) { on in
+            do { try LoginItem.shared.set(on) } catch {
+              model.show(error.localizedDescription, symbol: "exclamationmark.triangle")
+            }
+          })
       }
       // The page's Settings: this computer first, then this Mac's phones and updates.
       CommandGroup(replacing: .appSettings) {

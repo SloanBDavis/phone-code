@@ -11,9 +11,11 @@ import { join } from 'node:path';
 import type { Daemon } from '../lib/daemon.ts';
 import { expect, test, type Phone } from '../lib/fixtures.ts';
 import { isRecord, parse, record } from '../lib/json.ts';
+import { call } from '../lib/protocol.ts';
 import {
   closeComputer,
   closeSidebar,
+  currentId,
   openComputer,
   openSidebar,
   searchAll,
@@ -22,6 +24,7 @@ import {
   startNewChat,
   unfold,
 } from '../lib/ui.ts';
+import { WsClient } from '../lib/ws.ts';
 
 // Cursor counts as installed when its folder exists; hooks.json goes there.
 const CURSOR_DIR = mkdtempSync(join(tmpdir(), 'wandr-e2e-cursor-'));
@@ -356,6 +359,37 @@ test('a message sent while Cursor works goes out when the turn ends; back at the
   await openCursorChat(phone);
   await expect(phone.testId('chat-title')).toContainText('Continue in Cursor');
   await expect(phone.testId('composer-closed')).toBeVisible();
+});
+
+test('each message Cursor cannot take gets its own "Not sent"', async ({ phone, daemon }) => {
+  await openCursorChat(phone);
+  const notSent = phone.testId('chat-item-notice').filter({ hasText: 'Not sent' });
+  const before = await notSent.count();
+  // The composer is closed; a phone that has not heard so yet can still send.
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const sessionId = await currentId(phone);
+  await call(ws, { t: 'chat.send', sessionId, text: 'are you there?' });
+  await call(ws, { t: 'chat.send', sessionId, text: 'hello?' });
+  await expect(notSent).toHaveCount(before + 2);
+  ws.close();
+});
+
+test('after the daemon restarts, the chat still follows Cursor', async ({ phone, daemon }) => {
+  // While the daemon is down the page's requests fail: it is opened again afterwards.
+  phone.allowConsole(/WebSocket connection to .* failed|ERR_CONNECTION_REFUSED/);
+  await daemon.restart();
+  await phone.page.goto('/');
+  await expect(phone.testId('conn-state')).toHaveAttribute('data-status', 'open');
+  expect(await hook(daemon, 'beforeSubmitPrompt', { generation_id: 'g7', prompt: 'one more thing' })).toEqual(
+    {},
+  );
+  await hook(daemon, 'afterAgentResponse', { generation_id: 'g7', text: 'Done, after the restart.' });
+  await openCursorChat(phone);
+  await expect(phone.testId('chat-item-user').last()).toContainText('one more thing');
+  await expect(phone.testId('chat-item-text').last()).toContainText('Done, after the restart.');
+  await expect(phone.testId('chat-title')).toContainText('Working');
+  expect(await hook(daemon, 'stop', { generation_id: 'g7', status: 'aborted', loop_count: 0 })).toEqual({});
+  await expect(phone.testId('chat-title')).toContainText('Continue in Cursor');
 });
 
 test('This computer: the switch stops following Cursor (only its hook goes), and says why it cannot', async ({

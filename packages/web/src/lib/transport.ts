@@ -2,12 +2,23 @@ import type { ClientMessage, ServerMessage } from '@wandr/protocol';
 
 /**
  * connecting    first attempt, nothing received yet
+ * unreachable   still nothing a few seconds into the first attempt (the computer is
+ *               asleep, or wandr is not running on it); the attempts go on
  * open          `ready` received, fully usable
  * reconnecting  lost the connection, retrying with backoff
  * offline       the browser reports no network
  * unauthorized  the daemon rejected our token (needs re-pairing)
+ * outdated      the daemon speaks another protocol version: this copy of the app is
+ *               older than the computer's wandr and has to be reloaded
  */
-export type TransportStatus = 'connecting' | 'open' | 'reconnecting' | 'offline' | 'unauthorized';
+export type TransportStatus =
+  | 'connecting'
+  | 'unreachable'
+  | 'open'
+  | 'reconnecting'
+  | 'offline'
+  | 'unauthorized'
+  | 'outdated';
 
 export interface TransportEvents {
   message(msg: ServerMessage): void;

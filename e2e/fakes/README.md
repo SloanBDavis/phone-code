@@ -16,6 +16,34 @@ bun packages/daemon/src/cli.ts
 All scripts start with `#!/usr/bin/env bun` and also run under node.
 `FAKE_SPEED=4` makes every delay 4x shorter.
 
+## Every fake
+
+The conformance suite (`tests/conformance.spec.ts`) runs the same scenarios
+against every agent's fake, so each one plays these, whatever its protocol:
+
+| prompt contains    | what happens                                                                     |
+| ------------------ | -------------------------------------------------------------------------------- |
+| `hello`            | a short answer, streamed                                                         |
+| `run tests`        | a command, which it asks about first if the agent has approvals                  |
+| `long`             | an answer of about 10 s (the ACP fake as Antigravity: `keep checking`, in steps) |
+| `crash`            | says a few words, then its process exits in the middle of the turn               |
+| `what came before` | `Before this you said: "…", "…"`: what the user said earlier in the conversation |
+| `thinking level`   | `Thinking level: **<level>**.`                                                   |
+| anything else      | `You said: …`                                                                    |
+
+`what came before` is how a test sees that a conversation was continued, not
+started again: the fake answers from what it stored itself, which it reads when
+the adapter resumes that conversation.
+
+Started for a chat, each fake first runs `boot.mjs`:
+
+- A chat folder that holds a file named `fail-start`: the fake prints
+  `<name>: cannot start (scripted)` to stderr and exits with code 1, for as
+  long as the file is there (an agent that cannot start).
+- `FAKE_PIDS=<folder>`: the fake leaves a file named after its pid there,
+  holding the folder it runs in, so a test can tell whether a chat's agent
+  process still runs (`Daemon.agentsIn` in `e2e/lib/daemon.ts`).
+
 ## fake-claude.mjs
 
 It speaks Claude Code's stream-json protocol, which is also what
@@ -78,6 +106,7 @@ of the process. A `setMode` update changes the mode, as in the real CLI.
 | `close input`                                | answers, then closes its stdin and keeps running (the host's next long enough write fails with EPIPE)                                                                                                                                    |
 | `late ask`                                   | answers and ends the turn, then asks for permission to run `Bash git fetch` outside any turn                                                                                                                                             |
 | `background decision`                        | reports what the host answered to that late request (`Background request: deny (interrupt)`, …)                                                                                                                                          |
+| `cannot be stopped`                          | a short answer (about 4 s) during which an `interrupt` request is answered with an error; the turn runs to its end                                                                                                                       |
 | `crash`                                      | streams a few words, writes to stderr, exits with code 3 in the middle of the turn                                                                                                                                                       |
 | `hello`                                      | streams a short markdown answer word by word                                                                                                                                                                                             |
 | `think`                                      | streams a thinking block, then the answer                                                                                                                                                                                                |
@@ -110,8 +139,10 @@ without the `"jsonrpc"` field. Notifications carry `emittedAtMs` and errors
 look like `{error:{code,message}, id}`. The shapes follow
 `codex app-server generate-ts` from codex-cli 0.171.0. The framing of
 `initialize`, `thread/start`, `turn/start`, `turn/interrupt`, `thread/resume`
-and `thread/turns/list` was checked against the real binary. Model turns could
-not be checked, because there were no OpenAI credentials.
+and `thread/turns/list` was checked against the real binary. The adapter itself
+has run real model turns against codex-cli 0.153.4
+(`tests/codex-real.spec.ts`); the fake's turns were not compared with them
+record by record.
 
 Implemented methods: `initialize`, `initialized`, `thread/start`,
 `thread/resume`, `thread/turns/list`, `model/list`, `turn/start`,
@@ -123,7 +154,16 @@ sends these requests to the client:
 `serverRequest/resolved`. Rollouts go to
 `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-…-<id>.jsonl`, using the real
 `session_meta` and `response_item` records. Turns are kept in extra
-`wandr_fake_turn` lines so that resume can replay them.
+`wandr_fake_turn` lines so that resume can replay them. As with the real
+app-server (seen with codex-cli 0.153.4), the rollout is written with the
+thread's first turn: `thread/resume` of a thread that never had one fails with
+`no rollout found for thread id …`.
+
+A `turn/start` while a turn runs is refused (`a turn is already running`). The
+real 0.153.4 takes it into the running turn instead and answers with that
+turn's id. `turn/interrupt` needs the running turn's id. `thread/start` in a
+folder that holds a file named `fail-thread-start` fails once (the fake removes
+the file).
 
 Approval rules: with `never`, the fake never asks. Commands are asked about
 under `untrusted` and `on-request`. File edits are asked about under
@@ -135,16 +175,20 @@ under `untrusted` and `on-request`. File edits are asked about under
 | `close input`         | answers, then closes its stdin and keeps running                                                                       |
 | `late ask`            | answers, then after `turn/completed` sends a `git fetch` command approval request                                      |
 | `background decision` | reports the decision the host sent for that late request                                                               |
+| `slow start`          | `turn/start` is answered (with the turn's id) 3 s later and the turn starts then; the rest of the prompt picks it      |
+| `cannot be stopped`   | a short answer (about 4 s) during which `turn/interrupt` is answered with an error; the turn runs to its end           |
 | `crash`               | streams a message, then exits with code 3                                                                              |
 | `hello`               | streams an `agentMessage`                                                                                              |
 | `think`               | reasoning summary deltas, then the answer                                                                              |
 | `run tests`           | a `commandExecution` (`/bin/bash -lc 'npm test'`) with an approval request, streamed `outputDelta`, exit code 0        |
 | `failing`             | a command that exits with code 2, with no approval                                                                     |
 | `edit file`           | a `fileChange` (an add of `notes.md`, or an update with a unified diff) with an approval request, then writes the file |
+| `sql comment`         | a `fileChange` on `query.sql` that rewrites its `-- …` comment: the removed line reads `--- …` in the diff             |
 | `ask me`              | `item/tool/requestUserInput` with 2 options                                                                            |
 | `todo` / `plan`       | `turn/plan/updated` 4 times as the steps progress                                                                      |
 | `search`              | a `webSearch` item and an `mcpToolCall` item                                                                           |
 | `long`                | streams for about 10 s                                                                                                 |
+| `what came before`    | lists what the user said earlier in the thread, read from the rollout on `thread/resume`                               |
 | anything else         | `You said: …`                                                                                                          |
 
 Every turn ends with `thread/tokenUsage/updated` and then `turn/completed`.
@@ -174,9 +218,13 @@ like pi's under `$PI_CODING_AGENT_DIR` or `~/.pi/agent/sessions/`.
 
 | prompt contains      | what happens                                                                                                                   |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `crash`              | says a few words, prints a `SyntaxError` of its own and `Node.js v24.1.0` to stderr, exits with code 3 mid-turn                |
+| `old node`           | what pi 1.7.0 prints on Node 23.3, which is too old for it (`… (reading 'bind')`, `Node.js v23.3.0`), and exits with code 1    |
 | `run tests` / `edit` | `bash npm test` (a partial result, then exit code 1), `edit src/math.js` with its unified patch, `read src/math.js`, a summary |
 | `ask me`             | an extension's `select` (Postgres or SQLite), then says what was picked                                                        |
 | `long`               | a 100-word answer, slowly (for stop and for a message sent meanwhile)                                                          |
+| `thinking level`     | says the thinking level it runs at                                                                                             |
+| `what came before`   | lists what the user said earlier in the session, read from its session file                                                    |
 | `fail` / `broken`    | an assistant message with `stopReason: "error"` and a provider's 402, JSON inside JSON                                         |
 | anything else        | thinking (unless the level is `off`), then `You said: <prompt>`                                                                |
 
@@ -221,36 +269,46 @@ advertised the capability. A prompt answers with `stopReason` `end_turn` or
 Environment: `FAKE_ACP_REQUIRE_AUTH=1` makes `session/new`, `load` and `resume`
 fail with `-32000` (auth required) until `authenticate` succeeds, which it does
 only for `fake-api-key` when `FAKE_ACP_API_KEY` is set (the adapter tries that
-method by itself when an `*_API_KEY` variable is present).
+method by itself when an `*_API_KEY` variable is present). `FAKE_ACP_NO_RESUME=1` leaves out
+`loadSession` and the session capabilities (an agent that cannot continue a
+conversation after a restart). While a file `$FAKE_ACP_HOME/fail-new` exists,
+`session/new` fails with `-32603` (an agent that cannot start). While a file
+`$FAKE_ACP_HOME/fail-load` exists, `session/load` fails with `-32603` (a session
+the agent has but cannot read just now). A session it does not have is `-32002`
+(resource not found), which is also what `agy acp` 1.5.x answers; while
+`$FAKE_ACP_HOME/not-found-in-words` exists it is `-32603` "Session not found: <id>"
+instead, as OpenCode answers. While `$FAKE_ACP_HOME/cancel-on-handover` exists, a
+turn that a prompt sent during it ended answers `cancelled` instead of `end_turn`.
 
-| prompt contains        | what happens                                                                                                                                                                                                                                                         |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `close input`          | answers, then closes its stdin and keeps running                                                                                                                                                                                                                     |
-| `late ask`             | answers, then after the prompt's response asks `session/request_permission` for `git fetch`                                                                                                                                                                          |
-| `background decision`  | reports the outcome the host sent for that late request                                                                                                                                                                                                              |
-| `model error`          | answers `⚠ agent executor error: model unavailable (RESOURCE_EXHAUSTED)` and ends with `end_turn`, the way Antigravity reports a failed model call                                                                                                                   |
-| `ask me`               | a `Run ask_question` tool call, then `elicitation/create` naming it (`toolCallId`): a single choice with a `q1_other` free-text field, a multi-select array and a choice with `q3_other`. Answers `Received: <content>`                                              |
-| `crash`                | streams a few words, writes to stderr, exits with code 3 in the middle of the turn                                                                                                                                                                                   |
-| `hello`                | streams a short markdown answer word by word                                                                                                                                                                                                                         |
-| `think`                | `agent_thought_chunk`s, then the answer                                                                                                                                                                                                                              |
-| `run tests`            | an `execute` tool call (`npm test`) with a permission request; if allowed, the output and a markdown table, if rejected the tool fails and the agent acknowledges                                                                                                    |
-| `failing`              | an `execute` tool call `ls ./does-not-exist` that fails with exit code 2, no permission needed                                                                                                                                                                       |
-| `edit file`            | reads `notes.md` in cwd through `fs/read_text_file`, sends an `edit` tool call with `diff` content (new file, or `hello world` → `hello wandr` plus a line), asks, then writes it through `fs/write_text_file`                                                       |
-| `read outside`         | asks the client to read `/etc/hostname` (the adapter refuses: outside the session folder)                                                                                                                                                                            |
-| `terminal`             | asks, then runs `echo … && ls` through `terminal/create`, embeds the terminal in the tool call, waits for exit and releases it                                                                                                                                       |
-| `delegate`             | an Antigravity sub-agent: `invoke_subagent` (`Prompt`, `Role`, `TypeName`) completes at once, then two `execute` calls with ids `<sub-agent id>:call_…`, 1.5 s each, then the report                                                                                 |
-| `tick loop`            | a command left running in the background: `run_command` (`WaitMsBeforeAsync`) stays in_progress with no output for ~9 s while it writes `brain/<session>/.system_generated/tasks/task-2.log`; the agent says it started it; then the report without its dates        |
-| `in the background`    | a sub-agent left working (`TypeName` `self`): the agent says it started it, every `session/prompt` stays open while its `sleep 6` runs, answered when it ends or when the next prompt arrives, as agy 1.5.18 does                                                    |
-| `keep checking`        | an agent that wakes itself: says it will check back, then a `run_command` `sleep 2` (`WaitMsBeforeAsync`), 10 times in one `session/prompt`, with a `usage_update` (20% more each time) after each check; a prompt sent meanwhile is taken up after the current step |
-| `stop the workers`     | agy's `manage_subagents`: `Action` `list`, then `kill_all`, which ends the `in the background` worker early (its call fails)                                                                                                                                         |
-| `write a plan`         | started as `acp` (Antigravity): an `implementation_plan.md` artifact written with `write_file` and `ArtifactMetadata` (summary, `RequestFeedback`) into `~/.gemini/antigravity-cli/brain/<session>/`, then an answer linking to it with a `file://` link             |
-| `update the task list` | a `task.md` artifact, then an in-place edit of it whose call carries only the changed line (the file on disk has the whole text)                                                                                                                                     |
-| `list files`           | an `execute` tool call whose output comes in agy's report: `Created At` / `Completed At` / `Command exited with code 0.` / `Command output:` header, CRLF line ends                                                                                                  |
-| `todo` / `plan`        | a `plan` update 4 times as 3 entries move from pending to in_progress to completed                                                                                                                                                                                   |
-| `search`               | a `search` tool call, a `fetch` tool call and a `think` tool call                                                                                                                                                                                                    |
-| `notice`               | a `notice` session update (only when the client advertised `session.notices`)                                                                                                                                                                                        |
-| `long`                 | streams 100 words over about 10 s (for testing cancel)                                                                                                                                                                                                               |
-| anything else          | `You said: …`                                                                                                                                                                                                                                                        |
+| prompt contains        | what happens                                                                                                                                                                                                                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `close input`          | answers, then closes its stdin and keeps running                                                                                                                                                                                                                                                       |
+| `late ask`             | answers, then after the prompt's response asks `session/request_permission` for `git fetch`                                                                                                                                                                                                            |
+| `background decision`  | reports the outcome the host sent for that late request                                                                                                                                                                                                                                                |
+| `model error`          | answers `⚠ agent executor error: model unavailable (RESOURCE_EXHAUSTED)` and ends with `end_turn`, the way Antigravity reports a failed model call                                                                                                                                                     |
+| `ask me`               | a `Run ask_question` tool call, then `elicitation/create` naming it (`toolCallId`): a single choice with a `q1_other` free-text field, a multi-select array and a choice with `q3_other`. Answers `Received: <content>`                                                                                |
+| `crash`                | streams a few words, writes to stderr, exits with code 3 in the middle of the turn                                                                                                                                                                                                                     |
+| `hello`                | streams a short markdown answer word by word                                                                                                                                                                                                                                                           |
+| `think`                | `agent_thought_chunk`s, then the answer                                                                                                                                                                                                                                                                |
+| `run tests`            | an `execute` tool call (`npm test`) with a permission request; if allowed, the output and a markdown table, if rejected the tool fails and the agent acknowledges                                                                                                                                      |
+| `failing`              | an `execute` tool call `ls ./does-not-exist` that fails with exit code 2, no permission needed                                                                                                                                                                                                         |
+| `edit file`            | reads `notes.md` in cwd through `fs/read_text_file`, sends an `edit` tool call with `diff` content (new file, or `hello world` → `hello wandr` plus a line), asks, then writes it through `fs/write_text_file`                                                                                         |
+| `read outside`         | asks the client to read `/etc/hostname` (the adapter refuses: outside the session folder)                                                                                                                                                                                                              |
+| `terminal`             | asks, then runs `echo … && ls` through `terminal/create`, embeds the terminal in the tool call, waits for exit and releases it                                                                                                                                                                         |
+| `delegate`             | an Antigravity sub-agent: `invoke_subagent` (`Prompt`, `Role`, `TypeName`) completes at once, then two `execute` calls with ids `<sub-agent id>:call_…`, 1.5 s each, then the report                                                                                                                   |
+| `tick loop`            | a command left running in the background: `run_command` (`WaitMsBeforeAsync`) stays in_progress with no output for ~9 s while it writes `brain/<session>/.system_generated/tasks/task-2.log`; the agent says it started it; then the report without its dates                                          |
+| `in the background`    | a sub-agent left working (`TypeName` `self`): the agent says it started it, every `session/prompt` stays open while its `sleep 6` runs, answered when it ends or when the next prompt arrives, as agy 1.5.18 does                                                                                      |
+| `keep checking`        | an agent that wakes itself: says it will check back, then a `run_command` `sleep 2` (`WaitMsBeforeAsync`), 10 times in one `session/prompt`, with a `usage_update` (20% more each time) after each check; a prompt sent between two checks is taken up, one sent during a wait gets the executor error |
+| `stop the workers`     | agy's `manage_subagents`: `Action` `list`, then `kill_all`, which ends the `in the background` worker early (its call fails)                                                                                                                                                                           |
+| `write a plan`         | started as `acp` (Antigravity): an `implementation_plan.md` artifact written with `write_file` and `ArtifactMetadata` (summary, `RequestFeedback`) into `~/.gemini/antigravity-cli/brain/<session>/`, then an answer linking to it with a `file://` link                                               |
+| `update the task list` | a `task.md` artifact, then an in-place edit of it whose call carries only the changed line (the file on disk has the whole text)                                                                                                                                                                       |
+| `list files`           | an `execute` tool call whose output comes in agy's report: `Created At` / `Completed At` / `Command exited with code 0.` / `Command output:` header, CRLF line ends                                                                                                                                    |
+| `todo` / `plan`        | a `plan` update 4 times as 3 entries move from pending to in_progress to completed                                                                                                                                                                                                                     |
+| `search`               | a `search` tool call, a `fetch` tool call and a `think` tool call                                                                                                                                                                                                                                      |
+| `notice`               | a `notice` session update (only when the client advertised `session.notices`)                                                                                                                                                                                                                          |
+| `long`                 | streams 100 words over about 10 s (for testing cancel)                                                                                                                                                                                                                                                 |
+| `what came before`     | lists what the user said earlier in the session (its stored history, also after `session/load`)                                                                                                                                                                                                        |
+| anything else          | `You said: …`                                                                                                                                                                                                                                                                                          |
 
 The first pattern that matches wins, in the order of the table.
 
@@ -259,8 +317,14 @@ Started as `acp`, it also appends each prompt and answer to
 in agy 1.5.18's shape, for the "All chats" search.
 Started as `acp`, it also takes a `session/prompt` while another runs, as agy
 1.5.18 does: the open one is answered at once (`end_turn`), and the new one is
-taken up once the agent is done with the step it is on. Otherwise a second
-prompt is refused.
+taken up once the agent is done with what it was saying. A prompt that comes in
+while a tool call of the agent's own is open (not a sub-agent's, not a command it
+left running in the background) is answered with agy's `⚠ agent executor error:
+expected pending tool step …` instead, which ends that turn. That is stricter
+than agy 1.5.18 was seen to be (it took a prompt during a running command
+without failing): the error is real, what sets it off is not known for sure, and
+wandr no longer sends a prompt in the middle of a step. Started any other way,
+a second prompt is refused.
 
 `available_commands_update` (`init`, `help`, `review` with an input hint) follows
 `session/new`, `load` and `resume`; a prompt starting with `/help` answers with the
@@ -272,6 +336,9 @@ Plays one state of the `tailscale` CLI, chosen with `FAKE_TAILSCALE_STATE`:
 `ready` (default), `stopped`, `needs-login`, `starting`, `no-daemon`, `hang`
 (`status` never answers), `no-magicdns`, `no-https`, `serve-disabled`. It
 implements `version`, `status --json` and `serve <target>` (stays up until
-SIGINT). Put it on PATH as `tailscale`, or point `WANDR_TAILSCALE_APP` at it
+SIGINT). With `FAKE_TAILSCALE_STATE_FILE` the state is read from that file on
+every call, so a test can change it while the daemon runs (Tailscale that
+answers late), and `serve` leaves its pid in `<file>.serve-pid` (a serve that
+dies). Put it on PATH as `tailscale`, or point `WANDR_TAILSCALE_APP` at it
 to play the macOS app's bundled CLI. Shapes follow Tailscale's documentation;
 the real CLI was not available to check them.

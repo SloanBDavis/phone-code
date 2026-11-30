@@ -30,6 +30,8 @@ final class AppModel {
   var route: Route = .new {
     didSet { UserDefaults.standard.set(route.sessionId, forKey: "pc.lastChat") }
   }
+  /// iPhone: what is on screen, the chat or the sidebar of chats.
+  var column: NavigationSplitViewColumn = .detail
   /// The harness picked for the new chat before it is sent.
   var pickedHarness: String?
   var prefs: DraftPrefs {
@@ -48,6 +50,8 @@ final class AppModel {
   var toast: Toast?
   /// Code waiting to be redeemed (from a link opened before pairing finished).
   var pendingLink: PairingLink?
+  /// A link to another computer opened while paired: it waits for the user's yes.
+  var linkToConfirm: PairingLink?
   /// Sessions shown somewhere right now (to skip notifications for them).
   var visibleSessions: Set<String> = []
   var isActive = true
@@ -87,7 +91,11 @@ final class AppModel {
     #if os(macOS)
       hub.run(self)
     #endif
-    NotificationRouter.shared.attach { [weak self] id in self?.route = .session(id) }
+    NotificationRouter.shared.attach { [weak self] id in
+      self?.route = .session(id)
+      // Over the sidebar too, when that is what shows.
+      self?.column = .detail
+    }
   }
 
   // MARK: pairing
@@ -131,11 +139,26 @@ final class AppModel {
   }
 
   /// `wandr://pair?url=…&c=…`, or a pairing link opened as a universal link.
+  /// Not paired: the pairing screen takes it. Paired: a link to another computer
+  /// asks first, and one that names no computer (or this one) changes nothing.
   func handle(url: URL) {
     guard let link = PairingLink.parse(url.absoluteString) else { return }
-    if isPaired, link.origin == creds?.baseURL { return }
-    pendingLink = link
-    if isPaired { unpair(reason: "Pair with the computer from the link you opened.", tellHost: false) }
+    guard isPaired else {
+      pendingLink = link
+      return
+    }
+    if let origin = link.origin, origin != creds?.baseURL { linkToConfirm = link }
+  }
+
+  /// Pairs with the computer of a link the user said yes to. This device stays
+  /// paired where it is unless that works (an expired code, a computer out of reach).
+  func switchComputer(_ link: PairingLink) async {
+    guard let origin = link.origin else { return }
+    do {
+      try await pair(link, origin: origin)
+    } catch {
+      show("\(error)", symbol: "exclamationmark.triangle")
+    }
   }
 
   // MARK: new chat
@@ -195,6 +218,16 @@ final class AppModel {
     } catch {
       show("\(error)", symbol: "exclamationmark.triangle")
       return nil
+    }
+  }
+
+  /// A side chat of `s`, opened in its place: a question on the side while the chat goes on.
+  func startSideChat(of s: SessionInfo) async {
+    do {
+      let side = try await client.startSideChat(of: s.id)
+      route = .session(side.id)
+    } catch {
+      show("Could not start a side chat: \(error)", symbol: "exclamationmark.triangle")
     }
   }
 

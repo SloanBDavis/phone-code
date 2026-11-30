@@ -181,6 +181,11 @@ struct ChatTests {
       let lines = UnifiedDiff.lines(diff?.1 ?? "")
       #expect(lines.contains { $0.kind == .added && $0.text == "hello wandr" && $0.newLine != nil })
       #expect(lines.contains { $0.kind == .removed && $0.text == "hello world" })
+      // After the first hunk a line that starts with dashes or pluses is a line of the file (an SQL comment).
+      let sql = UnifiedDiff.lines("--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- old note\n+++ new note\n select 1;\n")
+      #expect(sql.contains { $0.kind == .removed && $0.text == "-- old note" })
+      #expect(sql.contains { $0.kind == .added && $0.text == "++ new note" })
+      #expect(sql.filter { $0.kind == .meta }.count == 2)
       // Slash commands for the composer palette.
       let cmds = try await client.commands(s.id)
       #expect(!cmds.isEmpty)
@@ -194,6 +199,79 @@ struct ChatTests {
       // Mode and model changes reach the session.
       client.setMode(s.id, .plan)
       try await waitUntil("mode") { client.session(s.id)?.permissionMode == .plan }
+      client.stop()
+    }
+  }
+
+  @Test("a side chat forks a chat, belongs to it in the sidebar, and leaves it as it was")
+  func sideChat() async throws {
+    try await withDaemon { d in
+      let (client, _, _) = try await pairAndConnect(d)
+      let host = try #require(client.host)
+      // The daemon's own names for its agents.
+      #expect(Agents.find(host, "claude")?.shortName == "Claude")
+      #expect(Agents.monogram("claude", host) == "CC")
+      #expect(Agents.monogram("cursor-app", host) == "Cu")
+      #expect(Agents.monogram("zed", nil) == "Ze")
+
+      let parent = try await client.createSession(CreateSessionParams(kind: .agent, agent: "claude", cwd: d.folder("side")))
+      client.subscribe(parent.id)
+      try await runTurn(client, parent.id, "hello there")
+      #expect(Agents.canSideChat(try #require(client.session(parent.id))))
+      // A chat started after it, so the side chat is not next to its parent by age.
+      let other = try await client.createSession(CreateSessionParams(kind: .agent, agent: "claude", cwd: d.folder("side-2")))
+
+      let side = try await client.startSideChat(of: parent.id)
+      #expect(side.parentId == parent.id)
+      #expect(side.agent == "claude" && side.cwd == parent.cwd)
+      client.subscribe(side.id)
+      try await runTurn(client, side.id, "what came before")
+      #expect(client.chat(side.id).lastResponse?.contains("hello there") == true)
+      #expect(client.chat(parent.id).allItems.filter { $0.kind == "user" }.count == 1)
+
+      // Right after its chat, wherever the daemon's order puts it.
+      try await waitUntil("the daemon lists all three") { client.sidebar.chats.count == 3 }
+      let order = client.sidebar.chats.map(\.id)
+      let at = try #require(order.firstIndex(of: parent.id))
+      #expect(order[at + 1] == side.id)
+      #expect(order.contains(other.id))
+      // Without its chat in the list it stands alone.
+      try await client.archive(parent.id)
+      try await waitUntil("archived with its side chat") { client.session(side.id)?.isArchived == true }
+      #expect(!client.sidebar.chats.contains { $0.id == side.id })
+      client.stop()
+    }
+  }
+
+  @Test("every send carries a key, a retry sends the same one, and the queue's messages are accepted")
+  func sendKeys() async throws {
+    try await withDaemon { d in
+      let (client, _, rec) = try await pairAndConnect(d)
+      let s = try await client.createSession(CreateSessionParams(kind: .agent, agent: "claude", cwd: d.folder("keys")))
+      client.subscribe(s.id)
+      try await runTurn(client, s.id, "hello one")
+      try await runTurn(client, s.id, "hello two")
+      let keys = rec.sentFrames("chat.send").compactMap { $0["key"]?.stringValue }
+      #expect(keys.count == 2 && Set(keys).count == 2 && keys.allSatisfy { !$0.isEmpty })
+
+      // A send the daemon refuses stays as a failed bubble; trying again is the same send.
+      let gone = try await client.createSession(CreateSessionParams(kind: .agent, agent: "claude", cwd: d.folder("keys-2")))
+      try await client.delete(gone.id)
+      await client.sendChat(gone.id, text: "anyone there")
+      let failed = try #require(client.chat(gone.id).pending.first)
+      #expect(failed.status == .failed)
+      await client.retrySend(gone.id, localId: failed.localId)
+      #expect(client.chat(gone.id).pending.map(\.key) == [failed.key])
+      let tries = rec.sentFrames("chat.send").filter { $0["sessionId"]?.stringValue == gone.id }
+      #expect(tries.count == 2 && tries.allSatisfy { $0["key"]?.stringValue == failed.key })
+
+      // Taking a queued message back, and sending what waits: the daemon takes both.
+      client.unqueue(s.id, itemId: "u_none")
+      client.sendQueued(s.id)
+      try await runTurn(client, s.id, "hello three")
+      #expect(rec.sentFrames("chat.unqueue").first?["itemId"]?.stringValue == "u_none")
+      #expect(rec.sentFrames("chat.sendQueued").first?["sessionId"]?.stringValue == s.id)
+      #expect(!rec.frames("error").contains { $0["message"]?.stringValue?.contains(s.id) == true })
       client.stop()
     }
   }

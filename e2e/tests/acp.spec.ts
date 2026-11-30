@@ -1,8 +1,12 @@
 /** An ACP agent (the built-in Gemini CLI preset) driven by the scripted ACP fake. */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Chat } from '../lib/chat.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { REPO } from '../lib/daemon.ts';
+import { str } from '../lib/json.ts';
+import { call, list, newChat as newChatOver, turn } from '../lib/protocol.ts';
+import { WsClient } from '../lib/ws.ts';
 import {
   currentId,
   newChat,
@@ -288,16 +292,129 @@ test('Stop stops: messages waiting to go out are not sent after it', async ({ ph
   await newChat(phone, 'gemini');
   await send(phone, 'a long answer please');
   await expect(lastText(phone)).toContainText('word3');
-  // Gemini CLI takes one prompt at a time: these wait for the turn to end.
+  // Gemini CLI takes one prompt at a time: these wait in the queue for the turn to end.
   await send(phone, 'first while busy');
   await send(phone, 'second while busy');
   await phone.testId('composer-stop').click();
   await waitTurn(phone, 1, 'interrupted');
-  await expect(phone.testId('transcript')).toContainText(
-    'Stopped. The 2 messages waiting to go out were not sent.',
-  );
-  // One press was enough: nothing starts again.
+  // One press was enough: nothing starts again (the queue waits, see queue.spec.ts).
   await phone.page.waitForTimeout(1500);
   await expect(phone.testId('chat-item-turn')).toHaveCount(1);
   await expect(phone.testId('composer-stop')).toHaveCount(0);
+});
+
+test('an agent that could not start is started again by the next message', async ({ daemon }) => {
+  const home = join(daemon.root, 'fake-acp');
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, 'fail-new'), '');
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const id = await newChatOver(ws, 'gemini', daemon.project);
+  const failed = await turn(ws, id, 'hello');
+  expect(failed.find((i) => i['kind'] === 'notice')?.['text']).toContain('Could not start Gemini CLI');
+  expect(failed.at(-1)).toMatchObject({ kind: 'turn', outcome: 'error' });
+  // Whatever kept it from starting is gone: no need for a new chat.
+  rmSync(join(home, 'fail-new'));
+  const answered = await turn(ws, id, 'hello again');
+  expect(answered.at(-1)).toMatchObject({ kind: 'turn', outcome: 'completed' });
+  ws.close();
+});
+
+/** The id of the agent's own conversation that `chat` continues. */
+async function conversationOf(chat: Chat): Promise<string> {
+  const all = list(await call(chat.ws, { t: 'history.list', query: {} }));
+  return str(
+    all.find((e) => e['sessionId'] === chat.id),
+    'resumeId',
+  );
+}
+
+test('a conversation that fails to reopen is not replaced by a new one: the next message reopens it', async ({
+  daemon,
+}) => {
+  const stored = (): string[] => readdirSync(join(daemon.root, 'fake-acp', 'sessions'));
+  const before = await Chat.open(daemon, 'gemini');
+  await before.turn('remember the walrus');
+  const conversation = await conversationOf(before);
+  const sessions = stored();
+  await daemon.restart();
+
+  // The agent has the conversation, but fails to read it for now.
+  const unreadable = join(daemon.root, 'fake-acp', 'fail-load');
+  writeFileSync(unreadable, '');
+  const chat = await before.reopen(daemon);
+  expect(await chat.turn('are you there')).toBe('error');
+  expect(chat.of('notice').at(-1)).toMatchObject({
+    level: 'error',
+    text: 'Could not start Gemini CLI: Internal error: could not read the session',
+  });
+  // No new conversation was started in its place.
+  expect(stored()).toEqual(sessions);
+  expect(await conversationOf(chat)).toBe(conversation);
+
+  rmSync(unreadable);
+  expect(await chat.turn('what came before')).toBe('completed');
+  expect(chat.lastText()).toContain('"remember the walrus"');
+  expect(stored()).toEqual(sessions);
+  expect(await conversationOf(chat)).toBe(conversation);
+  chat.close();
+});
+
+test('a conversation the agent no longer has is replaced by a new one, with a notice', async ({ daemon }) => {
+  const before = await Chat.open(daemon, 'gemini');
+  await before.turn('remember the walrus');
+  const conversation = await conversationOf(before);
+  await daemon.restart();
+
+  // `session/load` answers "not found" (-32002).
+  rmSync(join(daemon.root, 'fake-acp', 'sessions', `${conversation}.json`));
+  const chat = await before.reopen(daemon);
+  expect(await chat.turn('what came before')).toBe('completed');
+  expect(chat.of('notice')).toMatchObject([
+    { level: 'warn', text: expect.stringContaining('Gemini CLI no longer has the earlier conversation') },
+  ]);
+  expect(chat.lastText()).toBe('Nothing came before.');
+  expect(await conversationOf(chat)).not.toBe(conversation);
+  chat.close();
+});
+
+test('an agent that says "not found" in words under a generic code (OpenCode) gets a new conversation too', async ({
+  daemon,
+}) => {
+  const before = await Chat.open(daemon, 'gemini');
+  await before.turn('remember the walrus');
+  const conversation = await conversationOf(before);
+  await daemon.restart();
+
+  writeFileSync(join(daemon.root, 'fake-acp', 'not-found-in-words'), '');
+  rmSync(join(daemon.root, 'fake-acp', 'sessions', `${conversation}.json`));
+  const chat = await before.reopen(daemon);
+  expect(await chat.turn('what came before')).toBe('completed');
+  expect(chat.of('notice')).toMatchObject([
+    { level: 'warn', text: expect.stringContaining('Gemini CLI no longer has the earlier conversation') },
+  ]);
+  expect(await conversationOf(chat)).not.toBe(conversation);
+  chat.close();
+});
+
+test('an agent that cannot resume says so when it comes back from a crash without its memory', async ({
+  daemon,
+}) => {
+  writeFileSync(
+    join(daemon.home, 'agents.json'),
+    JSON.stringify({
+      agents: [{ id: 'forgetful', name: 'Forgetful', command: FAKE, env: { FAKE_ACP_NO_RESUME: '1' } }],
+    }),
+  );
+  await daemon.restart();
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const id = await newChatOver(ws, 'forgetful', daemon.project);
+  await turn(ws, id, 'hello');
+  expect((await turn(ws, id, 'crash now')).at(-1)).toMatchObject({ kind: 'turn', outcome: 'error' });
+  const back = await turn(ws, id, 'hello again');
+  expect(back.find((i) => i['kind'] === 'notice')).toMatchObject({
+    level: 'warn',
+    text: expect.stringContaining('cannot resume a session, so this is a new conversation'),
+  });
+  expect(back.at(-1)).toMatchObject({ kind: 'turn', outcome: 'completed' });
+  ws.close();
 });

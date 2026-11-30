@@ -363,3 +363,25 @@ test('a command started in the background: its card keeps running and shows the 
   await expect(tool).toContainText('server closed');
   await expect(phone.testId('running-strip')).toHaveCount(0);
 });
+
+test('a crash ends the cards of what ran in the background', async ({ phone, daemon }) => {
+  await startChat(phone, 'claude', 'start the dev server', { folder: daemon.folder('background-crash') });
+  await waitTurn(phone, 1);
+  const tool = phone.page.locator('[data-testid="chat-item-tool"][data-tool="Bash"]');
+  await expect(tool).toHaveAttribute('data-status', 'running');
+  await send(phone, 'please crash now');
+  await waitTurn(phone, 2, 'error');
+  // Nobody is left to say how the command ends.
+  await expect(tool).toHaveAttribute('data-status', 'error');
+  await expect(phone.testId('running-strip')).toHaveCount(0);
+});
+
+test('a stop that the CLI refuses: the turn runs on and ends as completed', async ({ phone }) => {
+  await newChat(phone, 'claude');
+  await send(phone, 'this cannot be stopped');
+  await expect(lastText(phone)).toHaveAttribute('data-streaming', 'true');
+  await phone.testId('composer-stop').click();
+  await expect(phone.testId('chat-item-notice').last()).toContainText('Interrupt failed');
+  await waitTurn(phone, 1);
+  await expect(lastText(phone)).toContainText('nine ten.');
+});

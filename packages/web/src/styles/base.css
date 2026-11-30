@@ -17,6 +17,13 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+  /* The caret and selected text come from the tokens, not from the platform (whose
+     own are pale in WebKit, and gray in a window that is not the key one). */
+  caret-color: var(--ink);
+}
+
+::selection {
+  background: var(--text-selection);
 }
 
 body {
@@ -57,6 +64,12 @@ button {
 input,
 textarea {
   font-size: 17px; /* never below 16px: avoids iOS focus zoom */
+}
+
+/* Every field's hint in the same quiet label, not the browser's own gray (too pale to read). */
+::placeholder {
+  color: var(--label-3);
+  opacity: 1;
 }
 
 :focus-visible {

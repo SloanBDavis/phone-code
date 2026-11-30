@@ -174,14 +174,34 @@ export function unifiedDiff(
   return { patch: header + out.join('\n') + '\n', added, removed };
 }
 
-/** Count +/- lines of an existing unified diff (headers excluded). */
+/**
+ * Count +/- lines of an existing unified diff. Only the lines of a hunk count, as
+ * many as its `@@` header says: a `--- x` line there is a removed line (an SQL or
+ * Lua comment), and outside a hunk it is a file header.
+ */
 export function countPatch(patch: string): { added: number; removed: number } {
   let added = 0;
   let removed = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
   for (const line of patch.split('\n')) {
-    if (line.startsWith('+++') || line.startsWith('---')) continue;
-    if (line.startsWith('+')) added++;
-    else if (line.startsWith('-')) removed++;
+    if (oldLeft <= 0 && newLeft <= 0) {
+      const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+      if (hunk) {
+        oldLeft = Number(hunk[1] ?? 1);
+        newLeft = Number(hunk[2] ?? 1);
+      }
+    } else if (line.startsWith('+')) {
+      added++;
+      newLeft--;
+    } else if (line.startsWith('-')) {
+      removed++;
+      oldLeft--;
+    } else if (!line.startsWith('\\')) {
+      // A context line ("\ No newline at end of file" is none).
+      oldLeft--;
+      newLeft--;
+    }
   }
   return { added, removed };
 }

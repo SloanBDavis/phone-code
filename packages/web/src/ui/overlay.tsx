@@ -2,6 +2,7 @@ import type { ComponentChildren, JSX, TargetedPointerEvent } from 'preact';
 import { signal } from '@preact/signals';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { attachRefraction } from '../lib/glass';
+import { composing } from '../lib/keys';
 import { haptic, reducedMotion, soon } from '../lib/util';
 import { Icon, type IconName } from './icons';
 
@@ -592,7 +593,7 @@ function Alert({
               aria-label={opts.title}
               onInput={(e) => setValue(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') ok();
+                if (e.key === 'Enter' && !composing(e)) ok();
               }}
               data-testid={opts.testid ? `${opts.testid}-input` : undefined}
             />

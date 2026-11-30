@@ -626,6 +626,19 @@ mark {
   border-radius: 12px;
 }
 
+/* In a queued message: small, beside its text, and no row of their own. */
+.thumbs-queue {
+  flex: none;
+  flex-wrap: nowrap;
+  margin-left: -6px;
+}
+
+.thumbs-queue .thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
 .thumb img {
   display: block;
   width: 100%;

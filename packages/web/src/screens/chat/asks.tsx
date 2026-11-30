@@ -16,12 +16,12 @@ function decide(
   message?: string,
 ): void {
   haptic(decision === 'deny' ? 'warning' : 'success');
-  // Optimistic: resolve locally right away; the daemon's chat.item confirms it.
+  // Optimistic: resolve locally right away; the daemon's chat.item confirms it (see client.decide).
   const s = chatOf(sessionId).items.get(item.id);
   if (s) s.value = { ...item, status: decision === 'deny' ? 'denied' : 'allowed' };
   const asks = chatOf(sessionId).asks;
   asks.value = asks.value.filter((x) => x !== item.id);
-  client.send({
+  client.decide({
     t: 'chat.permission',
     sessionId,
     itemId: item.id,
@@ -235,7 +235,7 @@ export function QuestionCard({
     if (s) s.value = { ...q, status: 'answered', answers };
     const asks = chatOf(sessionId).asks;
     asks.value = asks.value.filter((x) => x !== q.id);
-    client.send({ t: 'chat.answer', sessionId, itemId: q.id, answers });
+    client.decide({ t: 'chat.answer', sessionId, itemId: q.id, answers });
   };
 
   return (

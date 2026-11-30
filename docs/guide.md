@@ -22,7 +22,7 @@ Pairing codes expire after 5 minutes and work once. Press Enter in the `wandr` w
 
 ## Install options
 
-The install script picks the binary for your OS and CPU, checks it against the release's `SHA256SUMS`, and installs `wandr` to `~/.local/bin` (set `WANDR_INSTALL` to change that, `WANDR_VERSION=v0.1.0` to pin a version). Read it first if you like: [install.sh](../install.sh).
+The install script picks the binary for your OS and CPU, checks it against the release's `SHA256SUMS` and that it runs on your machine, and only then installs `wandr` to `~/.local/bin` (set `WANDR_INSTALL` to change that, `WANDR_VERSION=v0.1.0` to pin a version). Read it first if you like: [install.sh](../install.sh).
 
 On a Mac that can run the Mac app (Apple silicon, macOS 26 or newer) the script asks whether to install the command, the app or both. To skip the question, add `-s -- --cli`, `-s -- --app` or `-s -- --all` after `sh`. Anywhere else, and when there is no terminal to ask on, it installs the command.
 
@@ -30,7 +30,9 @@ On a Mac with the app, the `wandr` command is the app's own `wandr` (`~/.local/b
 
 ### Updates
 
-`wandr update` installs the latest release over the `wandr` you are running, with the same script. When you start `wandr` at a terminal it looks for a newer release (at most once every 12 hours, by asking github.com where its latest release is) and offers to install it; say no and it only mentions it from then on. `WANDR_NO_UPDATE_CHECK=1` turns the check off. A `wandr` installed with npm or built from source is not replaced this way; it tells you how to update instead. The Mac app updates itself from **Wandr > Check for Updates…**, and with it the `wandr` command, which is the app's own.
+`wandr update` installs the latest release over the `wandr` you are running, with the same script. When you start `wandr` at a terminal it looks for a newer release (at most once every 12 hours, by asking github.com where its latest release is) and offers to install it; say no (or leave the question unanswered for a minute) and it only mentions it from then on. `WANDR_NO_UPDATE_CHECK=1` turns the check off. A `wandr` installed with npm or built from source is not replaced this way; it tells you how to update instead. The Mac app updates itself from **Wandr > Check for Updates…**, and with it the `wandr` command, which is the app's own.
+
+An update that cannot be installed leaves you with what you had: a download that does not run never replaces your `wandr`, and the Mac app you have is put back if the new one cannot take its place.
 
 ### Updating from phone-code
 
@@ -66,6 +68,8 @@ bun run build                 # -> packages/daemon/dist/wandr
 | Tailscale (automatic)     | Tailscale is running and HTTPS is enabled for your tailnet. wandr runs `tailscale serve` for you and removes it on exit.                                                                  | Only devices in your tailnet. A real certificate for `<machine>.<tailnet>.ts.net`; TLS ends on your computer.                  |
 | Nothing found             | Default fallback.                                                                                                                                                                         | This computer only. wandr prints the options above instead of a QR code.                                                       |
 
+wandr keeps that proxy up for as long as it runs. If Tailscale is not ready when wandr starts (still starting, signed out, slow to answer), wandr listens on this computer only, keeps trying in the background, and shows the QR code when the address is there: no need to start it again. If `tailscale serve` or the tunnel stops, wandr starts it again; a quick tunnel that was started again has a new address, so phones pair again. `--url`, `--local` and `--insecure` are taken as said: wandr never starts Tailscale with them.
+
 `--local` skips the Tailscale step. `--insecure` serves plain HTTP on your LAN (binding `0.0.0.0` unless `--host` says otherwise) and prints a large warning; use it only on a network you trust completely, and prefer one of the HTTPS options.
 
 In every mode the HTTPS address only gets you to the pairing screen. Using the app needs a device token, which you only get by redeeming a pairing code from the QR.
@@ -88,6 +92,7 @@ Notifications (Settings, Notifications) tell you when an agent finishes a turn o
 - **Search all chats** from every agent, including ones you started at the computer and archived ones. Opening one brings it back to the sidebar.
 - **Agent chat:** streaming Markdown with highlighted code, thinking, and tool calls shown natively (commands with output, file edits as diffs, reads, searches, todo lists, sub-agents).
 - **Approvals and questions:** allow, always allow, or deny with feedback; multiple-choice questions as tappable options.
+- **Message queue:** a message you send while the agent works waits in a queue above the message box, where you can take it back. It goes out by itself when the agent can take one (see [agent support](#agent-support)). After a turn you stopped, or one that failed, the queue waits for you to send it.
 - **Slash commands:** type `/` to see what the agent offers.
 - **Images:** send photos from the library, camera or clipboard; view images the agent reads or produces, full screen with zoom.
 - **Terminal:** a real login shell, with a key bar (esc, tab, sticky ctrl and alt, arrows) and adjustable text size.
@@ -102,7 +107,7 @@ Notifications (Settings, Notifications) tell you when an agent finishes a turn o
 | Agent                                                          | Status       | Notes                                                                                                                                                                                                                                                   |
 | -------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code (`claude`)                                         | Works        | Verified against the real CLI. wandr speaks the CLI's stream-json control protocol directly (the same one the Agent SDK uses), so permissions, modes, models, interrupts and resume map one to one.                                                     |
-| Codex (`codex`)                                                | Experimental | Implemented against the `codex app-server` JSON-RPC schema. Exercised against the real binary only up to login; full model turns have not been run yet, so expect rough edges and please report them.                                                   |
+| Codex (`codex`)                                                | Works        | Runs through `codex app-server`. Verified against the real CLI 0.153.4 with real model turns: an answer, a command and a file edit with approvals, stop, resume after a restart. Questions, sub-agents, plans, skills and images only against a fake.   |
 | Antigravity (`agy`)                                            | Works        | Runs through Antigravity's own ACP server (`agy acp`). Verified against the real CLI 1.5.18 with real model turns: edits, commands, approvals, Plan mode, its plans and walkthroughs, search. See [Antigravity](#antigravity).                          |
 | Pi (`pi`)                                                      | Experimental | Runs through Pi's own RPC mode (`pi --mode rpc`). Checked against the real Pi 1.1.0 and 1.7.0 up to the model call (its models, thinking levels, commands, sessions, a provider's error); full model turns only against a scripted fake. See [Pi](#pi). |
 | Gemini CLI, OpenCode, Qwen Code (ACP)                          | Experimental | Generic [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol) adapter. Handshake, login path, modes and models checked against the real CLIs; full model turns only against a scripted fake.                            |
@@ -111,6 +116,8 @@ Notifications (Settings, Notifications) tell you when an agent finishes a turn o
 
 The terminal works with anything, so you can always run an agent's own TUI there.
 
+When a message you send while an agent works goes out depends on the agent. Claude Code takes it at once and answers it after the turn, so it never waits in the queue. Antigravity takes it between two steps of its turn. Codex, Pi and the other agents take it when the turn is done.
+
 ### Antigravity
 
 Install the [Antigravity CLI](https://github.com/google-antigravity/antigravity-cli) (`agy`) and sign in once on the computer (run `agy`); wandr finds it on your PATH or in `~/.local/bin`.
@@ -118,6 +125,7 @@ Install the [Antigravity CLI](https://github.com/google-antigravity/antigravity-
 - **Pick on the bar:** its models (Gemini, Claude, GPT-OSS), its thinking level (Low to Extra), and its modes: Ask before acting, Accept edits, Plan only, Auto (safe actions go ahead, risky ones ask) and Bypass permissions. Its slash commands (`/goal`, `/browser`, `/compact`, `/schedule`, …) are in the `/` menu. A new chat offers all of these even before your first Antigravity chat from wandr: wandr reopens your latest Antigravity conversation in the background to read them, without changing it.
 - **Plans and walkthroughs:** what Antigravity writes for you to read (an implementation plan, a task list, a walkthrough) is a card in the chat. Tap it, or a link to it in the answer, to read it full screen. A plan that waits for your review has a **Proceed** button; to change it instead, just reply.
 - **Search:** "All chats" searches the text of every Antigravity conversation, including the ones you had at the computer, and continues any of them.
+- **A message sent while it works** goes out between two steps of the turn, and Antigravity turns to it next. While a step is going on (a command, an edit, an approval it waits for) the message waits in the queue.
 - **Images** you attach are sent to it; screenshots and images it links to from its artifact folder are shown in the chat.
 
 Its approvals offer Allow and Deny only (Antigravity has no "always allow").
@@ -129,7 +137,7 @@ Install [Pi](https://pi.dev) (`curl -fsSL https://pi.dev/install.sh | sh`) and s
 - **Pick on the bar:** every model Pi has a key for (by provider) and the model's thinking levels. There is no permissions chip: Pi runs its tools without asking. A Pi extension that asks you something (a choice, a yes or no, some text) asks it as a question card.
 - **In the chat:** its thinking, answers, commands with their output and exit code, edits as diffs, and what it read. Its prompt templates, skills and extension commands are in the `/` menu.
 - **Search:** "All chats" searches every Pi session, including the ones you had at the computer, and continues any of them.
-- **A message sent while it works** waits and goes out when Pi is done.
+- **A message sent while it works** waits in the queue and goes out when Pi is done with its turn.
 
 Pi needs Node.js 22.19 or newer. When the first `node` on your PATH is older, wandr runs Pi with a newer one it finds (Homebrew's, or nvm's); without one, Pi shows what to install.
 
@@ -140,7 +148,7 @@ Chats you run in the Cursor app on your computer can show up on your phone, so y
 - **Connect:** turn on "Follow Cursor chats" in Settings (the app suggests it when Cursor is installed), or run `wandr cursor connect`. This adds wandr's hooks to `~/.cursor/hooks.json`, next to any hooks you already have, and installs a small script in wandr's state folder.
 - **Follow along:** like a chat you started at the computer with any other agent, a Cursor chat is in "All chats" (search, or browse), not in the sidebar; open it to see the prompt, thinking, commands, edits and the answer live. Once opened it stays in the sidebar like any chat. A Cursor chat that waits for your reply shows under "Needs you" by itself, and only that sends a notification: turns that just finish in Cursor do not.
 - **Reply:** Cursor only takes a message from wandr at the moment a turn ends, so there are two ways to reply:
-  - While Cursor is working, send a message and it goes out when the turn ends.
+  - While Cursor is working, send a message and Cursor gets it when the turn ends. It is in the chat at once, not in the queue: it cannot be taken back.
   - When a turn ends, Cursor waits for your reply (the chat says "Waiting for your reply" and you get a notification) if the chat is open on your phone, or if nobody is at the computer: no keyboard or mouse input for two minutes (macOS only). It waits up to 8 hours. In Cursor the turn looks unfinished meanwhile; it is let go as soon as someone uses the computer again and the chat is not open on a phone.
   - Otherwise the chat says "Continue in Cursor" and takes no message: send the next one from Cursor, and you can reply from the phone when that turn ends.
 - **Disconnect:** turn the setting off, or run `wandr cursor disconnect`. Only wandr's hooks are removed.
@@ -208,10 +216,8 @@ bun run screenshots    # regenerate docs/screenshots from the demo
 
 ## Roadmap
 
-- A native iOS app with real Liquid Glass components, using the same daemon and protocol.
 - Codex verified end to end against real model turns.
 - More agents through the Agent Client Protocol.
-- A first tagged release with binaries and the npm package.
 
 ## License
 

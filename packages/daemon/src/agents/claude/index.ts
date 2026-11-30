@@ -228,10 +228,10 @@ class ClaudeSession implements AgentSession {
             this.events.upsert(item);
           }
         } else {
-          this.notice(
-            'warn',
-            `Could not find the transcript of session ${this.opts.resumeId}; resuming without history.`,
-          );
+          // The CLI saves a conversation with its first message. Nothing was saved under
+          // this id (a chat never messaged), so `--resume` would end in "No conversation
+          // found": the id starts a new conversation instead.
+          this.persisted = false;
         }
       } catch (e) {
         this.notice('warn', `Could not load the past transcript: ${errorMessage(e)}`);
@@ -370,7 +370,9 @@ class ClaudeSession implements AgentSession {
     if (this.disposed) return;
     const wasActive = this.turnsQueued > 0;
     this.mapper.endTurn('error');
+    this.mapper.abandonBackground();
     this.turnsQueued = 0;
+    this.interruptRequested = false;
     this.status.turnActive = false;
     this.notice('error', text);
     if (wasActive) {
@@ -391,7 +393,9 @@ class ClaudeSession implements AgentSession {
     if (this.disposed) return;
     this.disposed = true;
     this.cancelAllPending();
-    this.mapper.closeStreams();
+    // Nothing stays open past its session: the answer being written, a tool still running.
+    this.mapper.endTurn('interrupted');
+    this.mapper.abandonBackground();
     this.mapper.dispose();
     const proc = this.proc;
     this.proc = undefined;
@@ -934,6 +938,11 @@ class ClaudeSession implements AgentSession {
     });
   }
 
+  /** The CLI takes a message at any time and queues it itself. */
+  acceptsMessage(): boolean {
+    return true;
+  }
+
   async interrupt(): Promise<void> {
     if (!this.proc || this.turnsQueued === 0) {
       // No turn of ours is running, but the CLI may still ask (e.g. after a turn ended):
@@ -946,6 +955,8 @@ class ClaudeSession implements AgentSession {
     try {
       await this.request({ subtype: 'interrupt' }, 10_000);
     } catch (e) {
+      // Not stopped: the turn goes on, and its end is not an interruption.
+      this.interruptRequested = false;
       this.notice('warn', `Interrupt failed: ${errorMessage(e)}`);
     }
   }

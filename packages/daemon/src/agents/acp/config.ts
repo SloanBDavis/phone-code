@@ -62,10 +62,11 @@ export interface AcpAgentConfig {
   history?: () => HarnessHistory;
   /**
    * It takes a session/prompt while another runs: the running one ends at once, and
-   * the agent turns to the new message once the step it is on is done. Messages then
-   * go out when sent instead of waiting for the turn to end, which matters for an
-   * agent that keeps a turn open for good (waiting on its own background work and
-   * waking itself). Preset-specific: ACP lets an agent refuse a second prompt.
+   * the agent turns to the new message. A message sent during a turn then goes out
+   * between two of its steps instead of waiting for the turn to end (see
+   * acceptsMessage in acp/index.ts), which matters for an agent that keeps a turn
+   * open for good (waiting on its own background work and waking itself).
+   * Preset-specific: ACP lets an agent refuse a second prompt.
    */
   promptsAnytime?: boolean;
 }

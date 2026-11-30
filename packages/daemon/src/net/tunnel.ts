@@ -1,9 +1,11 @@
 import type { Subprocess } from 'bun';
-import { log } from '../log.ts';
-
 export interface Tunnel {
+  /** The helper that runs it, for the log. */
+  name: string;
   url: string;
   stop(): void;
+  /** Settles when the helper process is gone, stopped or not. */
+  exited: Promise<unknown>;
 }
 
 const TUNNEL_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
@@ -20,15 +22,9 @@ export async function waitForUrl(
   timeoutMs: number,
   stopSignal: NodeJS.Signals = 'SIGTERM',
 ): Promise<Tunnel> {
-  let stopped = false;
   const stop = (): void => {
-    stopped = true;
     if (proc.exitCode === null) proc.kill(stopSignal);
   };
-  void proc.exited.then((code) => {
-    if (!stopped) log.warn(`${name} exited (${code}); its URL no longer works`);
-    return undefined;
-  });
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   const timer = setTimeout(() => reject(new Error(`timed out waiting for the ${name} URL`)), timeoutMs);
   let output = '';
@@ -47,7 +43,7 @@ export async function waitForUrl(
     return undefined;
   });
   try {
-    return { url: await promise, stop };
+    return { name, url: await promise, stop, exited: proc.exited };
   } catch (err) {
     stop();
     throw err;

@@ -569,6 +569,16 @@ export class ClaudeMapper {
     this.agents.clear();
   }
 
+  /**
+   * The CLI is gone, and nothing will say how what it ran in the background ends:
+   * stop watching, and end those cards as failed.
+   */
+  abandonBackground(): void {
+    for (const taskId of [...this.agents.keys(), ...this.background.keys()])
+      this.endBackground(taskId, 'failed');
+    this.agents.clear();
+  }
+
   /** End of turn: close streams; tools that never got a result failed unless the turn completed. */
   endTurn(outcome: 'completed' | 'interrupted' | 'error'): void {
     this.closeStreams();

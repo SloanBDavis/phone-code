@@ -30,7 +30,7 @@ struct PairingView: View {
         if let error {
           Label(error, systemImage: "exclamationmark.triangle.fill")
             .font(.callout)
-            .foregroundStyle(.orange)
+            .foregroundStyle(Theme.danger)
             .multilineTextAlignment(.center)
             .accessibilityIdentifier("pair-error")
         }

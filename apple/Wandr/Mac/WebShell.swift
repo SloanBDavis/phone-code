@@ -74,7 +74,9 @@
       web.allowsBackForwardNavigationGestures = false
       web.allowsMagnification = false
       web.underPageBackgroundColor = .windowBackgroundColor
-      web.isInspectable = true
+      #if DEBUG
+        web.isInspectable = true
+      #endif
       web.setAccessibilityIdentifier("web-shell")
       context.coordinator.attach(web)
       // The page is served by the wandr this app runs: nothing of it is worth keeping
@@ -265,7 +267,8 @@
 
       /// `await webkit.messageHandlers.wandr.postMessage({ type, … })`: the QR code sheet
       /// (`pairPhone`), the devices paired with this Mac's wandr (`devices`,
-      /// `revokeDevice`), the app's updates (`update`, `checkForUpdates`, `installUpdate`).
+      /// `revokeDevice`), the app's updates (`update`, `checkForUpdates`, `installUpdate`),
+      /// opening the app at login (`openAtLogin`, `setOpenAtLogin`).
       func userContentController(
         _ controller: WKUserContentController, didReceive message: WKScriptMessage
       ) async -> (Any?, String?) {
@@ -320,6 +323,15 @@
         case "installUpdate":
           if case .available(let version) = updater.state { updater.install(version) }
           return (Self.update(updater), nil)
+        case "openAtLogin":
+          return (LoginItem.shared.enabled, nil)
+        case "setOpenAtLogin":
+          do {
+            try LoginItem.shared.set(body["on"] as? Bool == true)
+            return (LoginItem.shared.enabled, nil)
+          } catch {
+            return (nil, error.localizedDescription)
+          }
         default:
           return (nil, "unknown request \(type)")
         }

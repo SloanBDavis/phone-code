@@ -26,7 +26,7 @@ struct ComputerView: View {
           LabeledContent("Route", value: Self.routeName(c.mode))
           if !c.secure {
             Label("Not encrypted. Use Tailscale or your own https URL.", systemImage: "lock.open")
-              .foregroundStyle(.orange)
+              .foregroundStyle(Theme.attention)
           }
         }
         if let v = host?.daemonVersion { LabeledContent("wandr", value: v) }
@@ -56,7 +56,7 @@ struct ComputerView: View {
             }
             Spacer()
             Image(systemName: a.available && a.setupHint == nil ? "checkmark.circle.fill" : "exclamationmark.circle")
-              .foregroundStyle(a.available && a.setupHint == nil ? Color.green : Color.orange)
+              .foregroundStyle(a.available && a.setupHint == nil ? Theme.ink : Theme.attention)
           }
           .axContainer("computer-agent")
         }
@@ -113,11 +113,12 @@ struct ComputerView: View {
     }
   }
 
+  /// Connected is the normal state: quiet, not a color.
   private var statusColor: Color {
     switch model.client.status {
-    case .open: .green
-    case .connecting, .reconnecting: .orange
-    default: .red
+    case .open: .secondary
+    case .connecting, .reconnecting: Theme.attention
+    default: Theme.danger
     }
   }
 

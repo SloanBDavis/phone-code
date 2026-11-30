@@ -8,7 +8,7 @@ import SwiftUI
 extension Color {
   static var appBackground: Color {
     #if os(iOS)
-      Color(uiColor: .systemBackground)
+      Theme.background
     #else
       Color(nsColor: .windowBackgroundColor)
     #endif
@@ -36,6 +36,19 @@ struct RootView: View {
       }
     }
     .overlay(alignment: .bottom) { ToastView() }
+    .alert(
+      "Pair with \(model.linkToConfirm?.origin?.host ?? "another computer")?",
+      isPresented: Binding(get: { model.linkToConfirm != nil }, set: { if !$0 { model.linkToConfirm = nil } }),
+      presenting: model.linkToConfirm
+    ) { link in
+      Button("Pair") { Task { await model.switchComputer(link) } }
+      Button("Cancel", role: .cancel) {}
+    } message: { link in
+      let current = SidebarView.displayName(model.client.host?.name ?? model.creds?.hostName)
+      Text(
+        "This device is paired with \(current). Pairing with \(link.origin?.host ?? "another computer") takes its place; to come back, pair with \(current) again."
+      )
+    }
     .onChange(of: phase) { _, p in
       model.isActive = p == .active
       if p == .active { model.client.probe() }

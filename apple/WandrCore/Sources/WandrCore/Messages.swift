@@ -105,7 +105,8 @@ public enum RpcRequest: Sendable, Hashable {
   case historyList(agent: String?, query: HistoryQuery?)
   case sessionArchive(sessionId: String, archived: Bool)
   case sessionCommands(sessionId: String)
-  case chatSend(sessionId: String, text: String, attachments: [Attachment]?)
+  /// `key` makes a retry safe: a second send with the same key is answered with the first one's item and sends nothing.
+  case chatSend(sessionId: String, text: String, attachments: [Attachment]?, key: String)
   case cursorConnect
   case cursorDisconnect
 
@@ -132,6 +133,10 @@ public enum ClientMessage: Sendable, Hashable, Encodable {
   case rpc(id: String, RpcRequest)
   case sub(sessionId: String, afterSeq: Int?)
   case unsub(sessionId: String)
+  /// Take a message out of `SessionInfo.queued` before it goes out.
+  case chatUnqueue(sessionId: String, itemId: String)
+  /// Send what waits in `SessionInfo.queued` after a turn that was stopped or failed.
+  case chatSendQueued(sessionId: String)
   case chatInterrupt(sessionId: String)
   case chatPermission(sessionId: String, itemId: String, decision: PermissionDecision, message: String?)
   case chatAnswer(sessionId: String, itemId: String, answers: [String: String])
@@ -143,7 +148,7 @@ public enum ClientMessage: Sendable, Hashable, Encodable {
 
   private enum K: String, CodingKey {
     case t, v, token, id, params, sessionId, title, path, agent, query, archived, text, attachments
-    case afterSeq, itemId, decision, message, answers, permissionMode, model, effort, data, cols, rows
+    case afterSeq, itemId, decision, message, answers, permissionMode, model, effort, data, cols, rows, key
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -171,10 +176,11 @@ public enum ClientMessage: Sendable, Hashable, Encodable {
         try c.encode(s, forKey: .sessionId)
         try c.encode(archived, forKey: .archived)
       case .sessionCommands(let s): try c.encode(s, forKey: .sessionId)
-      case .chatSend(let s, let text, let attachments):
+      case .chatSend(let s, let text, let attachments, let key):
         try c.encode(s, forKey: .sessionId)
         try c.encode(text, forKey: .text)
         if let attachments, !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
+        try c.encode(key, forKey: .key)
       case .cursorConnect, .cursorDisconnect: break
       }
     case .sub(let s, let afterSeq):
@@ -183,6 +189,13 @@ public enum ClientMessage: Sendable, Hashable, Encodable {
       try c.encodeIfPresent(afterSeq, forKey: .afterSeq)
     case .unsub(let s):
       try c.encode("unsub", forKey: .t)
+      try c.encode(s, forKey: .sessionId)
+    case .chatUnqueue(let s, let itemId):
+      try c.encode("chat.unqueue", forKey: .t)
+      try c.encode(s, forKey: .sessionId)
+      try c.encode(itemId, forKey: .itemId)
+    case .chatSendQueued(let s):
+      try c.encode("chat.sendQueued", forKey: .t)
       try c.encode(s, forKey: .sessionId)
     case .chatInterrupt(let s):
       try c.encode("chat.interrupt", forKey: .t)

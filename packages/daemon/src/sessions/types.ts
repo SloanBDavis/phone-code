@@ -30,6 +30,8 @@ export interface PersistedSession {
   nativeSessionId?: string;
   /** A side chat before its first turn: where it starts from. */
   fork?: ForkStart;
+  /** Where the files sent with each queued message (`info.queued`) were saved, by message id. */
+  queuedFiles?: Record<string, string[]>;
   command?: string;
   cols?: number;
   rows?: number;

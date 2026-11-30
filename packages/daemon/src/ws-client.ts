@@ -301,6 +301,9 @@ export class Connection implements Subscriber {
           return cursorStatus();
         });
         return;
+      case 'host.info':
+        this.rpc(msg.id, () => this.ctx.host.refreshed());
+        return;
       case 'history.list':
         this.rpc(msg.id, () => manager.history(msg.agent, msg.query));
         return;
@@ -344,9 +347,15 @@ export class Connection implements Subscriber {
           this.send({ t: 'res', id: msg.id, ok: false, error: 'session not found' });
           return;
         }
-        this.rpc(msg.id, async () => ({ itemId: await s.send(msg.text, msg.attachments) }));
+        this.rpc(msg.id, async () => ({ itemId: await s.send(msg.text, msg.attachments, msg.key) }));
         return;
       }
+      case 'chat.unqueue':
+        this.chat(msg.sessionId)?.unqueue(msg.itemId);
+        return;
+      case 'chat.sendQueued':
+        this.chat(msg.sessionId)?.sendQueued();
+        return;
       case 'chat.interrupt':
         this.chat(msg.sessionId)?.interrupt();
         return;

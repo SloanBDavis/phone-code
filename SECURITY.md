@@ -41,7 +41,7 @@ Only the latest release is supported.
 
 ### Data at rest
 
-- State lives in `~/.wandr` (or `$WANDR_HOME`): paired devices, the session list, chat transcripts, terminal scrollback, Web Push keys and the control secret. The directory is created with mode 0700 and files with 0600. Nothing is encrypted at rest.
+- State lives in `~/.wandr` (or `$WANDR_HOME`): paired devices, the session list, chat transcripts, terminal scrollback, Web Push keys and the control secret. The daemon sets the directory to mode 0700 every time it starts and writes its files with 0600; the Mac app's `daemon.log` there (the daemon's output, pairing links included) is set to 0600 as well. Nothing is encrypted at rest.
 
 ### What is proven
 

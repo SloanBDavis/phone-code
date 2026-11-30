@@ -1,9 +1,10 @@
 /**
  * `wandr setup` against a scripted fake `tailscale` (e2e/fakes/fake-tailscale.mjs)
- * playing each state, plus a daemon that reaches phones through `tailscale serve`.
+ * playing each state, plus a daemon that reaches phones through `tailscale serve`
+ * and gets it back by itself when Tailscale was slow to answer or serve died.
  * The real Tailscale CLI is not exercised here.
  */
-import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../lib/fixtures.ts';
 import { REPO, type Daemon } from '../lib/daemon.ts';
@@ -124,4 +125,36 @@ test('with Tailscale ready the daemon serves through tailscale serve', async ({ 
     secure: true,
   });
   ws.close();
+});
+
+test('Tailscale that answers late, and a serve that dies, heal without a restart', async ({ daemon }) => {
+  const stateFile = join(daemon.root, 'tailscale-state');
+  const servePid = (): number => Number(readFileSync(`${stateFile}.serve-pid`, 'utf8'));
+  const pairUrl = async (): Promise<string> => (await daemon.newPairCode()).pairUrl;
+  const TAILNET = 'https://box.tail-e2e.ts.net/#/pair';
+
+  // `tailscale status` hangs while the daemon starts: this computer only, for now.
+  writeFileSync(stateFile, 'hang');
+  const { ready } = await daemon.relaunch({
+    local: false,
+    env: { PATH: pathFor(daemon, true), FAKE_TAILSCALE_STATE_FILE: stateFile },
+  });
+  await ready;
+  expect(daemon.url).toBe(`http://localhost:${daemon.port}`);
+  expect(await pairUrl()).toContain(daemon.url);
+
+  // Tailscale answers again: the daemon starts serve, and what names the address follows.
+  writeFileSync(stateFile, 'ready');
+  await expect.poll(pairUrl, { timeout: 20_000 }).toContain(TAILNET);
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const info = await ws.rpc({ t: 'host.info', id: 'h1' });
+  expect(record(info['data'])['connection']).toEqual({ mode: 'tailscale', secure: true });
+  ws.close();
+
+  // serve dies: it is started again, on the same address.
+  const first = servePid();
+  process.kill(first, 'SIGKILL');
+  await expect.poll(servePid, { timeout: 20_000 }).not.toBe(first);
+  expect(await pairUrl()).toContain(TAILNET);
+  expect(daemon.output).toContain('tailscale serve exited');
 });

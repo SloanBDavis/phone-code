@@ -56,6 +56,8 @@ function userName(): string {
 type AgentAvailability = HostInfo['agents'][number];
 
 const DETECT_TIMEOUT_MS = 5000;
+/** `host.info` looks for the agents again at most this often. */
+const REDETECT_EVERY_MS = 10_000;
 
 type Detected = Awaited<ReturnType<AgentAdapter['detect']>>;
 
@@ -106,13 +108,19 @@ function isLegacyKind(id: string): id is AgentKind {
   return id === 'claude' || id === 'codex';
 }
 
-/** Host description for `ready`. Agent detection runs once, in the background. */
+/**
+ * Host description for `ready`. Agent detection runs in the background when the
+ * daemon starts, and again when a client asks (`host.info`).
+ */
 export class HostInfoProvider {
   private readonly base: Omit<HostInfo, 'agents'>;
-  private readonly catalog: Promise<AgentInfo[]>;
+  /** The latest finished detection (the first one while it still runs). */
+  private catalog: Promise<AgentInfo[]>;
+  private detectedAt = Date.now();
+  private redetecting: Promise<void> | undefined;
   private connection: ConnectionInfo | undefined;
 
-  constructor(adapters: AdapterRegistry) {
+  constructor(private readonly adapters: AdapterRegistry) {
     this.base = {
       name: computerName(),
       platform: process.platform,
@@ -128,7 +136,7 @@ export class HostInfoProvider {
     return { name: this.base.name, platform: this.base.platform, user: this.base.user };
   }
 
-  /** How phones reach this daemon (set once the public URL is known). */
+  /** How phones reach this daemon (set when the public URL is known, and when it changes). */
   setConnection(c: ConnectionInfo): void {
     this.connection = c;
   }
@@ -137,6 +145,23 @@ export class HostInfoProvider {
   async commandsFor(agent: AgentId): Promise<SlashCommand[] | undefined> {
     const a = (await this.catalog).find((x) => x.id === agent);
     return a?.commands ?? (a?.impl === 'acp' ? rememberedOptions(a.id)?.commands : undefined);
+  }
+
+  /**
+   * `full()`, after looking for the agents again: one installed or signed in to since
+   * the last look shows up without a restart. Callers within REDETECT_EVERY_MS share a look.
+   */
+  async refreshed(): Promise<HostInfo> {
+    if (Date.now() - this.detectedAt >= REDETECT_EVERY_MS) {
+      this.detectedAt = Date.now();
+      const next = detectAll(this.adapters);
+      this.redetecting = next.then(() => {
+        this.catalog = next;
+        return undefined;
+      });
+    }
+    await this.redetecting;
+    return this.full();
   }
 
   async full(): Promise<HostInfo> {

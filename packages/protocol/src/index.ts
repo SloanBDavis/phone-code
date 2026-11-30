@@ -200,6 +200,25 @@ export interface SessionInfo {
    * same to its side chats.
    */
   parentId?: string;
+  /**
+   * Messages sent while the agent could not take one, oldest first. Each goes
+   * out as soon as the agent can take it: for most agents when the turn before
+   * it completes, for some between two steps of a turn. After a turn that was
+   * stopped or failed they wait for `chat.sendQueued` (or the next `chat.send`).
+   * Absent when there are none, and from older daemons.
+   */
+  queued?: QueuedMessage[];
+}
+
+/** A message that waits for the agent (`SessionInfo.queued`). It is not in the transcript yet. */
+export interface QueuedMessage {
+  /** The id its UserItem gets when it goes out (what `chat.send` returned). */
+  id: string;
+  text: string;
+  /** Images sent with it. */
+  images?: ImageRef[];
+  /** Other files sent with it. */
+  files?: Array<Pick<Attachment, 'mediaType' | 'name'>>;
 }
 
 /** Cursor's desktop app on the computer (see `HostInfo.cursor`). */
@@ -459,6 +478,12 @@ export type ClientMessage =
   | { t: 'cursor.connect'; id: string }
   | { t: 'cursor.disconnect'; id: string }
   /**
+   * The host as it is now (what `ready` carried when the socket opened): looks for the
+   * agents again, at most every few seconds, so one installed or signed in to since
+   * the daemon started shows up without a restart. Result: HostInfo
+   */
+  | { t: 'host.info'; id: string }
+  /**
    * Past agent sessions found on the host that can be resumed. Result: ResumableSession[]
    * With `query` (even `{}`): "All chats", see HistoryQuery. Without it: the
    * older resume picker (native agents only unless `agent` is given, newest 50).
@@ -472,7 +497,24 @@ export type ClientMessage =
   | { t: 'sub'; sessionId: string; afterSeq?: number }
   | { t: 'unsub'; sessionId: string }
   // --- chat
-  | { t: 'chat.send'; id: string; sessionId: string; text: string; attachments?: Attachment[] }
+  /**
+   * Send a message. While the agent cannot take one it joins `SessionInfo.queued`
+   * instead of the transcript. `key` (any string the client makes up) makes a retry
+   * safe: a second send with the same key in the same session is answered with the
+   * first one's item id and sends nothing.
+   */
+  | {
+      t: 'chat.send';
+      id: string;
+      sessionId: string;
+      text: string;
+      attachments?: Attachment[];
+      key?: string;
+    }
+  /** Take a message out of `SessionInfo.queued` before it goes out. */
+  | { t: 'chat.unqueue'; sessionId: string; itemId: string }
+  /** Send what waits in `SessionInfo.queued` after a turn that was stopped or failed. */
+  | { t: 'chat.sendQueued'; sessionId: string }
   | { t: 'chat.interrupt'; sessionId: string }
   | {
       t: 'chat.permission';
@@ -639,6 +681,7 @@ export interface RpcResults {
   'push.unsubscribe': undefined;
   'cursor.connect': CursorStatus;
   'cursor.disconnect': CursorStatus;
+  'host.info': HostInfo;
 }
 
 /**

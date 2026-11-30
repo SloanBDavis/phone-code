@@ -27,6 +27,13 @@
     font-size: 15px;
   }
 
+  /* With a touch screen it stays 16px: iOS zooms the page into a focused field with smaller text. */
+  @media (any-pointer: coarse) {
+    .wide .composer-input {
+      font-size: 16px;
+    }
+  }
+
   .wide .sb-title {
     font-size: 14px;
   }

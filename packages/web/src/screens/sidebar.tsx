@@ -7,12 +7,11 @@ import { agentLabel, isCursorChat } from '../lib/agents';
 import { exitDemo } from '../lib/boot';
 import { client } from '../lib/client';
 import { now } from '../lib/clock';
-import { connectionOf } from '../lib/connection';
+import { awayLabel, awayNote, connectionOf, hostName } from '../lib/connection';
 import { moveInList } from '../lib/keys';
 import { MAX_PANES, openBeside, openIds, openNew, panes, route } from '../lib/nav';
 import { canPairPhone, pairPhone } from '../lib/shell';
-import { conn, host, isDemo, sessions, sessionsLoaded } from '../lib/state';
-import { creds } from '../lib/storage';
+import { conn, host, isDemo, queueHeld, sessions, sessionsLoaded } from '../lib/state';
 import { relTime } from '../lib/util';
 import { SESSION_DRAG, closeDrawer, wide } from '../ui/drawer';
 import { GlassButton } from '../ui/glass';
@@ -37,8 +36,8 @@ export function openComputer(): void {
 /** Host name and how the phone reaches it: quiet, always there. Opens "This computer". */
 export function ConnectionLabel(): JSX.Element {
   const c = conn.value;
-  const name = host.value?.name ?? creds.value?.host.name ?? 'your computer';
   const info = connectionOf(host.value);
+  const trying = c.status === 'connecting' || c.status === 'reconnecting' || c.status === 'idle';
   const [dot, label] =
     c.status === 'open'
       ? isDemo.value
@@ -46,15 +45,11 @@ export function ConnectionLabel(): JSX.Element {
         : info.secure
           ? ['ok', 'Secure']
           : ['warn', 'Plain http']
-      : c.status === 'offline'
-        ? ['bad', 'Offline']
-        : c.status === 'unauthorized'
-          ? ['bad', 'Unpaired']
-          : ['warn pulse', c.status === 'reconnecting' ? 'Reconnecting…' : 'Connecting…'];
+      : [trying ? 'warn pulse' : 'bad', awayLabel(c.status)];
   return (
     <span class="conn-label" data-testid="conn-state" data-status={c.status} data-secure={info.secure}>
       <span class={`dot ${dot}`} />
-      <span class="conn-host">{name}</span>
+      <span class="conn-host">{hostName()}</span>
       <span class="conn-sep">·</span>
       <span>{label}</span>
     </span>
@@ -220,10 +215,13 @@ function nestSideChats(list: SessionInfo[]): SessionInfo[] {
 
 function SessionRow({ s, active, open }: { s: SessionInfo; active: boolean; open: boolean }): JSX.Element {
   const press = useLongPress((el) => rowMenu(el, s));
+  // Messages that wait for the user to send them: the chat is not done, and says so.
   const sub =
     s.status === 'waiting'
       ? ''
-      : (s.preview ?? (s.kind === 'terminal' ? 'Terminal' : agentLabel(s, host.value)));
+      : queueHeld(s)
+        ? `Paused · ${s.queued?.length ?? 0} queued`
+        : (s.preview ?? (s.kind === 'terminal' ? 'Terminal' : agentLabel(s, host.value)));
   return (
     <SwipeRow
       id={s.id}
@@ -294,12 +292,16 @@ function ChatList(): JSX.Element {
   const activeId = r.name === 'session' ? r.id : null;
   const open = openIds.value;
   const g = groups.value;
-  if (!sessionsLoaded.value)
-    return (
+  if (!sessionsLoaded.value) {
+    const away = awayNote();
+    return away ? (
+      <p class="sb-empty">{away.text}</p>
+    ) : (
       <div class="center-pad">
         <Spinner size={20} />
       </div>
     );
+  }
   if (!g.waiting.length && !g.rest.length)
     return (
       <p class="sb-empty" data-testid="sessions-empty">
@@ -333,6 +335,7 @@ export function Sidebar(): JSX.Element {
   const [searching, setSearching] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const c = conn.value.status;
+  const away = awayNote();
 
   const stopSearch = (): void => {
     setQuery('');
@@ -355,9 +358,14 @@ export function Sidebar(): JSX.Element {
           </span>
           <ConnectionLabel />
         </button>
-        {(c === 'reconnecting' || c === 'offline') && (
-          <button type="button" class="link-btn" onClick={() => client.retryNow()} data-testid="conn-retry">
-            Retry
+        {(away || c === 'reconnecting') && (
+          <button
+            type="button"
+            class="link-btn"
+            onClick={away?.run ?? (() => client.retryNow())}
+            data-testid="conn-retry"
+          >
+            {away?.action ?? 'Retry'}
           </button>
         )}
         <span class="spacer" />

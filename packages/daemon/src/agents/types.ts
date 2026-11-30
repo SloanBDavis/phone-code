@@ -96,6 +96,14 @@ export interface AgentEvents {
 export interface AgentSession {
   /** Send a user message. The core has already added the UserItem to the transcript. */
   send(text: string, attachments?: AgentAttachment[]): Promise<void>;
+  /**
+   * Can it take a message right now, in the middle of a turn? The core asks before
+   * every `send` while a turn runs, and again whenever the adapter reports
+   * something; until the answer is yes the message waits in the core's queue, where
+   * the user sees it and can take it back. Absent: only between turns, so `send` is
+   * never called while one runs.
+   */
+  acceptsMessage?(): boolean;
   /** Stop the current turn (like pressing Esc in the TUI). */
   interrupt(): Promise<void>;
   /** Answer a PermissionItem the adapter upserted. The adapter upserts its new status. */

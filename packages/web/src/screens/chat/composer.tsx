@@ -1,19 +1,21 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { DEFAULT_AGENT, type Attachment, type SessionInfo } from '@wandr/protocol';
+import { DEFAULT_AGENT, type Attachment, type QueuedMessage, type SessionInfo } from '@wandr/protocol';
 import { agentShortLabel, isCursorChat } from '../../lib/agents';
 import { client } from '../../lib/client';
 import { groupCommands, sessionCommands, SOURCE_LABEL, type PaletteCommand } from '../../lib/commands';
 import { BTW, btwQuestion, canSideChat, startSideChat } from '../../lib/side';
 import { agentInfo, draft, startChat, starting } from '../../lib/harness';
 import { downscaleImage } from '../../lib/image';
-import { chatOf, host, sessionById } from '../../lib/state';
+import { chatOf, host, sessionById, unqueueLocally } from '../../lib/state';
 import { loadDraft, saveDraft } from '../../lib/storage';
+import { composing } from '../../lib/keys';
 import { haptic } from '../../lib/util';
 import { GlassSurface } from '../../ui/glass';
 import { Icon } from '../../ui/icons';
 import { toast } from '../../ui/overlay';
 import { EffortChip, FolderChip, HarnessChip, ModeChip, ModelChip } from './pickers';
+import { Queue } from './queue';
 
 export { MODES, modeInfo } from './pickers';
 
@@ -91,6 +93,19 @@ function readAttachment(file: File): Promise<Attachment> {
     reader.readAsDataURL(file);
   });
 }
+
+/**
+ * The photos a queued message carries, as attachments again: they are still on the
+ * computer once it is out of the queue. Its other files are not.
+ */
+const photosOf = (sessionId: string, m: QueuedMessage): Promise<Attachment[]> =>
+  Promise.all(
+    (m.images ?? []).map(async (ref) =>
+      readAttachment(
+        new File([await client.image(sessionId, ref.id)], ref.name ?? 'photo', { type: ref.mediaType }),
+      ),
+    ),
+  );
 
 /** 35900 -> "36k", 1000000 -> "1.0M". */
 const shortCount = (n: number): string =>
@@ -178,14 +193,12 @@ export function Composer({
   const [browse, setBrowse] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const saveTimerRef = useRef<number | undefined>(undefined);
   const keyRef = useRef(key);
 
   // Another chat: its own draft (the textarea stays, so the keyboard does too). Before the
   // next paint: typing that starts right after the switch is not wiped by a late reset.
   useLayoutEffect(() => {
     if (keyRef.current === key) return;
-    clearTimeout(saveTimerRef.current);
     keyRef.current = key;
     setText(loadDraft(key));
     setAtts([]);
@@ -238,8 +251,6 @@ export function Composer({
     el.style.overflowY = el.scrollHeight > MAX_ROWS_PX ? 'auto' : 'hidden';
   }, [text]);
 
-  useEffect(() => () => clearTimeout(saveTimerRef.current), []);
-
   // Files dropped anywhere on the page go to the message (and never replace the page).
   const addFilesRef = useRef(addFilesLater);
   useLayoutEffect(() => {
@@ -267,11 +278,10 @@ export function Composer({
     };
   }, []);
 
+  // Saved as it is typed: a draft that waited for a pause was lost by leaving before one.
   const onInput = (v: string): void => {
     setText(v);
-    clearTimeout(saveTimerRef.current);
-    const k = key;
-    saveTimerRef.current = window.setTimeout(() => saveDraft(k, v), 300);
+    saveDraft(key, v);
   };
 
   const pick = (c: PaletteCommand): void => {
@@ -290,7 +300,6 @@ export function Composer({
     if (side && question !== null) void startSideChat(session, question, atts);
     else if (session) void client.sendChat(session.id, body, atts);
     else void startChat(body, atts);
-    clearTimeout(saveTimerRef.current);
     setText('');
     setAtts([]);
     setBrowse(false);
@@ -301,7 +310,39 @@ export function Composer({
   const stop = (): void => {
     if (!session) return;
     haptic('medium');
-    client.send({ t: 'chat.interrupt', sessionId: session.id });
+    // Not kept for later: a Stop that arrives after a reconnect would stop some other turn.
+    if (!client.send({ t: 'chat.interrupt', sessionId: session.id }))
+      toast('Not connected to your computer', 'warn');
+  };
+
+  /**
+   * Out of the queue and back into the message box, to be edited or dropped: below what
+   * is typed there, if anything (as with an answer sent over from a side chat).
+   */
+  const takeBack = async (m: QueuedMessage): Promise<void> => {
+    if (!session) return;
+    if (!client.send({ t: 'chat.unqueue', sessionId: session.id, itemId: m.id })) {
+      toast('Not connected to your computer', 'warn');
+      return;
+    }
+    haptic('light');
+    unqueueLocally(session.id, m.id);
+    onInput([text.trimEnd(), m.text].filter(Boolean).join('\n\n'));
+    taRef.current?.focus();
+    if (m.files) toast('Add its files again to send them', 'info');
+    try {
+      const photos = await photosOf(session.id, m);
+      if (keyRef.current === key) setAtts((a) => [...a, ...photos].slice(0, MAX_FILES));
+    } catch {
+      toast('Could not bring its photos back', 'warn');
+    }
+  };
+
+  const sendQueued = (): void => {
+    if (!session) return;
+    haptic('light');
+    if (!client.send({ t: 'chat.sendQueued', sessionId: session.id }))
+      toast('Not connected to your computer', 'warn');
   };
 
   /** Photos (downscaled here) and any other file (as it is), picked, pasted or dropped. */
@@ -326,6 +367,9 @@ export function Composer({
     }
   };
 
+  // Return sends where there is a mouse or trackpad; on a touch keyboard it is a new line.
+  const enterSends = matchMedia('(pointer: fine)').matches;
+
   const placeholder = isDraft
     ? harnessReady
       ? `Message ${agentShortLabel({ agent: d.harness }, host.value)}`
@@ -344,6 +388,14 @@ export function Composer({
     <>
       {paletteOpen && <Palette groups={groups} active={active} onPick={pick} />}
       <GlassSurface class="composer" data-testid="composer" data-draft={isDraft}>
+        {session && (
+          <Queue
+            session={session}
+            beside={canSend}
+            onTakeBack={(m) => void takeBack(m)}
+            onSend={sendQueued}
+          />
+        )}
         {atts.length > 0 && (
           <div class="composer-atts">
             {atts.map((a, i) => (
@@ -406,7 +458,7 @@ export function Composer({
             disabled={closed}
             placeholder={placeholder}
             aria-label="Message"
-            enterkeyhint="send"
+            enterkeyhint={enterSends ? 'send' : 'enter'}
             autocapitalize="sentences"
             data-testid="composer-input"
             onInput={(e) => onInput(e.currentTarget.value)}
@@ -418,6 +470,7 @@ export function Composer({
               }
             }}
             onKeyDown={(e) => {
+              if (composing(e)) return;
               if (paletteOpen && flat.length) {
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                   e.preventDefault();
@@ -434,29 +487,26 @@ export function Composer({
                 }
               }
               if (e.key === 'Escape' && browse) setBrowse(false);
-              // Desktop: Enter sends, Shift+Enter is a newline. On touch keyboards Return is a newline.
-              if (
-                e.key === 'Enter' &&
-                !e.shiftKey &&
-                !e.isComposing &&
-                matchMedia('(pointer: fine)').matches
-              ) {
+              // ⌘⏎ or Ctrl+⏎ sends on any keyboard; plain ⏎ where it is not a new line (⇧⏎ is one).
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))) {
                 e.preventDefault();
                 send();
               }
             }}
           />
-          {stoppable && !canSend ? (
+          {/* Stop stays while the agent works, also beside Send once there is something to send. */}
+          {stoppable && (
             <button
               type="button"
-              class="send-btn stop"
+              class={`send-btn stop ${canSend ? 'beside' : ''}`}
               aria-label="Stop"
               onClick={stop}
               data-testid="composer-stop"
             >
               <span class="stop-square" />
             </button>
-          ) : (
+          )}
+          {(!stoppable || canSend) && (
             <button
               type="button"
               class="send-btn"

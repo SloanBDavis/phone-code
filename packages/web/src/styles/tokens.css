@@ -92,6 +92,8 @@
   --chip: rgba(255, 255, 255, 0.08);
   --chip-pressed: rgba(255, 255, 255, 0.14);
   --selection: rgba(255, 255, 255, 0.09);
+  /* Selected text: a tint of ink that says so on every surface, with the text still its own color. */
+  --text-selection: rgba(244, 244, 245, 0.26);
   --hairline: rgba(255, 255, 255, 0.09);
 
   --fill: var(--chip-pressed);
@@ -99,7 +101,8 @@
   --fill-3: rgba(255, 255, 255, 0.05);
   --label: #f4f4f5;
   --label-2: #a1a1aa;
-  --label-3: #71717a;
+  /* The quietest text that still says something: 4.5:1 or more on every surface it sits on. */
+  --label-3: #80808a;
   --label-4: #3f3f46;
   --sep: var(--hairline);
   --sep-opaque: #232326;
@@ -182,12 +185,13 @@
   --chip: rgba(0, 0, 0, 0.05);
   --chip-pressed: rgba(0, 0, 0, 0.1);
   --selection: rgba(0, 0, 0, 0.06);
+  --text-selection: rgba(24, 24, 27, 0.2);
   --hairline: rgba(0, 0, 0, 0.08);
 
   --fill-3: rgba(0, 0, 0, 0.03);
   --label: #18181b;
-  --label-2: #71717a;
-  --label-3: #a1a1aa;
+  --label-2: #52525b;
+  --label-3: #6b6b74;
   --label-4: #d4d4d8;
   --sep-opaque: #e4e4e7;
 

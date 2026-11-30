@@ -15,6 +15,15 @@ export function isTyping(e: Event): boolean {
   return t.isContentEditable || t.matches('input, textarea, select') || t.closest('.xterm') !== null;
 }
 
+/**
+ * A key press that belongs to an input method: Enter there confirms a candidate, it
+ * does not send or choose. WebKit ends the composition before that keydown, so
+ * `isComposing` is false on it and only the key code (229) tells.
+ */
+export function composing(e: KeyboardEvent): boolean {
+  return e.isComposing || e.keyCode === 229;
+}
+
 /** The command key (and only it, with `shift`/`alt` exactly as asked). */
 export function withMod(e: KeyboardEvent, { shift = false, alt = false } = {}): boolean {
   const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;

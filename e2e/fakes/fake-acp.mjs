@@ -10,17 +10,21 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { boot } from './boot.mjs';
 
 const argv = process.argv.slice(2);
 if (argv.includes('--version')) {
   process.stdout.write('fake-acp 1.0.0\n');
   process.exit(0);
 }
+boot('fake-acp');
 
 const speed = Number(process.env.FAKE_SPEED ?? 1);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms / speed));
 const home = process.env.FAKE_ACP_HOME || path.join(os.tmpdir(), 'fake-acp-home');
 const requireAuth = process.env.FAKE_ACP_REQUIRE_AUTH === '1';
+// An agent that can neither load nor resume a session: after a restart it remembers nothing.
+const noResume = process.env.FAKE_ACP_NO_RESUME === '1';
 // Started as `agy acp` (the Antigravity preset): an agent with no mode that approves everything.
 const MODES = [
   { id: 'default', name: 'Default', description: 'Prompts for approval' },
@@ -56,7 +60,7 @@ let clientCaps = {};
 let authenticated = !requireAuth;
 /** @type {Map<string, {id: string, cwd: string, mode: string, model: string, title: string, history: any[], updatedAt: string}>} */
 const sessions = new Map();
-let current = null; // { sessionId, aborted, onAbort: Set<fn> }
+let current = null; // { sessionId, aborted, steps: Set<toolCallId>, handOver?, work? }
 const alwaysAllowed = new Set();
 
 const file = (id) => path.join(home, 'sessions', `${id}.json`);
@@ -131,6 +135,12 @@ function ctx(s) {
     if (turn.aborted) throw new Aborted();
   };
   let msgN = 0;
+  // The agent's own tool calls that are open: the steps this turn is in the middle of.
+  const step = (toolCallId, status) => {
+    if (toolCallId.includes(':')) return; // a sub-agent's
+    if (status === 'pending' || status === 'in_progress') turn.steps.add(toolCallId);
+    else if (status !== undefined) turn.steps.delete(toolCallId);
+  };
   return {
     s,
     check,
@@ -145,10 +155,16 @@ function ctx(s) {
       }
     },
     tool(toolCallId, fields) {
+      step(toolCallId, fields.status);
       update(s, { sessionUpdate: 'tool_call', toolCallId, ...fields });
     },
     toolUpdate(toolCallId, fields) {
+      step(toolCallId, fields.status);
       update(s, { sessionUpdate: 'tool_call_update', toolCallId, ...fields });
+    },
+    /** A command left running in the background is no step of the turn any more. */
+    detach(toolCallId) {
+      turn.steps.delete(toolCallId);
     },
     /** Ask for permission. Resolves 'allow' | 'always' | 'deny' | 'cancelled'. */
     async permission(toolCall, auto) {
@@ -388,6 +404,7 @@ async function backgroundCommand(c) {
   fs.mkdirSync(path.dirname(log), { recursive: true });
   fs.writeFileSync(log, 'tick 1\n');
   await sleep(600);
+  c.detach(id);
   await c.say('Started the tick loop in the background.');
   backgroundWork = (async () => {
     for (const n of [2, 3]) {
@@ -409,7 +426,8 @@ async function backgroundCommand(c) {
 /**
  * An agent that wakes itself (agy 1.5.18 with a `sleep` left in the background): it says it
  * will check back, starts the wait, and when the wait ends checks again, for ~20 s, all in
- * one session/prompt. A prompt that comes in meanwhile is taken up after the step it is on.
+ * one session/prompt. A prompt that comes in between two steps is taken up; one that comes in
+ * during a wait breaks the turn it starts (see EXECUTOR_ERROR).
  */
 async function keepChecking(c) {
   const me = current;
@@ -831,16 +849,38 @@ const SCENARIOS = [
       await c.say(`Here is a long answer: ${words.join(' ')}.`, 'agent_message_chunk', 100);
     },
   ],
+  [
+    // What the session held before this prompt: shows that a loaded session is the same conversation.
+    /what came before/i,
+    async (c) => {
+      const earlier = c.s.history
+        .filter((u) => u.sessionUpdate === 'user_message_chunk')
+        .map((u) => `"${u.content.text}"`)
+        .slice(0, -1);
+      await c.say(earlier.length ? `Before this you said: ${earlier.join(', ')}` : 'Nothing came before.');
+    },
+  ],
 ];
+
+/**
+ * What a prompt gets that came in while a tool call of the agent's own was open: the
+ * prompt closed that step, and the step's result then finds it done. The text is the real
+ * agy's (1.5.18); that this is what sets it off is a reading of the chat it was seen in,
+ * and the fake is stricter than agy was seen to be (see the README).
+ */
+const EXECUTOR_ERROR =
+  '⚠ agent executor error: expected pending tool step at index 3, got status CORTEX_STEP_STATUS_DONE';
 
 async function prompt(id, params) {
   const s = sessions.get(params.sessionId);
   if (!s) return rpcError(id, -32002, 'Session not found');
   // What the agent is still doing when this prompt comes in (agy): this one waits for it.
   let busy = Promise.resolve();
+  let midStep = false;
   if (current?.handOver) {
     // agy answers the open prompt first, then starts on this one: at once when it has said
     // its piece, else once the step it is on is done (agy 1.5.18 takes a prompt at any time).
+    midStep = AGY && current.steps.size > 0;
     busy = current.work ?? busy;
     current.handOver();
     await sleep(20);
@@ -854,7 +894,7 @@ async function prompt(id, params) {
     content: { type: 'text', text },
   });
   if (s.title === '') s.title = text.slice(0, 60);
-  const mine = { sessionId: s.id, aborted: false };
+  const mine = { sessionId: s.id, aborted: false, steps: new Set() };
   current = mine;
   const handedOver = new Promise((resolve) => (mine.handOver = resolve));
   // Before its work is over, only agy takes the next prompt.
@@ -871,7 +911,8 @@ async function prompt(id, params) {
     const work = (async () => {
       await busy;
       const found = SCENARIOS.find(([re]) => re.test(text));
-      if (found) await found[1](c);
+      if (midStep) await c.say(EXECUTOR_ERROR);
+      else if (found) await found[1](c);
       else {
         const images = (params.prompt ?? []).filter((b) => b.type === 'image').map((b) => b.mimeType);
         await c.say(
@@ -881,12 +922,16 @@ async function prompt(id, params) {
     })();
     mine.work = work.catch(() => undefined);
     // Handed over in the middle of it (agy): this prompt is answered now, the work goes on.
-    if ((await Promise.race([work.then(() => 'done'), handedOver.then(() => 'handed')])) === 'done') {
+    const ended = await Promise.race([work.then(() => 'done'), handedOver.then(() => 'handed')]);
+    if (ended === 'done') {
       mine.handOver = () => undefined;
       if (backgroundWork)
         await Promise.race([backgroundWork, new Promise((resolve) => (mine.handOver = resolve))]);
     }
     if (mine.aborted) stopReason = 'cancelled';
+    // An agent may call a turn the next prompt ended "cancelled" (agy says end_turn).
+    else if (ended === 'handed' && fs.existsSync(path.join(home, 'cancel-on-handover')))
+      stopReason = 'cancelled';
   } catch (e) {
     if (e instanceof Aborted) stopReason = 'cancelled';
     else {
@@ -948,10 +993,10 @@ async function onMessage(msg) {
       return result(id, {
         protocolVersion: 1,
         agentCapabilities: {
-          loadSession: true,
+          loadSession: !noResume,
           promptCapabilities: { image: true, audio: false, embeddedContext: true },
           mcpCapabilities: { http: false, sse: false },
-          sessionCapabilities: { list: {}, resume: {}, close: {} },
+          sessionCapabilities: noResume ? {} : { list: {}, resume: {}, close: {} },
         },
         authMethods: [
           { id: 'fake-login', name: 'Log in with Fake', description: 'Run `fake-acp login` in a terminal' },
@@ -969,6 +1014,9 @@ async function onMessage(msg) {
       return authenticated ? result(id, {}) : rpcError(id, -32000, 'Authentication required');
     case 'session/new': {
       if (!authenticated) return rpcError(id, -32000, 'Authentication required: run `fake-acp login`');
+      // An agent that cannot start, for as long as a test keeps this file there.
+      if (fs.existsSync(path.join(home, 'fail-new')))
+        return rpcError(id, -32603, 'Internal error: no session');
       const s = {
         id: `fake_${randomUUID()}`,
         cwd: params.cwd,
@@ -994,7 +1042,13 @@ async function onMessage(msg) {
     case 'session/load':
     case 'session/resume': {
       if (!authenticated) return rpcError(id, -32000, 'Authentication required');
+      // A session it has but cannot read, for as long as a test keeps this file there.
+      if (method === 'session/load' && fs.existsSync(path.join(home, 'fail-load')))
+        return rpcError(id, -32603, 'Internal error: could not read the session');
       const stored = sessions.get(params.sessionId) ?? loadStored(params.sessionId);
+      // OpenCode says the same in words, under the generic code.
+      if (!stored && fs.existsSync(path.join(home, 'not-found-in-words')))
+        return rpcError(id, -32603, `Session not found: ${params.sessionId}`);
       if (!stored) return rpcError(id, -32002, `Session ${params.sessionId} not found`);
       stored.cwd = params.cwd ?? stored.cwd;
       sessions.set(stored.id, stored);

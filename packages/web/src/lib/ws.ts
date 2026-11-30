@@ -1,6 +1,6 @@
 import { PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from '@wandr/protocol';
 import { isRecord, isString, parseJson } from './guards';
-import type { Transport, TransportEvents } from './transport';
+import type { Transport, TransportEvents, TransportStatus } from './transport';
 
 /** Shape check at the wire boundary; the protocol package defines the members. */
 function isServerMessage(v: unknown): v is ServerMessage {
@@ -11,6 +11,7 @@ const PING_EVERY = 15_000;
 const DEAD_AFTER = 40_000;
 const BACKOFF_MIN = 500;
 const BACKOFF_MAX = 15_000;
+const UNREACHABLE_AFTER = 5000;
 
 export function wsUrl(): string {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -33,6 +34,8 @@ export class WsTransport implements Transport {
   private lastSeen = 0;
   private stopped = true;
   private everOpened = false;
+  private unreachable = false;
+  private reachTimer: number | undefined;
 
   constructor(
     private readonly token: string,
@@ -45,6 +48,7 @@ export class WsTransport implements Transport {
     addEventListener('online', this.onOnline);
     addEventListener('offline', this.onOffline);
     document.addEventListener('visibilitychange', this.onVisible);
+    this.expectSoon();
     this.connect();
   }
 
@@ -54,6 +58,7 @@ export class WsTransport implements Transport {
     removeEventListener('offline', this.onOffline);
     document.removeEventListener('visibilitychange', this.onVisible);
     clearTimeout(this.retryTimer);
+    clearTimeout(this.reachTimer);
     clearInterval(this.pingTimer);
     this.ws?.close();
     this.ws = null;
@@ -85,18 +90,33 @@ export class WsTransport implements Transport {
     if (this.ws && this.ws.readyState <= WebSocket.OPEN && this.ready) return;
     clearTimeout(this.retryTimer);
     this.attempt = 0;
+    this.expectSoon();
     this.connect();
+  }
+
+  /** What not being connected is called right now. */
+  private away(): TransportStatus {
+    if (!navigator.onLine) return 'offline';
+    if (this.everOpened) return 'reconnecting';
+    return this.unreachable ? 'unreachable' : 'connecting';
+  }
+
+  /** A first connection that takes more than a few seconds is called what it is, while the attempts go on. */
+  private expectSoon(): void {
+    clearTimeout(this.reachTimer);
+    this.unreachable = false;
+    this.reachTimer = window.setTimeout(() => {
+      if (this.ready || this.everOpened || this.stopped) return;
+      this.unreachable = true;
+      this.events?.status(this.away());
+    }, UNREACHABLE_AFTER);
   }
 
   private connect(): void {
     if (this.stopped) return;
-    if (!navigator.onLine) {
-      this.events?.status('offline');
-      return;
-    }
     this.ws?.close();
     this.ready = false;
-    this.events?.status(this.everOpened ? 'reconnecting' : 'connecting');
+    this.events?.status(this.away());
     let ws: WebSocket;
     try {
       ws = new WebSocket(this.url);
@@ -126,6 +146,11 @@ export class WsTransport implements Transport {
         this.stopped = true;
         this.events?.status('unauthorized', msg.message);
       }
+      // This copy of the app is older than the computer's wandr: trying again cannot help, a reload does.
+      if (msg.t === 'error' && msg.code === 'version') {
+        this.stopped = true;
+        this.events?.status('outdated');
+      }
       this.events?.message(msg);
     });
     ws.addEventListener('close', () => {
@@ -150,7 +175,10 @@ export class WsTransport implements Transport {
 
   private scheduleRetry(): void {
     clearTimeout(this.retryTimer);
-    this.events?.status(navigator.onLine ? (this.everOpened ? 'reconnecting' : 'connecting') : 'offline');
+    this.events?.status(this.away());
+    // Without a network a timer has nothing to try: `online`, coming back to the page or
+    // Retry tries again (wandr on this same computer answers without one).
+    if (!navigator.onLine) return;
     const base = Math.min(BACKOFF_MAX, BACKOFF_MIN * 2 ** this.attempt);
     this.attempt++;
     const delay = base / 2 + Math.random() * (base / 2);

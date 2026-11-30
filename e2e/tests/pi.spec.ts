@@ -87,6 +87,27 @@ test("stop, a provider's error, and a message sent while Pi works", async ({ pho
   await expect(phone.testId('chat-item-turn').nth(2)).toHaveAttribute('data-outcome', 'completed');
 });
 
+test('a crash with a message waiting, and a Node too old: each says what happened; Pi starts again', async ({
+  phone,
+}) => {
+  await newChat(phone, 'pi');
+  await send(phone, 'crash, please');
+  await expect(phone.testId('composer-stop')).toBeVisible();
+  await send(phone, 'and then this');
+  // An error of Pi's own is not blamed on Node.
+  const notices = phone.testId('chat-item-notice');
+  await expect(notices.first()).toContainText('Pi exited unexpectedly (code 3)');
+  await expect(notices.first()).toContainText('SyntaxError: Unexpected token');
+  await expect(phone.testId('chat-title')).toContainText('Error');
+
+  await send(phone, 'are you back?');
+  await expect(lastText(phone)).toContainText('You said: are you back?');
+  await expect(phone.testId('chat-title')).toContainText('Ready');
+
+  await send(phone, 'run on an old node');
+  await expect(notices.last()).toContainText('Pi needs Node.js 22.19 or newer');
+});
+
 test('a Pi session is in "All chats" and reopens with its conversation', async ({ phone }) => {
   await newChat(phone, 'pi');
   await send(phone, 'remember the walrus');

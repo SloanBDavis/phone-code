@@ -8,7 +8,8 @@ import '@xterm/xterm/css/xterm.css';
 import '../styles/terminal.css';
 import { archiveSession, deleteSession, renameSession } from '../lib/actions';
 import { client } from '../lib/client';
-import { host, sessionById } from '../lib/state';
+import { awayLabel } from '../lib/connection';
+import { conn, host, sessionById } from '../lib/state';
 import { settings, updateSettings } from '../lib/storage';
 import { resolvedTheme } from '../lib/theme';
 import { keyboardOpen } from '../lib/viewport';
@@ -48,7 +49,7 @@ const LIGHT: ITheme = {
   foreground: '#18181b',
   cursor: '#18181b',
   cursorAccent: '#fafafa',
-  selectionBackground: 'rgba(0,0,0,0.12)',
+  selectionBackground: 'rgba(24,24,27,0.2)',
   black: '#1d1f24',
   red: '#c8302b',
   green: '#13854e',
@@ -154,6 +155,7 @@ export default function TerminalScreen({
       lineHeight: 1.15,
       cursorBlink: true,
       cursorStyle: 'bar',
+      cursorWidth: 2,
       scrollback: 5000,
       allowProposedApi: false,
       macOptionIsMeta: true,
@@ -256,6 +258,7 @@ export default function TerminalScreen({
   }, [top]);
 
   if (!s) return null;
+  const link = conn.value.status;
 
   const sendKey = (data: string): void => {
     haptic('light');
@@ -318,8 +321,13 @@ export default function TerminalScreen({
         titleSlot={
           <GlassButton class="title-capsule" onClick={menu} testid="term-title">
             <span class="title-main">{s.title}</span>
-            <span class="title-sub">
-              {exited.value !== undefined || s.status === 'exited' ? 'Exited · ' : ''}
+            <span class="title-sub" data-link={link}>
+              {link !== 'open' && <span class="dot warn pulse" />}
+              {link !== 'open'
+                ? `${awayLabel(link)} · `
+                : exited.value !== undefined || s.status === 'exited'
+                  ? 'Exited · '
+                  : ''}
               {tildify(s.cwd, host.value?.home)}
             </span>
           </GlassButton>

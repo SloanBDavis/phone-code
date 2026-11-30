@@ -169,8 +169,36 @@ test('approvals and questions by number; ⌘. stops the agent', async ({ phone }
 
   await send(phone, 'give me a long answer');
   await expect(phone.testId('composer-stop')).toBeVisible();
+  // With something typed Stop is still there, beside Send, and ⌘. still presses it.
+  await phone.testId('composer-input').fill('and then');
+  await expect(phone.testId('composer-send')).toBeEnabled();
   await phone.page.keyboard.press(`${m}+Period`);
   await waitTurn(phone, 3, 'interrupted');
+  await expect(phone.testId('composer-input')).toHaveValue('and then');
+});
+
+test('1 answers the oldest approval waiting (the one the bar offers), once per key press', async ({
+  phone,
+}) => {
+  await desktop(phone);
+  await newChat(phone, 'claude');
+  // Two approvals wait at once: one asked after a turn ended, one in the next turn.
+  await send(phone, 'late ask');
+  const pending = phone.page.locator('[data-testid="chat-item-permission"][data-status="pending"]');
+  await expect(pending).toHaveCount(1);
+  await expect(pending).toContainText('git fetch');
+  await send(phone, 'please run tests');
+  await expect(pending).toHaveCount(2);
+  // The key held down repeats: still one answer, to the older request.
+  await phone.page.keyboard.press('Escape');
+  await phone.page.keyboard.down('1');
+  await phone.page.keyboard.down('1');
+  await phone.page.keyboard.down('1');
+  await phone.page.keyboard.up('1');
+  await expect(pending).toHaveCount(1);
+  await expect(pending).toContainText('npm test');
+  await phone.page.keyboard.press('1');
+  await expect(pending).toHaveCount(0);
 });
 
 test('⌘B puts the chats away and back; ⌘D opens a tile beside, ⌥⌘← → move between tiles', async ({

@@ -12,8 +12,16 @@ import { toast } from '../ui/overlay';
 import { CLASSIC_MODES, agentCatalog, currentModel, modelOptions } from './agents';
 import { client, uid } from './client';
 import { openChat, openStarted } from './nav';
-import { host, type PendingSend, rememberCreated } from './state';
-import { harnessPrefs, lastHarness, pushRecentDir, setHarnessPrefs, settings } from './storage';
+import { conn, host, type PendingSend, rememberCreated } from './state';
+import {
+  harnessPrefs,
+  lastHarness,
+  loadDraft,
+  pushRecentDir,
+  saveDraft,
+  setHarnessPrefs,
+  settings,
+} from './storage';
 import { haptic } from './util';
 
 /**
@@ -34,6 +42,20 @@ export function agentInfo(id: Harness | undefined): AgentInfo | undefined {
   return id === undefined || id === 'terminal'
     ? undefined
     : agentCatalog(host.value).find((a) => a.id === id);
+}
+
+/**
+ * Asks the host what it has now, where the user is about to choose: an agent installed
+ * or signed in to since wandr started shows up without restarting it. (Not while
+ * connecting: `ready` brings the same.)
+ */
+export async function refreshHost(): Promise<void> {
+  if (conn.peek().status !== 'open') return;
+  try {
+    host.value = await client.rpc({ t: 'host.info' });
+  } catch {
+    // An older wandr: what `ready` said stands.
+  }
 }
 
 /** The harness picked in this new chat, before falling back to the last one used. */
@@ -143,7 +165,7 @@ export async function openTerminal(cwd = draft.peek().cwd): Promise<void> {
 }
 
 /** The first message of a new chat, shown while its session is being created. */
-export const starting = signal<(PendingSend & { attachments: Attachment[] }) | null>(null);
+export const starting = signal<PendingSend | null>(null);
 
 /**
  * Send in a new chat: one gesture creates the session with the bar's choices
@@ -178,6 +200,9 @@ export async function startChat(text: string, attachments: Attachment[] = []): P
     lastHarness.value = d.harness;
     batch(() => {
       remember(s);
+      // What was typed while the chat was being created goes with it.
+      saveDraft(s.id, loadDraft('new'));
+      saveDraft('new', '');
       starting.value = null;
       picked.value = null;
       void client.sendChat(s.id, text, attachments);

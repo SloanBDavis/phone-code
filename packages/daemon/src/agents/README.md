@@ -51,6 +51,16 @@ or when its own protocol gives a much better chat.
    | `external`      | its chats start outside wandr; not offered for new chats  |
    | `canFork`       | side chats fork its conversation (`forkFrom`)             |
 
+   One optional method is on the `AgentSession` that `start` returns:
+
+   | Method           | Used for                                                              |
+   | ---------------- | --------------------------------------------------------------------- |
+   | `acceptsMessage` | taking a message in the middle of a turn (absent: only between turns) |
+
+   The core asks it before every `send` while a turn runs. Until the answer is
+   yes the message waits in the core's queue (`SessionInfo.queued`), where the
+   user sees it and can take it back, so `send` never has to queue or refuse.
+
    `detect()` must be cheap and must not throw. When the agent is missing or
    logged out, return `available: false` or a `setupHint`.
 
@@ -59,8 +69,12 @@ or when its own protocol gives a much better chat.
    then reserved: an `agents.json` entry with the same id is ignored.
 4. **Test it with a fake.** Read the binary from `WANDR_<ID>_BIN` (see
    `binEnvName` in `acp/config.ts`), add a scripted fake under `e2e/fakes/`
-   that speaks the agent's protocol, and point the e2e daemon at it in
-   `e2e/lib/daemon.ts`.
+   that speaks the agent's protocol (what every fake has to play is in its
+   README, "Every fake"), and point the e2e daemon at it in
+   `e2e/lib/daemon.ts`. Then give the harness a row in the table at the top of
+   `e2e/tests/conformance.spec.ts`: those scenarios are the contract, and every
+   harness passes all of them. What only your agent does goes in a spec file
+   of its own.
 
 The phone needs no change. It gets the name, short name, monogram, models,
 permission modes and slash commands from `HostInfo.agentCatalog`.

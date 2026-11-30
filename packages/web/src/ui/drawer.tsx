@@ -13,8 +13,13 @@ import { GlassButton } from './glass';
  * a persistent column.
  */
 
-const WIDE = '(min-width: 900px)';
-export const wide = signal(typeof matchMedia === 'function' && matchMedia(WIDE).matches);
+const wideQuery = typeof matchMedia === 'function' ? matchMedia('(min-width: 900px)') : undefined;
+export const wide = signal(wideQuery?.matches ?? false);
+// Followed from the start, not from the shell's first effect: a window that changed size
+// before that (while pairing, or in the shell's first frame) kept the old layout.
+wideQuery?.addEventListener('change', (e) => {
+  wide.value = e.matches;
+});
 export const drawerOpen = signal(false);
 
 export function openDrawer(): void {
@@ -129,15 +134,6 @@ export function Shell({
   const open = drawerOpen.value && !isWide;
   const rootRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<Drag | null>(null);
-
-  useEffect(() => {
-    const mq = matchMedia(WIDE);
-    const on = (): void => {
-      wide.value = mq.matches;
-    };
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {

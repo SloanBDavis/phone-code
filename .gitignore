@@ -18,3 +18,5 @@ xcuserdata/
 apple/Config/Signing.local.xcconfig
 apple/WandrCore/.swiftpm/
 apple/build/
+# Claude Code worktrees
+.claude/worktrees/

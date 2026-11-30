@@ -325,6 +325,41 @@ final class WandrUITests: XCTestCase {
     XCTAssertFalse(el("document-proceed").exists, "Proceed is still offered after the answer")
     _ = card
   }
+
+  /// A side chat from the chat's menu: it says whose it is, sits under that chat in the
+  /// sidebar, and Done goes back. Then a pairing link opened while paired: the app asks
+  /// first, and Cancel leaves the pairing as it is.
+  func test12SideChatAndPairingLink() throws {
+    launch()
+    pair()
+    send("hello there")
+    wait("chat-item-turn", 30)
+    choose("Side chat", id: "menu-side-chat", inMenu: "chat-menu")
+    wait("side-bar", 30)
+    XCTAssertTrue(said("Side chat of").waitForExistence(timeout: 5), "the bar does not name its chat")
+    shot("25-side-chat")
+    press(app.navigationBars.buttons.firstMatch)
+    wait("sidebar")
+    let rows = app.descendants(matching: .any).matching(identifier: "session-row")
+    XCTAssertGreaterThanOrEqual(rows.count, 2)
+    shot("26-side-chat-in-sidebar")
+    // The newer of the two, and still the second row: under its chat.
+    press(rows.element(boundBy: 1))
+    press(wait("side-done"))
+    wait("chat-item-turn")
+    XCTAssertFalse(el("side-bar").exists, "Done did not go back to the chat")
+
+    // Through the system, to the app as it runs (XCUIApplication.open would start it again).
+    XCUIDevice.shared.system.open(URL(string: "wandr://pair?url=https%3A%2F%2Fother-mac.example&c=ABCD1234")!)
+    let question = app.alerts["Pair with other-mac.example?"]
+    XCTAssertTrue(question.waitForExistence(timeout: 20), "the app did not ask")
+    shot("27-link-asks")
+    press(question.buttons["Cancel"])
+    // A link that names no computer cannot pair: nothing happens.
+    XCUIDevice.shared.system.open(URL(string: "wandr://pair?c=ABCD1234")!)
+    XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3))
+    XCTAssertTrue(el("composer-input").exists, "the app left its computer")
+  }
   #endif
 
   #if os(macOS)

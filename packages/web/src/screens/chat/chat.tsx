@@ -12,8 +12,8 @@ import {
 } from '../../lib/actions';
 import { CURSOR_APP, agentShortLabel, isCursorChat } from '../../lib/agents';
 import { client } from '../../lib/client';
-import { connectionOf } from '../../lib/connection';
-import { draft, harnessList, openTerminal, retryStart, starting } from '../../lib/harness';
+import { awayLabel, connectionOf } from '../../lib/connection';
+import { draft, harnessList, openTerminal, refreshHost, retryStart, starting } from '../../lib/harness';
 import { openChat } from '../../lib/nav';
 import { canSideChat, composerInsert, sendToMain, startSideChat } from '../../lib/side';
 import { chatOf, conn, host, isDemo, sessionById } from '../../lib/state';
@@ -235,7 +235,7 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
         {!link && (
           <span class="title-sub st-away">
             <span class="dot warn pulse" />
-            {conn.value.status === 'offline' ? 'Offline' : 'Connecting…'}
+            {awayLabel(conn.value.status)}
           </span>
         )}
       </div>
@@ -305,9 +305,7 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
         ) : null}
         {link
           ? (isCursorChat(s) ? CURSOR_STATUS_LABEL : STATUS_LABEL)[s.status]
-          : conn.value.status === 'offline'
-            ? 'Offline'
-            : 'Reconnecting…'}{' '}
+          : awayLabel(conn.value.status)}{' '}
         · {s.cwd === host.value?.home ? '~' : basename(s.cwd) || s.cwd}
       </span>
     </GlassButton>
@@ -331,6 +329,10 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
   const { left, right } = usePaneButtons();
 
   useEffect(() => (sessionId ? client.subscribe(sessionId) : undefined), [sessionId]);
+  // A new chat: its agents are the ones on the computer now, not when wandr started.
+  useEffect(() => {
+    if (!sessionId) void refreshHost();
+  }, [sessionId]);
 
   // An answer sent here from a side chat: added to the message box, not sent.
   const insert = composerInsert.value;
@@ -436,6 +438,7 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
         class={`jump glass glass-regular ${jump.value ? 'show' : ''}`}
         onClick={() => apiRef.current?.toBottom(true)}
         aria-label="Jump to latest"
+        aria-hidden={!jump.value}
         tabIndex={jump.value ? 0 : -1}
         data-testid="jump-latest"
       >

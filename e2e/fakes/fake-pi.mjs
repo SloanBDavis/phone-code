@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { boot } from './boot.mjs';
 
 const argv = process.argv.slice(2);
 if (argv.includes('--version')) {
@@ -23,6 +24,7 @@ if (flag('--mode') !== 'rpc') {
   process.stderr.write('fake-pi only implements --mode rpc\n');
   process.exit(2);
 }
+boot('fake-pi');
 
 const speed = Number(process.env.FAKE_SPEED ?? 1);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms / speed));
@@ -77,9 +79,12 @@ function findFile() {
 }
 let sessionFile = noSession ? undefined : findFile();
 let lastEntry = null;
+/** What the user said in this session, oldest first (for `what came before`). */
+const prompts = [];
 if (sessionFile) {
-  const lines = fs.readFileSync(sessionFile, 'utf8').trim().split('\n');
-  lastEntry = JSON.parse(lines.at(-1)).id ?? null;
+  const entries = fs.readFileSync(sessionFile, 'utf8').trim().split('\n').map(JSON.parse);
+  lastEntry = entries.at(-1).id ?? null;
+  for (const e of entries) if (e.message?.role === 'user') prompts.push(e.message.content[0].text);
 }
 function persist(entry) {
   if (noSession) return;
@@ -234,7 +239,31 @@ function ask(method, fields) {
   return new Promise((resolve) => uiWaiters.set(id, resolve));
 }
 
+/** Says `stderr` and exits with `code` in the middle of the turn. */
+function die(stderr, code) {
+  process.stderr.write(stderr, () => process.exit(code));
+  return new Promise(() => {});
+}
+
 const SCENARIOS = [
+  [
+    // An error of pi's own (a settings file it cannot parse), on a Node that is new enough.
+    /crash/i,
+    async () => {
+      await assistant([{ type: 'text', text: 'Starting, this will go badly: one two three.', delay: 300 }]);
+      await die('SyntaxError: Unexpected token } in JSON at position 12\n\nNode.js v24.1.0\n', 3);
+    },
+  ],
+  [
+    // What pi 1.7.0 prints on a Node that is too old for it (23.3).
+    /old node/i,
+    async () => {
+      await die(
+        "TypeError: Cannot read properties of undefined (reading 'bind')\n    at node_modules/undici/lib/interceptor/decompress.js\n\nNode.js v23.3.0\n",
+        1,
+      );
+    },
+  ],
   [
     /run tests|edit/i,
     async () => {
@@ -310,6 +339,20 @@ const SCENARIOS = [
       await assistant([{ type: 'text', text: `Here is a long answer: ${words}.`, delay: 100 }]);
     },
   ],
+  [/thinking level/i, () => assistant([{ type: 'text', text: `Thinking level: **${thinking}**.` }])],
+  [
+    // What the session held before this prompt: shows that a reopened session is the same conversation.
+    /what came before/i,
+    async () => {
+      const earlier = prompts.slice(0, -1).map((p) => `"${p}"`);
+      await assistant([
+        {
+          type: 'text',
+          text: earlier.length ? `Before this you said: ${earlier.join(', ')}` : 'Nothing came before.',
+        },
+      ]);
+    },
+  ],
   [
     /fail|broken/i,
     async () => {
@@ -334,6 +377,7 @@ async function runPrompt(id, text, images) {
   out({ type: 'message_start', message: user });
   out({ type: 'message_end', message: user });
   persist({ type: 'message', message: user });
+  prompts.push(text);
   const found = SCENARIOS.find(([re]) => re.test(text));
   if (found) await found[1]();
   else

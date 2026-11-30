@@ -144,7 +144,11 @@ interface UpdateState {
 async function ask(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    return await new Promise<string>((resolve) => rl.question(question, resolve));
+    return await new Promise<string>((resolve) => {
+      rl.question(question, resolve);
+      // Nobody at the terminal (a start nobody watches): a minute without an answer is a no.
+      setTimeout(() => resolve('n'), 60_000).unref();
+    });
   } finally {
     rl.close();
   }

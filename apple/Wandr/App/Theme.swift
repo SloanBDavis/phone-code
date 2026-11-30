@@ -15,6 +15,8 @@ import SwiftUI
 /// only where it means something: attention, errors, diffs, code.
 enum Theme {
   // Ink and surfaces (zinc)
+  /// The page behind everything (`--bg`).
+  static let background = Color(light: 0xFFFFFF, dark: 0x0B0B0C)
   /// Primary actions and emphasis: near-black in light, near-white in dark.
   static let ink = Color(light: 0x18181B, dark: 0xF4F4F5)
   /// Text and icons on `ink`.
@@ -29,10 +31,15 @@ enum Theme {
   static let inlineCode = Color(light: .init(white: 0, alpha: 0.06), dark: .init(white: 1, alpha: 0.09))
   /// Selected sidebar row and focused tile bar.
   static let selection = Color(light: .init(white: 0, alpha: 0.06), dark: .init(white: 1, alpha: 0.09))
+  /// The terminal's tile: black in light and dark alike, like the app icon.
+  static let terminalTile = Color(hex: 0x0B0B0C)
 
   // Status: the only hues, and only where they mean something.
   static let attention = Color(light: 0xC2410C, dark: 0xFB923C)
   static let danger = Color(light: 0xDC2626, dark: 0xF87171)
+  /// A destructive pill and the text on it: the same in light and dark.
+  static let dangerFill = Color(hex: 0xDC2626)
+  static let onDanger = Color(hex: 0xFFFFFF)
   static let diffAdd = Color(light: .init(red: 22 / 255, green: 163 / 255, blue: 74 / 255, alpha: 0.10), dark: .init(red: 74 / 255, green: 222 / 255, blue: 128 / 255, alpha: 0.13))
   static let diffAddText = Color(light: 0x15803D, dark: 0x86EFAC)
   static let diffDel = Color(light: .init(red: 220 / 255, green: 38 / 255, blue: 38 / 255, alpha: 0.09), dark: .init(red: 248 / 255, green: 113 / 255, blue: 113 / 255, alpha: 0.13))
@@ -79,10 +86,10 @@ struct GraphitePrimaryButtonStyle: ButtonStyle {
     configuration.label
       .font(size == .small || size == .mini ? .footnote.weight(.semibold) : .callout.weight(.semibold))
       .labelStyle(GraphiteLabelStyle())
-      .foregroundStyle(destructive ? Color.white : Theme.onInk)
+      .foregroundStyle(destructive ? Theme.onDanger : Theme.onInk)
       .padding(.horizontal, size == .small || size == .mini ? 12 : 16)
       .frame(minHeight: size == .small || size == .mini ? 28 : 34)
-      .background(destructive ? Theme.danger : Theme.ink, in: .capsule)
+      .background(destructive ? Theme.dangerFill : Theme.ink, in: .capsule)
       .opacity(configuration.isPressed ? 0.82 : enabled ? 1 : 0.35)
       .contentShape(.capsule)
   }
@@ -140,7 +147,7 @@ struct TerminalPalette {
 
   static let light = TerminalPalette(
     background: .hex(0xFAFAFA), foreground: .hex(0x18181B), caret: .hex(0x18181B),
-    selection: .hex(0x000000, alpha: 0.12),
+    selection: .hex(0x18181B, alpha: 0.2),
     ansi: [
       0x1D1F24, 0xC8302B, 0x13854E, 0x946200, 0x1F5FD1, 0x9A3FC7, 0x0B7F8A, 0x6B7079,
       0x8A8F98, 0xE0443E, 0x1A9C5D, 0xA87200, 0x2F74EA, 0xB356DF, 0x12929E, 0x1D1F24,

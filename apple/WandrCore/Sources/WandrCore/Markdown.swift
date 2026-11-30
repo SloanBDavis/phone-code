@@ -332,9 +332,13 @@ public enum UnifiedDiff {
     var out: [DiffLine] = []
     var old = 0
     var new = 0
+    // The file's header ends at the first hunk: after it a line that starts with --- or +++
+    // is a removed or added line (an SQL or Lua comment), not the names of the files.
+    var header = true
     let all = patch.components(separatedBy: "\n")
     for (n, raw) in all.enumerated() {
       if raw.hasPrefix("@@") {
+        header = false
         // @@ -a,b +c,d @@
         let parts = raw.split(separator: " ")
         if parts.count >= 3 {
@@ -342,7 +346,9 @@ public enum UnifiedDiff {
           new = Int(parts[2].dropFirst().split(separator: ",").first ?? "") ?? 0
         }
         out.append(DiffLine(id: n, kind: .hunk, text: raw))
-      } else if raw.hasPrefix("+++") || raw.hasPrefix("---") || raw.hasPrefix("diff ") || raw.hasPrefix("index ") {
+      } else if raw.hasPrefix("diff ") || raw.hasPrefix("index ")
+        || (header && (raw.hasPrefix("+++") || raw.hasPrefix("---")))
+      {
         out.append(DiffLine(id: n, kind: .meta, text: raw))
       } else if raw.hasPrefix("+") {
         out.append(DiffLine(id: n, kind: .added, text: String(raw.dropFirst()), newLine: new))

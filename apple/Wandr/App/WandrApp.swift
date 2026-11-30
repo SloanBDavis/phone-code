@@ -6,6 +6,8 @@ struct WandrApp: App {
   @State private var model: AppModel
   #if os(iOS)
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+  #else
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
   #endif
 
   init() {
@@ -13,17 +15,21 @@ struct WandrApp: App {
       // Before AppModel reads its settings and token.
       LegacyMigration.run()
     #endif
-    _model = State(initialValue: AppModel())
+    let model = AppModel()
+    _model = State(initialValue: model)
+    #if os(macOS)
+      MacAppDelegate.model = model
+    #endif
   }
 
   var body: some Scene {
     WindowGroup {
       RootView()
-        .environment(model)
         .onOpenURL { model.handle(url: $0) }
         #if os(macOS)
           .modifier(UpdatePrompt())
         #endif
+        .environment(model)
     }
     #if os(macOS)
       .defaultSize(width: 1280, height: 820)

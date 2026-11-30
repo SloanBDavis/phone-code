@@ -107,7 +107,7 @@ struct NewChatView: View {
         if let info, !info.available || info.setupHint != nil {
           Label(info.setupHint ?? "Not installed on this computer.", systemImage: "exclamationmark.triangle")
             .font(.callout)
-            .foregroundStyle(.orange)
+            .foregroundStyle(Theme.attention)
             .accessibilityIdentifier("harness-hint")
         }
         if info?.available != false {
@@ -188,6 +188,7 @@ struct ChatView: View {
       ConnectionBanner()
       TranscriptView(chat: chat, session: session)
       RunningStrip(chat: chat, session: session, watching: $watching)
+      if let parentId = session.parentId { SideChatBar(session: session, parentId: parentId) }
       ComposerView(mode: .session(session), prefill: $prefill)
     }
     .background(Color.appBackground)
@@ -220,12 +221,63 @@ struct ChatView: View {
         }
         ShareLink(item: text) { Label("Share last response", systemImage: "square.and.arrow.up") }
       }
+      if Agents.canSideChat(session) {
+        Button("Side chat", systemImage: "rectangle.split.2x1") {
+          Task { await model.startSideChat(of: session) }
+        }
+        .accessibilityIdentifier("menu-side-chat")
+      }
       Button("Archive", systemImage: "archivebox") { model.archive(session) }
       Button("Delete", systemImage: "trash", role: .destructive) { model.delete(session) }
     } label: {
       Label("Chat options", systemImage: "ellipsis")
     }
     .accessibilityIdentifier("chat-menu")
+  }
+}
+
+/// In a side chat, above its message box: whose side chat it is (a tap goes
+/// back to that chat), and a way to be done with it.
+struct SideChatBar: View {
+  @Environment(AppModel.self) private var model
+  let session: SessionInfo
+  let parentId: String
+
+  var body: some View {
+    let parent = model.client.session(parentId)
+    HStack(spacing: 6) {
+      Button {
+        model.route = .session(parentId)
+      } label: {
+        Label {
+          Text("Side chat of \(Text(parent?.title ?? "a chat that is gone").foregroundStyle(.primary))")
+            .lineLimit(1)
+        } icon: {
+          Image(systemName: "rectangle.split.2x1")
+        }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .disabled(parent == nil)
+      .accessibilityIdentifier("side-parent")
+      Button("Done") {
+        model.archive(session)
+        if parent != nil { model.route = .session(parentId) }
+      }
+      .buttonStyle(.graphite)
+      .controlSize(.small)
+      .accessibilityIdentifier("side-done")
+    }
+    .font(.footnote.weight(.medium))
+    .padding(.leading, 14)
+    .padding(.trailing, 5)
+    .padding(.vertical, 5)
+    .glassEffect(.regular, in: .capsule)
+    .padding(.horizontal, 12)
+    .padding(.bottom, 4)
+    .axContainer("side-bar")
   }
 }
 

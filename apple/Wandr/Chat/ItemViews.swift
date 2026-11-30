@@ -86,7 +86,7 @@ struct PendingBubble: View {
         HStack {
           Label(pending.error ?? "Not sent", systemImage: "exclamationmark.circle")
             .font(.caption)
-            .foregroundStyle(.red)
+            .foregroundStyle(Theme.danger)
           if let onRetry { Button("Retry", action: onRetry).font(.caption.bold()) }
         }
       } else {
@@ -146,7 +146,7 @@ struct NoticeRow: View {
   var body: some View {
     Label(item.text, systemImage: item.level == "error" ? "xmark.octagon" : item.level == "warn" ? "exclamationmark.triangle" : "info.circle")
       .font(.footnote)
-      .foregroundStyle(item.level == "error" ? .red : item.level == "warn" ? .orange : .secondary)
+      .foregroundStyle(item.level == "error" ? Theme.danger : item.level == "warn" ? Theme.attention : .secondary)
       .frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityIdentifier("chat-item-notice")
   }
@@ -183,7 +183,7 @@ struct TurnFooter: View {
       VStack { Divider() }
       Text(summary)
         .font(.caption)
-        .foregroundStyle(item.outcome == "error" ? AnyShapeStyle(Color.red) : AnyShapeStyle(.tertiary))
+        .foregroundStyle(item.outcome == "error" ? AnyShapeStyle(Theme.danger) : AnyShapeStyle(.tertiary))
         .lineLimit(2)
         .fixedSize(horizontal: false, vertical: true)
       VStack { Divider() }
@@ -679,8 +679,8 @@ struct ToolStatusIcon: View {
     case .running: ProgressView().controlSize(.mini)
     // Done is the ordinary case: only what is unusual gets a mark.
     case .done: EmptyView()
-    case .error: Image(systemName: "xmark").foregroundStyle(.red).font(.caption.bold())
-    case .denied: Image(systemName: "hand.raised").foregroundStyle(.orange).font(.caption.bold())
+    case .error: Image(systemName: "xmark").foregroundStyle(Theme.danger).font(.caption.bold())
+    case .denied: Image(systemName: "hand.raised").foregroundStyle(Theme.danger).font(.caption.bold())
     default: EmptyView()
     }
   }
@@ -697,7 +697,7 @@ struct ToolDetailView: View {
         CodeText("$ " + command, language: "bash")
         if let cwd { Text(cwd).font(.caption.monospaced()).foregroundStyle(.secondary) }
         if let out = tool.output, !out.isEmpty { OutputText(out, truncated: tool.outputTruncated == true) }
-        if let exitCode, exitCode != 0 { Text("Exit code \(exitCode)").font(.caption).foregroundStyle(.red) }
+        if let exitCode, exitCode != 0 { Text("Exit code \(exitCode)").font(.caption).foregroundStyle(Theme.danger) }
       case .diff(let path, let patch, _, _):
         Text(path).font(.caption.monospaced()).foregroundStyle(.secondary)
         DiffView(patch: patch)
@@ -767,7 +767,7 @@ struct TodoList: View {
       ForEach(Array(todos.enumerated()), id: \.offset) { _, t in
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           Image(systemName: t.status == "completed" ? "checkmark.circle.fill" : t.status == "in_progress" ? "circle.dotted" : "circle")
-            .foregroundStyle(t.status == "completed" ? Color.green : t.status == "in_progress" ? Color.accentColor : Color.secondary)
+            .foregroundStyle(t.status == "completed" || t.status == "in_progress" ? Theme.ink : Color.secondary)
           Text(t.text)
             .strikethrough(t.status == "completed")
             .foregroundStyle(t.status == "completed" ? .secondary : .primary)
@@ -889,7 +889,6 @@ struct PermissionCard: View {
             Spacer()
             Button("Deny", role: .destructive) { decide(.deny, message: reason) }
               .buttonStyle(.graphitePrimary)
-              .tint(.red)
               .accessibilityIdentifier("permission-deny-send")
           }
         } else {
@@ -1001,7 +1000,7 @@ struct QuestionCard: View {
               } label: {
                 HStack(alignment: .top, spacing: 10) {
                   Image(systemName: q.multiSelect == true ? (on ? "checkmark.square.fill" : "square") : (on ? "largecircle.fill.circle" : "circle"))
-                    .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(on ? Theme.ink : Color.secondary)
                   VStack(alignment: .leading, spacing: 2) {
                     Text(o.label)
                     if let d = o.description { Text(d).font(.caption).foregroundStyle(.secondary) }
@@ -1009,7 +1008,8 @@ struct QuestionCard: View {
                   Spacer(minLength: 0)
                 }
                 .padding(10)
-                .background(on ? Color.accentColor.opacity(0.14) : Color.clear, in: .rect(cornerRadius: 10))
+                .background(on ? Theme.chipPressed : Color.clear, in: .rect(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(on ? Theme.ink : Color.clear, lineWidth: 1.5))
                 .contentShape(.rect)
               }
               .buttonStyle(.plain)

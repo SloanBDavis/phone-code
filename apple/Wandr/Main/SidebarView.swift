@@ -164,6 +164,17 @@ struct SidebarView: View {
     #endif
   }
 
+  /// The swipe's icon, in the color that reads on ink. A swipe action draws a
+  /// symbol white whatever style it is given, and white is lost on dark mode's
+  /// ink; an image that carries its own color is left alone.
+  private var archiveIcon: Image {
+    #if os(iOS)
+      Image(uiImage: UIImage(systemName: "archivebox")!.withTintColor(UIColor(Theme.onInk), renderingMode: .alwaysOriginal))
+    #else
+      Image(systemName: "archivebox")
+    #endif
+  }
+
   private func row(_ s: SessionInfo) -> some View {
     let selected = model.route == .session(s.id)
     return rowBody(s, selected: selected)
@@ -176,9 +187,13 @@ struct SidebarView: View {
       Button {
         model.archive(s)
       } label: {
-        Label("Archive", systemImage: "archivebox")
+        Label {
+          Text("Archive")
+        } icon: {
+          archiveIcon
+        }
       }
-      .tint(.indigo)
+      .tint(Theme.ink)
     }
     .contextMenu {
       Button {
@@ -266,6 +281,8 @@ struct SessionRow: View {
       }
     }
     .padding(.vertical, 4)
+    // A side chat, under the chat it comes from.
+    .padding(.leading, session.parentId == nil ? 0 : 18)
     .contentShape(.rect)
     .accessibilityElement(children: .combine)
   }
@@ -281,7 +298,7 @@ struct StatusDot: View {
     case .waiting:
       Image(systemName: "hand.raised.fill").font(.caption2).foregroundStyle(Theme.attention)
     case .error:
-      Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(.red)
+      Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Theme.danger)
     default:
       EmptyView()
     }
@@ -292,20 +309,9 @@ struct StatusDot: View {
 /// has no brand colors, and look-alike logos read as fake. The terminal is
 /// the app's own mark, a prompt on an ink tile.
 struct HarnessGlyph: View {
+  @Environment(AppModel.self) private var model
   let id: String
   var size: CGFloat = 30
-
-  static func monogram(_ id: String) -> String {
-    switch id {
-    case "claude": "CC"
-    case "codex": "Cx"
-    case "gemini": "Ge"
-    case "opencode": "Oc"
-    case "copilot": "Co"
-    case "cursor", "cursor-app": "Cu"
-    default: String(id.prefix(2)).capitalized
-    }
-  }
 
   var body: some View {
     if id == "terminal" {
@@ -314,7 +320,7 @@ struct HarnessGlyph: View {
       RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
         .fill(Theme.chip)
         .overlay {
-          Text(Self.monogram(id))
+          Text(Agents.monogram(id, model.client.host))
             .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
             .foregroundStyle(.secondary)
         }
@@ -347,7 +353,7 @@ struct TerminalMark: View {
   var body: some View {
     RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
       // Black in light and dark mode alike, like the app icon.
-      .fill(Color(hex: 0x0B0B0C))
+      .fill(Theme.terminalTile)
       .overlay(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).strokeBorder(Theme.hairline))
       .overlay {
         Text(">_")

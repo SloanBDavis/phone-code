@@ -143,8 +143,8 @@ test('an agent that keeps waking itself still hears a message sent while it work
   // How full the context is shows while it works, not only once a turn ends.
   await expect(phone.testId('chat-item-turn')).toHaveCount(0);
   await expect(phone.testId('context-ring')).toContainText(/[2-9]0%/);
-  // Sent in the middle of a step (it has not spoken since starting its wait): agy takes a
-  // message at any time, so it goes out now instead of waiting for a turn that does not end.
+  // agy takes a message during a turn, so it does not wait for a turn that never ends: it
+  // goes out between two steps (sent in the middle of one, it waits for it: queue.spec.ts).
   await send(phone, 'are you there');
   await expect(lastText(phone)).toContainText('You said: are you there', { timeout: 5000 });
   await waitTurn(phone, 2);

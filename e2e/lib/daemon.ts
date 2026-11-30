@@ -3,7 +3,15 @@
  * temp state directory, HOME, project folder and the scripted fake agents.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -66,6 +74,7 @@ export class Daemon {
     this.project = join(this.userHome, 'project');
     mkdirSync(join(this.project, 'src'), { recursive: true });
     mkdirSync(join(this.userHome, 'other'), { recursive: true });
+    mkdirSync(join(this.root, 'fake-pids'));
     writeFileSync(join(this.project, 'README.md'), '# project\n');
     writeFileSync(join(this.userHome, '.bashrc'), "PS1='$ '\n");
     writeFileSync(join(this.userHome, '.bash_profile'), '. ~/.bashrc\n');
@@ -98,6 +107,7 @@ export class Daemon {
       CODEX_HOME: join(this.userHome, '.codex'),
       FAKE_SPEED: '2',
       FAKE_ACP_HOME: join(this.root, 'fake-acp'),
+      FAKE_PIDS: join(this.root, 'fake-pids'),
       ...(process.env['E2E_WEB_DIR'] === undefined ? {} : { WANDR_WEB_DIR: process.env['E2E_WEB_DIR'] }),
       ...this.opts.env,
     };
@@ -244,6 +254,23 @@ export class Daemon {
   folder(name: string): string {
     mkdirSync(join(this.userHome, name), { recursive: true });
     return name;
+  }
+
+  /** The fake agent processes running in `HOME/<name>` now, by pid (each leaves a trace: fakes/boot.mjs). */
+  agentsIn(name: string): number[] {
+    const folder = realpathSync(join(this.userHome, name));
+    const traces = join(this.root, 'fake-pids');
+    return readdirSync(traces)
+      .filter((pid) => realpathSync(readFileSync(join(traces, pid), 'utf8')) === folder)
+      .map(Number)
+      .filter((pid) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      });
   }
 
   /** Is the daemon process still alive? */

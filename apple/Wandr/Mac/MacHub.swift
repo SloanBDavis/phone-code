@@ -31,6 +31,8 @@
 
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var launched: Process?
+    /// Between "start" and the process: the login shell is being asked for its environment.
+    @ObservationIgnored private var launching = false
     /// Starts that died within a few seconds, to stop retrying a daemon that cannot run.
     @ObservationIgnored private var quickExits = 0
     @ObservationIgnored private var launchedAt = Date.distantPast
@@ -78,7 +80,7 @@
       daemon = found
       // This Mac's wandr is down while the app wants it: start the app's own.
       let wantsLocal = !paused && (!model.isPaired || isLocal(model.creds))
-      if found == nil, wantsLocal, autoStart, launched?.isRunning != true, binary != nil {
+      if found == nil, wantsLocal, autoStart, !launching, !runsOwnDaemon, binary != nil {
         if quickExits < 3 {
           startDaemon()
         } else if state != .notRunning, !model.isPaired {
@@ -95,7 +97,7 @@
       guard !model.isPaired, !paused else { return }
       guard let found else {
         if case .failed = state { return }
-        if state != .starting || launched?.isRunning != true { state = .notRunning }
+        if state != .starting || !(launching || runsOwnDaemon) { state = .notRunning }
         return
       }
       state = .connecting
@@ -117,19 +119,85 @@
 
     var logPath: String { stateDir.appendingPathComponent("daemon.log").path }
 
-    /// Starts `wandr` in the user's login shell (so agents on their PATH
-    /// are found), logging to `<state>/daemon.log`. The app stops it when it
-    /// quits; closing the window keeps it running, so phones stay connected.
+    /// Starts `wandr` with the environment of the user's login shell (so agents
+    /// on their PATH are found), logging to `<state>/daemon.log`. The app stops it
+    /// when it quits; closing the window keeps it running, so phones stay connected.
     func startDaemon() {
-      guard let bin = binary else { return }
-      try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
-      let log = logPath
+      guard let bin = binary, !launching, !runsOwnDaemon else { return }
+      launching = true
+      state = .starting
+      Task {
+        let environment = await Self.loginEnvironment()
+        launching = false
+        launch(bin, environment: environment)
+      }
+    }
+
+    /// What the user's login shell would give wandr, their PATH above all: an app
+    /// opened from the Dock has only the system's. Asked with `env`, which zsh,
+    /// bash, fish and nushell all run the same way; a command line that started
+    /// wandr itself would have to be written in each shell's own language. A
+    /// shell that does not answer leaves zsh's, then the app's own.
+    private static func loginEnvironment() async -> [String: String] {
+      let own = ProcessInfo.processInfo.environment
+      var shells = ["/bin/zsh"]
+      if let shell = own["SHELL"], shell != "/bin/zsh" { shells.insert(shell, at: 0) }
+      for shell in shells {
+        if let theirs = await environment(ofLoginShell: shell) { return own.merging(theirs) { _, new in new } }
+      }
+      return own
+    }
+
+    private static func environment(ofLoginShell shell: String) async -> [String: String]? {
+      // Into a file only this user reads, not a pipe: something a profile leaves
+      // running would hold a pipe open.
+      let fm = FileManager.default
+      let file = fm.temporaryDirectory.appendingPathComponent("wandr-env-\(UUID().uuidString)")
+      guard fm.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+        let out = try? FileHandle(forWritingTo: file)
+      else { return nil }
+      defer { try? fm.removeItem(at: file) }
       let p = Process()
-      p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
-      p.arguments = ["-l", "-c", "exec \"$0\" --no-qr >>\"$1\" 2>&1 </dev/null", bin.path, log]
-      var env = ProcessInfo.processInfo.environment
+      p.executableURL = URL(fileURLWithPath: shell)
+      p.arguments = ["-l", "-c", "/usr/bin/env -0"]
+      p.standardInput = FileHandle.nullDevice
+      p.standardOutput = out
+      p.standardError = FileHandle.nullDevice
+      guard (try? p.run()) != nil else { return nil }
+      // A profile that waits for something must not keep wandr from starting.
+      let deadline = Date().addingTimeInterval(5)
+      while p.isRunning, Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+      guard !p.isRunning else {
+        p.terminate()
+        return nil
+      }
+      guard p.terminationStatus == 0, let data = try? Data(contentsOf: file) else { return nil }
+      var env: [String: String] = [:]
+      for entry in data.split(separator: 0) {
+        let pair = String(decoding: entry, as: UTF8.self).split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        // What a profile printed before `env` ran is in front of the first name.
+        if pair.count == 2, let name = pair[0].split(separator: "\n").last { env[String(name)] = String(pair[1]) }
+      }
+      return env["PATH"] == nil ? nil : env
+    }
+
+    private func launch(_ bin: URL, environment: [String: String]) {
+      // wandr's state is this user's alone, and so is the log: it holds pairing links.
+      try? FileManager.default.createDirectory(
+        at: stateDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      let fd = open(logPath, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+      // A log an earlier version made could be read by everyone.
+      if fd >= 0 { fchmod(fd, 0o600) }
+      let log = fd >= 0 ? FileHandle(fileDescriptor: fd, closeOnDealloc: true) : FileHandle.nullDevice
+      let p = Process()
+      p.executableURL = bin
+      p.arguments = ["--no-qr"]
+      var env = environment
       env["WANDR_HOME"] = stateDir.path
       p.environment = env
+      p.standardInput = FileHandle.nullDevice
+      p.standardOutput = log
+      p.standardError = log
       p.terminationHandler = { [weak self] proc in
         Task { @MainActor in
           guard let self, self.launched === proc else { return }
@@ -160,10 +228,48 @@
       while p.isRunning, Date() < deadline { usleep(50_000) }
     }
 
+    /// The app started the wandr that runs on this Mac: quitting the app stops
+    /// it, and every agent with it.
+    var runsOwnDaemon: Bool { launched?.isRunning == true }
+
+    /// Asks before a quit, or the restart of an update, that would stop chats
+    /// that are working or waiting for an answer. True: go on.
+    func confirmQuit(_ model: AppModel, toUpdate: Bool = false) -> Bool {
+      guard runsOwnDaemon, isLocal(model.creds) else { return true }
+      let busy = model.client.sessions.filter { $0.status == .running || $0.status == .waiting }.count
+      guard busy > 0 else { return true }
+      let alert = NSAlert()
+      let chats = busy == 1 ? "1 chat is" : "\(busy) chats are"
+      alert.messageText = toUpdate ? "Update while \(chats) working?" : "Quit while \(chats) working?"
+      alert.informativeText =
+        "\(toUpdate ? "Updating restarts" : "Quitting stops") wandr on this Mac, and every chat stops with it. You can continue them afterwards; what an agent was in the middle of is lost."
+      alert.addButton(withTitle: toUpdate ? "Update and Restart" : "Quit")
+      alert.addButton(withTitle: "Cancel")
+      return alert.runModal() == .alertFirstButtonReturn
+    }
+
     /// Whether the app is connected to the daemon on this Mac (not another computer).
     func isLocal(_ creds: HostCredentials?) -> Bool {
       guard let host = creds?.baseURL.host?.lowercased() else { return false }
       return host == "127.0.0.1" || host == "localhost" || host == "::1"
+    }
+  }
+
+  /// Quitting stops the wandr this app started: while chats are working, the app asks first.
+  final class MacAppDelegate: NSObject, NSApplicationDelegate {
+    /// The app's model, set at launch.
+    static weak var model: AppModel?
+
+    /// True when no chat would stop, or the user said to go on.
+    static func mayQuit(toUpdate: Bool = false) -> Bool {
+      guard let model else { return true }
+      return model.hub.confirmQuit(model, toUpdate: toUpdate)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+      // An update asked before it began to download.
+      if case .installing = Updater.shared.state { return .terminateNow }
+      return Self.mayQuit() ? .terminateNow : .terminateCancel
     }
   }
 
@@ -232,7 +338,7 @@
           .accessibilityIdentifier("mac-setup-starting")
       case .failed(let why):
         Label(why, systemImage: "exclamationmark.triangle.fill")
-          .foregroundStyle(.orange)
+          .foregroundStyle(Theme.danger)
           .multilineTextAlignment(.center)
         Button("Try again") { hub.resume(model) }
           .buttonStyle(.graphitePrimary)
@@ -328,7 +434,7 @@
               systemImage: "exclamationmark.triangle"
             )
             .font(.callout)
-            .foregroundStyle(.orange)
+            .foregroundStyle(Theme.attention)
             .multilineTextAlignment(.center)
           }
         } else if let error {

@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { boot } from './boot.mjs';
 
 // ------------------------------------------------------------------ args
 const argv = process.argv.slice(2);
@@ -49,6 +50,7 @@ if (argv.includes('--help') || argv.includes('-h')) {
   );
   process.exit(0);
 }
+boot('fake-claude');
 const MODEL_ALIASES = {
   sonnet: 'claude-sonnet-fake',
   opus: 'claude-opus-fake',
@@ -367,6 +369,15 @@ function onControl(msg) {
       if (req.thinking_display !== undefined) thinkingDisplay = req.thinking_display ?? 'omitted';
       return respond(msg.request_id, {});
     case 'interrupt':
+      if (refuseInterrupt)
+        return out({
+          type: 'control_response',
+          response: {
+            subtype: 'error',
+            request_id: msg.request_id,
+            error: 'This turn cannot be interrupted',
+          },
+        });
       respond(msg.request_id, { still_queued: [] });
       if (current && !current.aborted) {
         current.aborted = true;
@@ -766,6 +777,19 @@ scenario(/thinking level/i, async (t) => {
   await t.text(`Thinking level: **${effort}**.`);
   t.endMessage('end_turn');
   return `Thinking level: ${effort}`;
+});
+
+// A turn that refuses to be interrupted: the request is answered with an error and the turn runs on.
+let refuseInterrupt = false;
+scenario(/cannot be stopped/i, async (t) => {
+  refuseInterrupt = true;
+  t.newMessage();
+  await t.text('This answer cannot be stopped: one two three four five six seven eight nine ten.', {
+    delay: 300,
+  });
+  t.endMessage('end_turn');
+  refuseInterrupt = false;
+  return 'unstoppable';
 });
 
 scenario(/crash/i, async (t) => {

@@ -105,18 +105,30 @@ The Mac app is not sandboxed: it reads `~/.wandr` and can launch
 
   | Shortcut | Action |
   | -------- | ------ |
-  | ⌘N | New chat in the focused tile |
-  | ⌘D / ⇧⌘D | Split right / split down |
+  | ⌘N | New chat |
+  | ⌘D / ⇧⌘D | New chat / side chat beside this one |
   | ⌥⌘→ / ⌥⌘← | Next / previous tile |
-  | ⌃⌘W | Close tile |
-  | ⌘F | Search all chats |
-  | ⌃⌘S | Show or hide the sidebar |
-  | ⌘↩ | Send |
+  | ⌥⌘W | Close tile |
+  | ⌘K | Search all chats |
+  | ⌥↓ / ⌥↑ | Next / previous chat |
+  | ⌘B | Show or hide the chats |
+  | ⇧⌘R / ⇧⌘A / ⌘⌫ | Rename / archive / delete the chat |
+  | ⌘L | Go to the message box |
+  | ⌘O | Attach photos or files |
+  | ⌘. | Stop the agent |
+  | ⇧⌘C | Copy the last response |
+  | ⇧⌘P | Pair a phone |
+  | ⌘R | Reload |
+  | ⌘/ | Every shortcut |
+  | ↩ | Send |
 
 - **This computer** (iPhone: the computer icon in the sidebar; Mac: Settings,
   ⌘,, the same page as the computer's name in the sidebar): the connection,
   which agents are ready and how to set up the others, notifications, and
   unpairing. On the Mac also the devices paired with it and the app's updates.
+- **Open at Login** (Mac, in the **Wandr** menu; off until you turn it on):
+  macOS opens the app when you log in, so your phone finds the computer again
+  after a restart.
 
 ## Notifications
 
@@ -229,7 +241,7 @@ Project policy is end-to-end tests only. Two suites:
 | Core protocol client, store, pairing, images, workspace model, local hub | yes | yes (macOS) | n/a | never run |
 | App (all screens) | n/a | yes | yes: macOS 27 (Xcode 27.2), iOS 26.2 simulator | never run |
 
-Verified on a Mac with Xcode 27.2: `swift test` (13 tests) and the UI tests on
+Verified on a Mac with Xcode 27.2: `swift test` (19 tests) and the UI tests on
 macOS and the iOS simulator, against the real daemon with the fake agents.
 
 ## Troubleshooting

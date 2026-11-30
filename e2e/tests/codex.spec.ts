@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../lib/fixtures.ts';
 import { newChat, lastText, send, shot, waitTurn } from '../lib/ui.ts';
@@ -212,4 +212,34 @@ test('listing or waiting on sub-agents is a step, not a sub-agent', async ({ pho
   await expect(steps.nth(0)).toContainText('List sub-agents');
   await expect(steps.nth(1)).toContainText('Wait for a sub-agent');
   await expect(steps.nth(1)).toHaveAttribute('data-status', 'done');
+});
+
+test('a start that fails: the message starts Codex again', async ({ phone, daemon }) => {
+  const folder = daemon.folder('codex-start');
+  writeFileSync(join(daemon.userHome, folder, 'fail-thread-start'), '');
+  await newChat(phone, 'codex', { folder });
+  await send(phone, 'hello codex');
+  await expect(phone.testId('chat-item-notice').first()).toContainText('Could not start Codex');
+  await waitTurn(phone, 1);
+  await expect(lastText(phone)).toContainText('fake Codex');
+  await expect(phone.testId('chat-title')).toContainText('Ready');
+});
+
+test('stop pressed before Codex has named the turn still stops it', async ({ phone }) => {
+  await newChat(phone, 'codex');
+  // The answer to `turn/start`, which carries the turn's id, takes a moment.
+  await send(phone, 'slow start, then something long');
+  await phone.testId('composer-stop').click();
+  await waitTurn(phone, 1, 'interrupted');
+  await expect(phone.testId('chat-title')).toContainText('Ready');
+});
+
+test('a stop that Codex refuses: the turn runs on and ends as completed', async ({ phone }) => {
+  await newChat(phone, 'codex');
+  await send(phone, 'this cannot be stopped');
+  await expect(lastText(phone)).toHaveAttribute('data-streaming', 'true');
+  await phone.testId('composer-stop').click();
+  await expect(phone.testId('chat-item-notice').last()).toContainText('Interrupt failed');
+  await waitTurn(phone, 1);
+  await expect(lastText(phone)).toContainText('nine ten.');
 });

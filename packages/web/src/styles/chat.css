@@ -1641,10 +1641,6 @@
   user-select: text;
 }
 
-.composer-input::placeholder {
-  color: var(--label-3);
-}
-
 .composer-bar {
   display: flex;
   align-items: center;
@@ -1773,6 +1769,12 @@
   color: var(--on-ink);
 }
 
+/* Beside Send (the agent works and there is something to send): the quiet one of the two. */
+.send-btn.stop.beside {
+  background: var(--chip);
+  color: var(--label);
+}
+
 .stop-square {
   width: 11px;
   height: 11px;
@@ -1850,6 +1852,116 @@
 /* A command running in the background: its command line. */
 .running-title.mono {
   font: 500 12.5px/1.2 var(--mono, ui-monospace, monospace);
+}
+
+/* Messages that wait for the agent, at the top of the composer and set off from the
+   message box by a hairline. A few show; more scroll under that line, so the box stays put. */
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-bottom: 0.5px solid var(--hairline);
+}
+
+.queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding-left: 12px;
+  color: var(--label-3);
+  font: 500 12.5px/1.2 var(--font);
+}
+
+/* The one action of a queue that waits for the user: the primary pill, small. */
+.queue-send {
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--ink);
+  color: var(--on-ink);
+  font: 600 12.5px/1 var(--font);
+  cursor: pointer;
+}
+
+/* Beside Send (there is a message to send, and it lets the queue go too): the quiet one of the two. */
+.queue-send.beside {
+  background: var(--chip);
+  color: var(--label);
+}
+
+.queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 142px;
+  margin: 0;
+  padding: 0 0 10px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* The keyboard is up: room for two and a half. */
+.kb-open .queue-list {
+  max-height: 104px;
+}
+
+.queue-item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 2px 2px 2px 12px;
+  border-radius: 14px;
+  background: var(--fill-3);
+}
+
+.queue-text {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--label);
+  font: 400 14.5px/1.35 var(--font);
+  overflow-wrap: anywhere;
+}
+
+.queue-files {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--label-2);
+  font: 500 12.5px/1 var(--font);
+}
+
+.queue-x {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--label-3);
+  cursor: pointer;
+}
+
+.queue-x:hover {
+  background: var(--fill-2);
+  color: var(--label);
+}
+
+/* Inside the button: the list clips what reaches past its edge. */
+.queue-x:focus-visible {
+  outline-offset: -2px;
 }
 
 /* A Cursor chat that takes no message right now: why, and where to continue. */

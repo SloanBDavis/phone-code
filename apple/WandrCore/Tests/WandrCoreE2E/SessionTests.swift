@@ -264,6 +264,18 @@ struct SessionTests {
       #expect(tool.detail == .unknown(type: "sandbox"))
     } else { Issue.record("tool") }
     if case .sessions(let list) = decoded[3] { #expect(list.first?.status.rawValue == "sleeping") } else { Issue.record("sessions") }
+    // Messages that wait for the agent, and what the daemon says of its agents' names.
+    let queued = #"{"t":"sessions","sessions":[{"id":"a","kind":"agent","title":"x","cwd":"/","createdAt":1,"updatedAt":2,"status":"running","parentId":"p","queued":[{"id":"u_1","text":"then run the tests"},{"id":"u_2","text":"","images":[{"id":"i1","mediaType":"image/png"}],"files":[{"mediaType":"application/pdf","name":"spec.pdf"}],"later":1}]}]}"#
+    if case .sessions(let list) = ServerMessage.decode(Data(queued.utf8)) {
+      #expect(list.first?.parentId == "p")
+      #expect(list.first?.queued?.map(\.id) == ["u_1", "u_2"])
+      #expect(list.first?.queued?.first?.text == "then run the tests")
+      #expect(list.first?.queued?.last?.images?.first?.id == "i1")
+      #expect(list.first?.queued?.last?.files?.first?.name == "spec.pdf")
+    } else { Issue.record("queued") }
+    let agent = try JSONDecoder().decode(
+      AgentInfo.self, from: Data(#"{"id":"pi","name":"Pi Coding Agent","shortName":"Pi","monogram":"Pi","impl":"native","available":true}"#.utf8))
+    #expect(agent.shortName == "Pi" && agent.monogram == "Pi")
     // Pairing links in every form the daemon or a user produces.
     #expect(PairingLink.parse("https://mac.tail1.ts.net/#/pair?c=K7QM-3XPA-9D") == PairingLink(code: "K7QM-3XPA-9D", origin: URL(string: "https://mac.tail1.ts.net")))
     #expect(PairingLink.parse("http://127.0.0.1:7777/?h=abc123")?.origin == URL(string: "http://127.0.0.1:7777"))

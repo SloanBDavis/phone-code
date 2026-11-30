@@ -1,3 +1,4 @@
+import ImageIO
 import PhotosUI
 import WandrCore
 import SwiftUI
@@ -44,6 +45,14 @@ struct ComposerView: View {
       if let palette = slashMatches, !palette.isEmpty {
         SlashPalette(groups: palette) { cmd in
           text = "/\(cmd.name) "
+        }
+      }
+      if let s = session, let queued = s.queued, !queued.isEmpty {
+        QueuedMessages(queued: queued, held: s.status == .idle || s.status == .error) { m in
+          model.client.unqueue(s.id, itemId: m.id)
+          if text.isEmpty { text = m.text }
+        } sendNow: {
+          model.client.sendQueued(s.id)
         }
       }
       VStack(alignment: .leading, spacing: 10) {
@@ -388,7 +397,7 @@ struct ComposerView: View {
   private func loadPhotos(_ items: [PhotosPickerItem]) async {
     guard !items.isEmpty else { return }
     for item in items {
-      if let data = try? await item.loadTransferable(type: Data.self), let p = PreparedImage.make(from: data) {
+      if let data = try? await item.loadTransferable(type: Data.self), let p = await PreparedImage.make(from: data) {
         attachments.append(p)
       }
     }
@@ -416,7 +425,8 @@ struct ComposerView: View {
   private func send() {
     let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard canSend else { return }
-    let images = attachments.map(\.attachment)
+    let photos = attachments
+    let images = photos.map(\.attachment)
     text = ""
     attachments = []
     Haptics.play(.send)
@@ -424,7 +434,12 @@ struct ComposerView: View {
     case .new:
       sending = true
       Task {
-        _ = await model.startChat(text: body, attachments: images)
+        if await model.startChat(text: body, attachments: images) == nil {
+          // No chat was made (the toast says why): the message is back in the box, to send again.
+          model.client.clearStarting()
+          if text.isEmpty { text = body }
+          if attachments.isEmpty { attachments = photos }
+        }
         sending = false
       }
     case .session(let s):
@@ -473,28 +488,101 @@ struct SlashPalette: View {
   }
 }
 
-/// A photo ready to send: downscaled, JPEG or PNG, base64.
-struct PreparedImage: Identifiable {
+/// Messages that wait for the agent, above the message box: each can be taken
+/// back, and after a turn that was stopped or failed (`held`) they are sent from here.
+struct QueuedMessages: View {
+  let queued: [QueuedMessage]
+  let held: Bool
+  var takeBack: (QueuedMessage) -> Void
+  var sendNow: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Label(queued.count == 1 ? "1 message waiting" : "\(queued.count) messages waiting", systemImage: "clock")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+        Spacer(minLength: 8)
+        if held {
+          Button("Send now", action: sendNow)
+            .buttonStyle(.graphite)
+            .controlSize(.small)
+            .accessibilityIdentifier("queued-send")
+        }
+      }
+      ForEach(queued) { m in
+        HStack(spacing: 8) {
+          if m.images?.isEmpty == false || m.files?.isEmpty == false {
+            Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
+          }
+          Text(m.text.isEmpty ? "Attachment" : m.text)
+            .font(.subheadline)
+            .lineLimit(1)
+          Spacer(minLength: 8)
+          Button {
+            takeBack(m)
+          } label: {
+            Image(systemName: "arrow.uturn.backward")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 26, height: 26)
+              .background(Theme.chip, in: .circle)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Take back")
+          .accessibilityIdentifier("queued-take-back")
+        }
+      }
+    }
+    .padding(.leading, 14)
+    .padding(.trailing, 10)
+    .padding(.vertical, 10)
+    .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+    .axContainer("queued-messages")
+  }
+}
+
+/// A photo ready to send, sized like the web client's (lib/image.ts): at most
+/// 1568 pixels on its long side, which is what vision models use at full
+/// fidelity, as a JPEG; a small PNG (a screenshot) goes as it is. Pixels, not
+/// points: the screen's scale has no part in it.
+nonisolated struct PreparedImage: Identifiable {
   let id = UUID()
   let preview: PlatformImage
   let attachment: WandrCore.Attachment
 
-  static func make(from data: Data, maxSide: CGFloat = 2048) -> PreparedImage? {
+  private static let maxEdge = 1568
+  private static let quality = 0.85
+
+  /// Off the main thread: decoding a 48-megapixel photo takes a moment.
+  @concurrent static func make(from data: Data) async -> PreparedImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let size = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = size[kCGImagePropertyPixelWidth] as? Int, let height = size[kCGImagePropertyPixelHeight] as? Int
+    else { return nil }
+    let edge = min(max(width, height), maxEdge)
+    // Decoded at the size it is sent, turned the way it was taken.
+    let scaled: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: edge,
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, scaled as CFDictionary) else { return nil }
     #if os(iOS)
-      guard let img = UIImage(data: data) else { return nil }
-      let scale = min(1, maxSide / max(img.size.width, img.size.height))
-      var out = img
-      if scale < 1 {
-        let size = CGSize(width: img.size.width * scale, height: img.size.height * scale)
-        out = UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-      }
-      guard let jpeg = out.jpegData(compressionQuality: 0.85) else { return nil }
-      return PreparedImage(preview: out, attachment: .init(mediaType: "image/jpeg", name: "photo.jpg", data: jpeg.base64EncodedString()))
+      let preview = UIImage(cgImage: image)
     #else
-      guard let img = NSImage(data: data), let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
-      guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return nil }
-      return PreparedImage(preview: img, attachment: .init(mediaType: "image/jpeg", name: "photo.jpg", data: jpeg.base64EncodedString()))
+      let preview = NSImage(cgImage: image, size: .zero)
     #endif
+    let isPNG = CGImageSourceGetType(source) as String? == UTType.png.identifier
+    if isPNG, edge == max(width, height), data.count < 1_500_000 {
+      return PreparedImage(
+        preview: preview, attachment: .init(mediaType: "image/png", name: "photo.png", data: data.base64EncodedString()))
+    }
+    let jpeg = NSMutableData()
+    guard let out = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(out, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+    guard CGImageDestinationFinalize(out) else { return nil }
+    return PreparedImage(
+      preview: preview, attachment: .init(mediaType: "image/jpeg", name: "photo.jpg", data: jpeg.base64EncodedString()))
   }
 }
 
@@ -507,7 +595,7 @@ struct ContextMeter: View {
   private var fraction: Double { min(1, max(0, tokens / window)) }
 
   private var tint: Color {
-    fraction >= 0.9 ? .red : fraction >= 0.75 ? .orange : .secondary
+    fraction >= 0.9 ? Theme.danger : fraction >= 0.75 ? Theme.attention : .secondary
   }
 
   private static func short(_ n: Double) -> String {

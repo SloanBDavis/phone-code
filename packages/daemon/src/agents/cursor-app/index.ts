@@ -70,8 +70,6 @@ interface Conversation {
   /** Cursor is in a turn: a message from the phone goes out when it ends. */
   running?: boolean;
   seq: number;
-  /** Called when a session attaches (its adapter started). */
-  onAttach?: () => void;
 }
 
 export class CursorBridge {
@@ -116,8 +114,6 @@ export class CursorBridge {
         if (id === undefined) throw new Error('Cursor chats start in the Cursor app.');
         const c = this.conv(id);
         c.events = events;
-        c.onAttach?.();
-        delete c.onAttach;
         events.nativeSessionId(id);
         events.meta({ permissionModes: [] });
         events.status(c.waiter === undefined ? 'idle' : 'waiting');
@@ -130,6 +126,8 @@ export class CursorBridge {
   private session(id: string): AgentSession {
     return {
       send: async (text) => this.reply(id, text),
+      // During a turn is when Cursor can be handed a message: it goes out when the turn ends.
+      acceptsMessage: () => true,
       interrupt: async () => {
         this.notice(id, 'info', 'Stop it in the Cursor app: wandr can only follow and reply.');
       },
@@ -154,7 +152,7 @@ export class CursorBridge {
     if (c.running === true) {
       c.queued.push(text);
       c.events?.status('running');
-      this.notice(id, 'info', 'Cursor gets this message when its current turn ends.', 'queued');
+      this.notice(id, 'info', 'Cursor gets this message when its current turn ends.');
       return;
     }
     // No turn to end and no hook waiting: there is no way to hand Cursor a message.
@@ -163,14 +161,17 @@ export class CursorBridge {
       id,
       'warn',
       'Not sent: Cursor is no longer waiting for a reply in this chat. Send its next message from Cursor on your computer; you can reply here when that turn ends.',
-      'closed',
     );
   }
 
-  private notice(id: string, level: 'info' | 'warn', text: string, key?: string): void {
+  /**
+   * Each notice is an item of its own, under the message it is about. The time in its
+   * id keeps it apart from the notices of before a restart.
+   */
+  private notice(id: string, level: 'info' | 'warn', text: string): void {
     const c = this.conv(id);
-    c.seq += 1;
-    c.events?.upsert({ kind: 'notice', id: `cursor-notice:${key ?? c.seq}`, ts: Date.now(), level, text });
+    const ts = Date.now();
+    c.events?.upsert({ kind: 'notice', id: `cursor-notice:${ts}:${++c.seq}`, ts, level, text });
   }
 
   /** One hook call from Cursor. Returns the JSON the hook prints back to Cursor. */
@@ -330,20 +331,18 @@ export class CursorBridge {
     const roots = Array.isArray(input.workspace_roots)
       ? input.workspace_roots.filter((r) => typeof r === 'string')
       : [];
-    // The adapter attaches when the new session starts its agent.
-    const attached = new Promise<void>((resolve) => {
-      c.onAttach = resolve;
-      setTimeout(resolve, 2000);
-    });
     try {
-      await this.manager.create({
+      const info = await this.manager.create({
         kind: 'agent',
         agent: CURSOR_APP,
         cwd: roots[0] ?? homedir(),
         resumeId: id,
         ...(typeof input.prompt === 'string' ? { title: oneLine(input.prompt, 60) } : {}),
       });
-      await attached;
+      // A chat from before a restart, or an archived one, has no adapter running: start it
+      // (`start` above attaches it), or its events would have nowhere to go.
+      const session = this.manager.get(info.id);
+      if (session instanceof ChatSession) await session.startAgentNow();
     } catch (e) {
       log.warn('could not follow a Cursor chat', e);
     }

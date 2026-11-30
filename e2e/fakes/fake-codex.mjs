@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { boot } from './boot.mjs';
 
 const argv = process.argv.slice(2);
 if (argv.includes('--version')) {
@@ -24,6 +25,7 @@ if (argv[0] !== 'app-server') {
   process.stderr.write('fake-codex only implements `app-server`\n');
   process.exit(2);
 }
+boot('fake-codex');
 
 const speed = Number(process.env.FAKE_SPEED ?? 1);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms / speed));
@@ -185,6 +187,12 @@ function onMessage(msg) {
     case 'initialized':
       return undefined;
     case 'thread/start': {
+      // A folder holding this file: starting a thread there fails, once.
+      const failOnce = path.join(p.cwd ?? process.cwd(), 'fail-thread-start');
+      if (fs.existsSync(failOnce)) {
+        fs.rmSync(failOnce);
+        return rpcError(msg.id, 'failed to start the thread (scripted)');
+      }
       const id = randomUUID();
       const d = new Date();
       const dir = path.join(
@@ -205,22 +213,10 @@ function onMessage(msg) {
         sandbox: p.sandbox ?? 'workspace-write',
         file: path.join(dir, `rollout-${stamp}-${id}.jsonl`),
         turns: [],
+        prompts: [],
         createdAt: nowS(),
         preview: '',
       };
-      appendRollout({
-        type: 'session_meta',
-        payload: {
-          id,
-          session_id: id,
-          timestamp: d.toISOString(),
-          cwd: thread.cwd,
-          originator: 'wandr',
-          cli_version: '0.171.0',
-          source: 'vscode',
-          model_provider: 'openai',
-        },
-      });
       result(msg.id, threadResponse());
       return notify('thread/started', { thread: threadObj() });
     }
@@ -244,6 +240,10 @@ function onMessage(msg) {
         sandbox: p.sandbox ?? 'workspace-write',
         file,
         turns,
+        // What the user said, also in a turn that never ended (for `what came before`).
+        prompts: lines
+          .filter((l) => l.type === 'response_item' && l.payload?.role === 'user')
+          .map((l) => l.payload.content?.[0]?.text ?? ''),
         createdAt: nowS(),
         preview: firstUser,
       };
@@ -313,12 +313,19 @@ function onMessage(msg) {
         durationMs: null,
       };
       turn.rootTurnId = turn.id;
-      result(msg.id, { turn: { ...turn, itemsView: 'notLoaded' } });
-      void runTurn(turn, p.input ?? []);
+      // `slow start`: the answer, and with it the turn's id, comes a moment later.
+      const input = p.input ?? [];
+      const start = () => {
+        result(msg.id, { turn: { ...turn, itemsView: 'notLoaded' } });
+        void runTurn(turn, input);
+      };
+      if (input.some((i) => /slow start/i.test(i.text ?? ''))) void sleep(3000).then(start);
+      else start();
       return undefined;
     }
     case 'turn/interrupt': {
       if (!current || current.turn.id !== p.turnId) return rpcError(msg.id, 'no active turn to interrupt');
+      if (current.unstoppable) return rpcError(msg.id, 'this turn cannot be interrupted');
       current.aborted = true;
       for (const fn of current.onAbort) fn();
       return result(msg.id, {});
@@ -570,6 +577,12 @@ scenario(/thinking level/i, async (c) => {
   await c.message(`Thinking level: **${thread.effort}**.`);
 });
 
+// A turn that refuses to be interrupted: `turn/interrupt` is answered with an error and the turn runs on.
+scenario(/cannot be stopped/i, async (c) => {
+  current.unstoppable = true;
+  await c.message('This answer cannot be stopped: one two three four five six seven eight nine ten.', 300);
+});
+
 scenario(/crash/i, async (c) => {
   await c.message('Starting, this will go badly');
   process.stderr.write('fake-codex: simulated crash\n');
@@ -716,13 +729,27 @@ scenario(/edit file/i, async (c, turn) => {
       : original.replace(/hello world/, 'hello from codex') === original
         ? `${original}edited by codex\n`
         : original.replace(/hello world/, 'hello from codex');
+  await edit(c, turn, file, original, next);
+});
+
+// An SQL file whose comment changes: in the diff, the removed `-- …` line reads `--- …`.
+scenario(/sql comment/i, async (c, turn) => {
+  const file = path.join(thread.cwd, 'query.sql');
+  const original = '-- drop the old index\nDROP INDEX by_name;\n';
+  fs.writeFileSync(file, original);
+  await edit(c, turn, file, original, original.replace('drop the old', 'keep the new'));
+});
+
+/** A `fileChange` that makes `file` read `next` (`original` null: it is new), with its approval. */
+async function edit(c, turn, file, original, next) {
+  const name = path.basename(file);
   const diff = original === null ? next : unified(original, next);
   const id = `call_${randomUUID()}`;
   const changes = [
     { path: file, kind: original === null ? { type: 'add' } : { type: 'update', move_path: null }, diff },
   ];
   const item = { type: 'fileChange', id, changes, status: 'inProgress' };
-  await c.message(original === null ? "I'll create `notes.md`." : "I'll update `notes.md`.");
+  await c.message(original === null ? `I'll create \`${name}\`.` : `I'll update \`${name}\`.`);
   c.started(item);
   if (needsApproval('edit')) {
     const res = await ask('item/fileChange/requestApproval', {
@@ -745,7 +772,7 @@ scenario(/edit file/i, async (c, turn) => {
   c.completed({ ...item, status: 'completed' });
   notify('turn/diff/updated', { threadId: thread.id, turnId: turn.id, diff });
   await c.message('Done.');
-});
+}
 
 function unified(a, b) {
   // Minimal single-hunk diff (whole file as context) for the fake.
@@ -861,6 +888,16 @@ scenario(/long/i, async (c) => {
   await c.message(`Here is a long answer: ${words.join(' ')}.`, 100);
 });
 
+// What the thread held before this message: shows that a resumed thread is the same conversation.
+scenario(/what came before/i, async (c) => {
+  const earlier = thread.prompts.slice(0, -1);
+  await c.message(
+    earlier.length
+      ? `Before this you said: ${earlier.map((p) => `"${p}"`).join(', ')}`
+      : 'Nothing came before.',
+  );
+});
+
 scenario(/./s, async (c, _turn, text) => {
   const images = turnImages.length ? ` [with ${turnImages.length} image(s): ${turnImages.join(', ')}]` : '';
   await c.message(`You said: ${text.slice(0, 200)}${images}`);
@@ -917,10 +954,26 @@ async function runTurn(turn, input) {
   turn.startedAt = nowS();
   const started = Date.now();
   if (!thread.preview) thread.preview = text;
+  // As in the real app-server, a thread is saved with its first turn: before that, it cannot be resumed.
+  if (!fs.existsSync(thread.file))
+    appendRollout({
+      type: 'session_meta',
+      payload: {
+        id: thread.id,
+        session_id: thread.id,
+        timestamp: new Date().toISOString(),
+        cwd: thread.cwd,
+        originator: 'wandr',
+        cli_version: '0.171.0',
+        source: 'vscode',
+        model_provider: 'openai',
+      },
+    });
   appendRollout({
     type: 'response_item',
     payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
   });
+  thread.prompts.push(text);
   notify('thread/status/changed', { threadId: thread.id, status: { type: 'active', activeFlags: [] } });
   notify('turn/started', { threadId: thread.id, turn: { ...turn, startedAt: turn.startedAt } });
   const c = ctx(turn);

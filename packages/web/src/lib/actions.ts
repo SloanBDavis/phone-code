@@ -59,8 +59,9 @@ function setArchivedLocally(id: string, archived: boolean): void {
 
 /**
  * Archive: the chat leaves the sidebar on every device (the daemon keeps it,
- * and "All chats" still finds it). Instant, with Undo in the toast. A daemon
- * without archiving answers with an error: the row comes back and says why.
+ * and "All chats" still finds it). Instant, with Undo in the toast. When it
+ * fails the row comes back and says why (a daemon from before archiving does
+ * not know the message).
  */
 export async function archiveSession(s: SessionInfo, archived = true): Promise<void> {
   haptic(archived ? 'medium' : 'light');
@@ -75,9 +76,10 @@ export async function archiveSession(s: SessionInfo, archived = true): Promise<v
   }
   try {
     await client.rpc({ t: 'session.archive', sessionId: s.id, archived });
-  } catch {
+  } catch (e) {
     setArchivedLocally(s.id, !archived);
-    toast('Archiving needs a newer wandr on your computer', 'warn');
+    const why = e instanceof Error ? e.message : 'Archive failed';
+    toast(why === 'unknown message type' ? 'Archiving needs a newer wandr on your computer' : why, 'warn');
   }
 }
 
