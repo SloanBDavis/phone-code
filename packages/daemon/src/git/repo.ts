@@ -45,18 +45,7 @@ export async function findRepo(cwd: string): Promise<Repo | undefined> {
   return { root, gitDir: abs(cwd, gitDir), commonDir: abs(cwd, commonDir), hasHead: (head ?? '') !== '' };
 }
 
-/** `git --version` as numbers; undefined when git cannot run. */
-export async function gitVersion(): Promise<{ text: string; ok: boolean } | undefined> {
-  try {
-    const out = (await gitText(process.cwd(), ['--version'])).trim();
-    const m = /(\d+)\.(\d+)/.exec(out);
-    if (m === null) return { text: out, ok: false };
-    const [major, minor] = [Number(m[1]), Number(m[2])];
-    return { text: out.replace(/^git version /, ''), ok: major > 2 || (major === 2 && minor >= MIN_MINOR) };
-  } catch {
-    return undefined;
-  }
+/** The empty tree's id in this repository's hash (sha1 or sha256): what a repository with no commit diffs against. */
+export async function emptyTree(repo: Repo): Promise<string> {
+  return (await gitText(repo.root, ['hash-object', '-t', 'tree', '--stdin'], { stdin: '' })).trim();
 }
-
-/** git 2.31 or newer (`rev-parse --path-format`, 2021; macOS's own git is newer). */
-const MIN_MINOR = 31;

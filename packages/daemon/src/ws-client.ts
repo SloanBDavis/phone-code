@@ -4,6 +4,9 @@ import {
   type ClientMessage,
   type ErrorCode,
   type HostInfo,
+  type PreviewInfo,
+  type PreviewServer,
+  type PreviewTicket,
   type ServerMessage,
   type SessionInfo,
 } from '@wandr/protocol';
@@ -18,7 +21,11 @@ import { readStatus } from './git/status.ts';
 import type { HostInfoProvider } from './host-info.ts';
 import type { Delegation } from './machines/delegate.ts';
 import { splitId, type Hub, type Tunnels } from './machines/hub.ts';
+import type { SessionFrame } from './machines/remote.ts';
 import { log } from './log.ts';
+import { TICKET_PARAM, type PreviewAuth } from './preview/auth.ts';
+import type { PortScanner } from './preview/ports.ts';
+import { prefixOf } from './preview/rewrite.ts';
 import type { PushService } from './push.ts';
 import { ChatSession } from './sessions/chat.ts';
 import type { SessionManager } from './sessions/manager.ts';
@@ -51,6 +58,7 @@ export interface ClientContext {
   delegation: Delegation;
   /** Every session the app lists: this computer's and the linked ones'. */
   sessions(): SessionInfo[];
+  previews: { scanner: PortScanner; auth: PreviewAuth; info: () => PreviewInfo };
 }
 
 class RpcError extends UserError {}
@@ -94,7 +102,11 @@ export class Connection implements Subscriber {
     private readonly ctx: ClientContext,
   ) {
     this.connId = ws.data.connId;
-    this.tunnels = ctx.hub.tunnels({ send: (m) => this.send(m), subs: this.subs });
+    this.tunnels = ctx.hub.tunnels({
+      frame: (f) => this.remoteFrame(f),
+      send: (m) => this.send(m),
+      subs: this.subs,
+    });
     this.helloTimer = setTimeout(() => {
       if (this.device === undefined) this.fail('unauthorized', 'hello timeout', 4401);
     }, HELLO_TIMEOUT_MS);
@@ -121,15 +133,32 @@ export class Connection implements Subscriber {
     if (this.subs.has(sessionId)) this.stale.add(sessionId);
   }
 
+  /**
+   * A frame of a session on a linked computer, under the same soft limit as
+   * this computer's: when the client is backed up, the subscription there is
+   * dropped, and made again with a fresh snapshot once the socket drains.
+   */
+  private remoteFrame(f: SessionFrame): void {
+    if (!this.subs.has(f.sessionId) || this.stale.has(f.sessionId)) return;
+    if (this.sendFrame(JSON.stringify(f))) return;
+    this.markStale(f.sessionId);
+    const split = splitId(f.sessionId);
+    if (split !== undefined) this.tunnels.send(split.machine, { t: 'unsub', sessionId: split.id });
+  }
+
   /** The socket drained: resubscribe stale sessions with a fresh snapshot. */
   onDrain(): void {
     for (const id of Array.from(this.stale)) {
       if (this.ws.getBufferedAmount() > SOFT_BUFFER_LIMIT) return;
       this.stale.delete(id);
-      const s = this.ctx.manager.get(id);
-      if (s !== undefined && this.subs.has(id)) {
-        this.attach(s, id).catch((err: unknown) => log.warn('resubscribe failed', err));
+      if (!this.subs.has(id)) continue;
+      const remote = splitId(id);
+      if (remote !== undefined) {
+        this.tunnels.send(remote.machine, { t: 'sub', sessionId: remote.id });
+        continue;
       }
+      const s = this.ctx.manager.get(id);
+      if (s !== undefined) this.attach(s, id).catch((err: unknown) => log.warn('resubscribe failed', err));
     }
   }
 
@@ -301,15 +330,21 @@ export class Connection implements Subscriber {
 
   /** The linked computer a message is for, if it is not for this one. */
   private remoteOf(msg: RoutedMessage): { machine: string; msg: RoutedMessage } | undefined {
-    if ('sessionId' in msg) {
+    // Previews are of this computer's servers only (a port there is not a port here).
+    if ('sessionId' in msg && msg.t !== 'preview.list') {
       const split = splitId(msg.sessionId);
       return split === undefined
         ? undefined
         : { machine: split.machine, msg: { ...msg, sessionId: split.id } };
     }
-    if (msg.t === 'session.create' && msg.params.machine !== undefined) {
+    if (msg.t === 'session.create') {
+      // A side chat of a chat there starts there, beside it.
+      const fork = msg.params.forkOf === undefined ? undefined : splitId(msg.params.forkOf);
       const { machine, ...params } = msg.params;
-      return { machine, msg: { ...msg, params } };
+      if (fork !== undefined)
+        return { machine: fork.machine, msg: { ...msg, params: { ...params, forkOf: fork.id } } };
+      if (machine !== undefined) return { machine, msg: { ...msg, params } };
+      return undefined;
     }
     if (
       (msg.t === 'fs.list' || msg.t === 'host.info' || msg.t === 'history.list') &&
@@ -325,6 +360,7 @@ export class Connection implements Subscriber {
   private forward(machine: string, msg: RoutedMessage, original: RoutedMessage): void {
     if (original.t === 'sub') this.subs.add(original.sessionId);
     if (original.t === 'unsub') this.subs.delete(original.sessionId);
+    if (original.t === 'sub' || original.t === 'unsub') this.stale.delete(original.sessionId);
     if ('id' in msg) {
       this.rpc(msg.id, () => this.tunnels.rpc(machine, msg));
       return;
@@ -334,6 +370,39 @@ export class Connection implements Subscriber {
     } catch (err) {
       this.error('not_found', err instanceof Error ? err.message : 'not linked');
     }
+  }
+
+  /** Servers the sessions' processes listen on (all sessions, or one). */
+  private async previewList(sessionId: string | undefined): Promise<PreviewServer[]> {
+    const { manager, previews } = this.ctx;
+    const roots = new Map<number, string>();
+    for (const info of manager.list()) {
+      if (sessionId !== undefined && info.id !== sessionId) continue;
+      for (const pid of manager.get(info.id)?.pids() ?? []) roots.set(pid, info.id);
+    }
+    return roots.size === 0 ? [] : previews.scanner.servers(roots);
+  }
+
+  /** A ticket for this device to open a port's preview (preview/auth.ts). */
+  private async previewOpen(port: number, path = '/'): Promise<PreviewTicket> {
+    const device = this.device;
+    if (device === undefined) throw new RpcError('not authenticated');
+    const { origin, unavailable } = this.ctx.previews.info();
+    if (origin === undefined) throw new RpcError(unavailable ?? 'Previews are not available.');
+    const refusal = await this.ctx.previews.scanner.refusal(port);
+    if (refusal === 'self') throw new RpcError(`localhost:${port} is wandr itself.`);
+    if (refusal === 'nothing') throw new RpcError(`Nothing listens on localhost:${port}.`);
+    if (refusal === 'foreign')
+      throw new RpcError(`localhost:${port} belongs to another user of this computer.`);
+    const { ticket, expiresAt } = this.ctx.previews.auth.mint(device.id, port);
+    const at = new URL(path, 'http://localhost');
+    const where = `${origin}${prefixOf(port)}${at.pathname}${at.search}`;
+    const join = at.search === '' ? '?' : '&';
+    return {
+      url: `${where}${join}${TICKET_PARAM}=${ticket}${at.hash}`,
+      path: `${where}${at.hash}`,
+      expiresAt,
+    };
   }
 
   private route(msg: RoutedMessage): void {
@@ -358,8 +427,9 @@ export class Connection implements Subscriber {
         this.rpc(msg.id, async () => {
           const deleted = await manager.delete(msg.sessionId);
           if (deleted === false) throw new RpcError('session not found');
-          // Its side chats went with it.
-          for (const id of this.subs) if (manager.get(id) === undefined) this.subs.delete(id);
+          // Its side chats went with it (sessions on linked computers are not this computer's to drop).
+          for (const id of this.subs)
+            if (splitId(id) === undefined && manager.get(id) === undefined) this.subs.delete(id);
           return deleted.worktreeKept === undefined ? undefined : deleted;
         });
         return;
@@ -440,6 +510,12 @@ export class Connection implements Subscriber {
           }
           return diffWorktree(await this.repoOf(msg.sessionId), msg.path);
         });
+        return;
+      case 'preview.list':
+        this.rpc(msg.id, () => this.previewList(msg.sessionId));
+        return;
+      case 'preview.open':
+        this.rpc(msg.id, () => this.previewOpen(msg.port, msg.path));
         return;
       case 'cursor.connect':
         this.rpc(msg.id, async () => {

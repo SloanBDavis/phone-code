@@ -279,6 +279,11 @@ export class TerminalSession implements LiveSession {
     return this.fanout.size > 0;
   }
 
+  pids(): number[] {
+    const pid = this.proc?.pid;
+    return pid === undefined || this.exited ? [] : [pid];
+  }
+
   // -------------------------------------------------------------- input
 
   input(data: string): void {

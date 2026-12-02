@@ -487,6 +487,22 @@ mark {
   color: var(--label-2);
 }
 
+/* The last chip on the bar: it shortens to fit the phone rather than scroll out of sight. */
+.pickers .folder-chip {
+  flex: 0 1 auto;
+  min-width: 72px;
+}
+
+/* New chats start on a linked computer: the chip says which, plainly; its name
+   gives way before the folder's. */
+.folder-chip.elsewhere {
+  color: var(--label);
+}
+
+.folder-chip-machine {
+  flex-shrink: 20;
+}
+
 .slash-chip.on {
   background: var(--chip-pressed);
 }

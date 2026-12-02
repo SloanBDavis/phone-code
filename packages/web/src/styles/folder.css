@@ -23,6 +23,7 @@
 .section-head.crumb {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
   font: 400 13px/1.3 var(--mono);
   text-transform: none;
@@ -38,4 +39,22 @@
 
 .glass-btn.on {
   color: var(--ink);
+}
+
+/* Which computer: names that do not fit shorten; an offline one cannot be chosen. */
+.folder-machines button {
+  min-width: 0;
+  padding: 0 8px;
+}
+
+.folder-machines button > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-machines button:disabled {
+  color: var(--label-3);
+  cursor: default;
 }

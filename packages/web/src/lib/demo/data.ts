@@ -10,6 +10,8 @@ import type {
 /** Scripted content for the in-browser demo host. */
 
 export const HOME = '/Users/maya';
+/** The linked Linux box's home. */
+const BOX_HOME = '/home/maya';
 const MIN = 60_000;
 
 /** Claude Code's thinking levels, as the daemon names them. */
@@ -94,6 +96,18 @@ export const demoHost: HostInfo = {
       setupHint: 'Not installed. Install Antigravity on your computer, then run: wandr restart',
     },
   ],
+};
+
+/** What the linked Linux box says about itself (host.info with `machine`). */
+export const boxHost: HostInfo = {
+  name: 'build-box',
+  platform: 'linux',
+  user: 'maya',
+  home: BOX_HOME,
+  daemonVersion: '0.1.0',
+  shell: '/bin/bash',
+  agents: [{ kind: 'claude', available: true, version: '2.1.4', models: ['opus', 'sonnet', 'haiku'] }],
+  agentCatalog: (demoHost.agentCatalog ?? []).filter((a) => a.id === 'claude' || a.id === 'gemini'),
 };
 
 /** What `session.commands` adds in a Claude Code session: the project's and the user's own. */
@@ -701,7 +715,7 @@ export function buildDemo(now = Date.now()): DemoSession[] {
         agent: 'gemini',
         agentName: 'Gemini CLI',
         title: 'Explain the retry logic in the uploader',
-        cwd: `${HOME}/code/app`,
+        cwd: `${BOX_HOME}/code/app`,
         machine: { id: 'bx1', name: 'build-box' },
         updatedAt: ago(1900),
         status: 'idle',
@@ -836,9 +850,19 @@ const TREE: Record<string, string[]> = {
   [`${HOME}/Documents`]: ['Invoices/', 'Talks/'],
 };
 
-export function fsList(path?: string): FsListResult {
-  const p = (path ?? HOME).replace(/^~/, HOME).replace(/\/+$/, '') || '/';
-  const names = TREE[p] ?? ['src/', 'docs/', 'README.md'];
+/** The linked Linux box: its own folders. */
+const BOX_TREE: Record<string, string[]> = {
+  [BOX_HOME]: ['code/', 'builds/', '.cache/', '.bashrc'],
+  [`${BOX_HOME}/code`]: ['app/', 'infra/'],
+  [`${BOX_HOME}/code/app`]: ['src/', 'android/', 'ios/', 'package.json'],
+  [`${BOX_HOME}/code/infra`]: ['terraform/', 'ansible/', 'README.md'],
+};
+
+/** A folder's listing on this computer, or on the linked box (`box`). */
+export function fsList(path?: string, box = false): FsListResult {
+  const home = box ? BOX_HOME : HOME;
+  const p = (path ?? home).replace(/^~/, home).replace(/\/+$/, '') || '/';
+  const names = (box ? BOX_TREE : TREE)[p] ?? ['src/', 'docs/', 'README.md'];
   const parent = p === '/' ? undefined : p.slice(0, p.lastIndexOf('/')) || '/';
   return {
     path: p,

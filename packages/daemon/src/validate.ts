@@ -232,6 +232,20 @@ function parseObject(o: Obj): ClientMessage {
         ...(path === undefined ? {} : { path }),
       };
     }
+    case 'preview.list': {
+      const sessionId = optStr(o, 'sessionId', ID_MAX);
+      return { t, id: str(o, 'id', ID_MAX, 1), ...(sessionId === undefined ? {} : { sessionId }) };
+    }
+    case 'preview.open': {
+      const path = optStr(o, 'path', 4096);
+      if (path !== undefined && !path.startsWith('/')) throw new Invalid('path must start with /');
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        port: int(o, 'port', 1, 65535),
+        ...(path === undefined ? {} : { path }),
+      };
+    }
     case 'fs.list': {
       const path = optStr(o, 'path', 4096);
       const machine = optStr(o, 'machine', 32);

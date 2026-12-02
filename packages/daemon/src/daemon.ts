@@ -20,11 +20,17 @@ import {
   type ResolveOptions,
   type UrlSource,
 } from './net/url.ts';
+import { PreviewAuth } from './preview/auth.ts';
+import { PreviewOrigin } from './preview/origin.ts';
+import { PortScanner } from './preview/ports.ts';
+import { PreviewProxy } from './preview/proxy.ts';
+import { startPreviewServer, type PreviewWsData } from './preview/server.ts';
 import { PushService } from './push.ts';
 import { ChatSession } from './sessions/chat.ts';
 import { SessionManager } from './sessions/manager.ts';
 import { ScreenWorker } from './sessions/screen.ts';
-import { writeFileAtomic } from './util/files.ts';
+import { randomId, readJson, writeFileAtomic } from './util/files.ts';
+import { isRecord } from './util/guards.ts';
 import { CURSOR_APP, CursorBridge } from './agents/cursor-app/index.ts';
 import { refreshCursor } from './cursor/hooks.ts';
 import { ConnectionRegistry, SESSIONS_TOPIC, type ClientContext, type WsData } from './ws-client.ts';
@@ -96,6 +102,18 @@ async function loadWebAssets(): Promise<WebAssets> {
   return WebAssets.empty();
 }
 
+/**
+ * This daemon's instance id, made once and kept in the state folder: a
+ * computer linking another asks for it (/api/health) to know where a link leads.
+ */
+async function instanceId(path: string): Promise<string> {
+  const v = await readJson(path);
+  if (isRecord(v) && typeof v['id'] === 'string' && v['id'] !== '') return v['id'];
+  const id = randomId(12);
+  await writeFileAtomic(path, JSON.stringify({ id }));
+  return id;
+}
+
 export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   const home = opts.home ?? stateDir();
   const paths = statePaths(home);
@@ -110,7 +128,11 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   const starting: ControlFile = { pid: process.pid, port: 0, token: controlToken };
   await writeFileAtomic(paths.control, JSON.stringify(starting));
 
-  const [devices, assets] = await Promise.all([DeviceStore.load(paths.devices), loadWebAssets()]);
+  const [devices, assets, instance] = await Promise.all([
+    DeviceStore.load(paths.devices),
+    loadWebAssets(),
+    instanceId(join(paths.root, 'instance.json')),
+  ]);
   const push = await PushService.create(paths.vapid, devices);
   const serverRef: { current?: Bun.Server<WsData> } = {};
   // Cursor's desktop app, followed through its hooks: an adapter like the others,
@@ -136,10 +158,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     },
   });
   await manager.ensureDirs();
-  const hub = await Hub.load(join(paths.root, 'links.json'), {
-    changed: () => publishSessions(manager.list()),
-    attention: (session, reason) => push?.notify(session, reason),
-  });
+  const hub = await Hub.load(
+    join(paths.root, 'links.json'),
+    {
+      changed: () => publishSessions(manager.list()),
+      attention: (session, reason) => push?.notify(session, reason),
+    },
+    instance,
+  );
   hubRef.current = hub;
 
   cursor.attachManager(manager);
@@ -157,12 +183,43 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   manager.catalogCommands = (agent) => host.commandsFor(agent);
   const pairing = new PairingCodes();
   const registry = new ConnectionRegistry();
+  const insecure = opts.insecure === true;
+  const hostname = opts.hostname ?? (insecure ? '0.0.0.0' : '127.0.0.1');
+  let publicUrl = '';
+  // Previews of dev servers (preview/), on a listener and an origin of their own: never
+  // of the daemon's own ports.
+  const previewRef: { server?: Bun.Server<PreviewWsData>; origin?: PreviewOrigin } = {};
+  const selfPorts = (): number[] =>
+    [serverRef.current?.port, previewRef.server?.port].filter((p): p is number => p !== undefined);
+  // The pages that may frame a preview: wandr's own, wherever they are opened from.
+  const appOrigins = (): string => {
+    const port = serverRef.current?.port ?? 0;
+    const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`]);
+    if (publicUrl !== '') origins.add(new URL(publicUrl).origin);
+    for (const o of (process.env['WANDR_ALLOWED_ORIGINS'] ?? '').split(','))
+      if (o.trim() !== '') origins.add(o.trim());
+    return [...origins].join(' ');
+  };
+  const previewAuth = new PreviewAuth((id) => devices.get(id) !== undefined);
+  const scanner = new PortScanner(selfPorts);
+  const previewProxy = new PreviewProxy(
+    previewAuth,
+    scanner,
+    selfPorts,
+    () => previewRef.origin?.info.origin,
+    appOrigins,
+  );
   const client: ClientContext = {
     devices,
     manager,
     host,
     push,
     registry,
+    previews: {
+      scanner,
+      auth: previewAuth,
+      info: () => previewRef.origin?.info ?? { unavailable: 'Previews are starting.' },
+    },
     hub,
     delegation: new Delegation(manager, hub, host.short.name),
     sessions: () => allSessions(manager.list()),
@@ -176,9 +233,6 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
       { name: 'wandr', ...self, env: { WANDR_HOME: paths.root, WANDR_CHAT: chatId } },
     ];
   }
-  const insecure = opts.insecure === true;
-  const hostname = opts.hostname ?? (insecure ? '0.0.0.0' : '127.0.0.1');
-  let publicUrl = '';
 
   // The link carries the long form of the code (never rate limited); the banner shows the typed form.
   const pairUrlFor = (link: string): string => `${publicUrl}/#/pair?c=${encodeURIComponent(link)}`;
@@ -198,6 +252,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     host,
     client,
     insecure,
+    instance,
     publicUrl: () => (publicUrl === '' ? undefined : publicUrl),
     control: {
       token: controlToken,
@@ -208,13 +263,19 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
         const removed = devices.revoke(id);
         const [target, ...also] = removed;
         if (target === undefined) return undefined;
-        for (const d of removed) registry.closeDevice(d.id);
+        for (const d of removed) {
+          registry.closeDevice(d.id);
+          previewProxy.closeDevice(d.id);
+        }
         pairing.forgetDevices(new Set(removed.map((d) => d.id)));
         for (const d of removed) log.info(`revoked device "${d.name}" (${d.id})`);
         return { revoked: publicDevice(target), also: also.map(publicDevice) };
       },
       dropped(ids) {
-        for (const id of ids) registry.closeDevice(id);
+        for (const id of ids) {
+          registry.closeDevice(id);
+          previewProxy.closeDevice(id);
+        }
       },
       cursorHook: (event, input, signal) => cursor.handle(event, input, { signal }),
     },
@@ -222,6 +283,18 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   serverRef.current = server;
   const port = server.port ?? opts.port ?? DEFAULT_PORT;
   log.debug(`listening on ${hostname}:${port} after ${performance.now().toFixed(1)} ms`);
+
+  const previewServer = startPreviewServer({
+    hostname,
+    port: port + 1,
+    proxy: previewProxy,
+    insecure,
+    origin: () => previewRef.origin?.info.origin,
+  });
+  previewRef.server = previewServer;
+  const previewOrigin = new PreviewOrigin(previewServer.port ?? 0, (info) => host.setPreview(info));
+  previewRef.origin = previewOrigin;
+  log.debug(`previews listen on ${hostname}:${previewServer.port ?? 0}`);
 
   // Off the startup path: start the screen worker (it loads the terminal emulator).
   ScreenWorker.shared();
@@ -237,6 +310,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   const resolved = await resolvePublicUrl(resolveOpts);
   publicUrl = resolved.url;
   host.setConnection(connectionInfo(resolved));
+  previewOrigin.follow(resolved);
   manager.historyIndex.warm();
 
   const fixed = process.env['WANDR_PAIR_CODE'];
@@ -260,6 +334,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
       log.info('shutting down…');
       registry.closeAll();
       await server.stop(true);
+      previewOrigin.stop();
+      await previewServer.stop(true);
       proxy.stop();
       assets.close();
       prWatcher.stop();
@@ -289,6 +365,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   const proxy = keepPublicUrl(resolveOpts, resolved, (next) => {
     publicUrl = next.url;
     host.setConnection(connectionInfo(next));
+    previewOrigin.follow(next);
     daemon.url = next.url;
     daemon.urlSource = next.source;
     daemon.phoneReachable = next.phoneReachable;

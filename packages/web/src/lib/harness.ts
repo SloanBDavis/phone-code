@@ -1,4 +1,4 @@
-import { batch, computed, signal } from '@preact/signals';
+import { batch, computed, effect, signal } from '@preact/signals';
 import {
   DEFAULT_AGENT,
   type AgentId,
@@ -56,18 +56,23 @@ const machineHosts = signal<Record<string, HostInfo>>({});
 /** The folder picked for new chats on each linked computer (paths are each computer's own). */
 const machineCwd = signal<Record<string, string>>({});
 
+/** What a computer says about itself: this one (null), or a linked one once it answered. */
+export function hostOf(machine: string | null): HostInfo | null {
+  return machine === null ? host.value : (machineHosts.value[machine] ?? null);
+}
+
 /** The host a new chat starts on: this one, or the linked computer picked (null until it answered). */
-export const draftHost = computed<HostInfo | null>(() => {
-  const m = draftMachine.value;
-  return m === null ? host.value : (machineHosts.value[m] ?? null);
-});
+export const draftHost = computed<HostInfo | null>(() => hostOf(draftMachine.value));
 
 /** Start new chats on a linked computer (its id), or on this one (null). */
 export function pickMachine(id: string | null): void {
   draftMachine.value = id;
-  draftWorktree.value = false;
-  if (id === null || machineHosts.peek()[id] !== undefined) return;
-  void loadMachine(id);
+  if (id !== null) askMachine(id);
+}
+
+/** Asks a linked computer about itself (its agents, its home), once. */
+export function askMachine(id: string): void {
+  if (machineHosts.peek()[id] === undefined) void loadMachine(id);
 }
 
 async function loadMachine(id: string): Promise<void> {
@@ -79,6 +84,16 @@ async function loadMachine(id: string): Promise<void> {
     if (draftMachine.peek() === id) draftMachine.value = null;
   }
 }
+
+// A computer unlinked, or gone offline, since it was picked for new chats: they
+// start on this one again (else every new chat would fail, with nothing on the
+// bar to switch back). Runs whenever the host info is refreshed (`ready`, refreshHost).
+effect(() => {
+  const h = host.value;
+  const m = draftMachine.value;
+  if (h === null || m === null) return;
+  if (!(h.machines ?? []).some((x) => x.id === m && x.online)) draftMachine.value = null;
+});
 
 /**
  * Asks the host what it has now, where the user is about to choose: an agent installed
@@ -96,9 +111,13 @@ export async function refreshHost(): Promise<void> {
 
 /**
  * New chats get a git worktree of their own (CreateSessionParams.worktree).
- * Only offered, and only sent, while the folder is in a repository.
+ * Only offered, and only sent, while the folder is known to be in a repository
+ * (draftRepo).
  */
 export const draftWorktree = signal(false);
+
+/** Whether the new chat's folder is in a git repository: null until fs.list said. */
+export const draftRepo = signal<boolean | null>(null);
 
 /** The harness picked in this new chat, before falling back to the last one used. */
 const picked = signal<Harness | null>(null);
@@ -150,12 +169,45 @@ export const draft = computed<DraftChoices>(() => {
     ...(cur?.defaultEffort ? { defaultEffort: cur.defaultEffort } : {}),
     mode,
     modes,
-    cwd:
-      draftMachine.value === null
-        ? (prefs.cwd ?? host.value?.home ?? '~')
-        : (machineCwd.value[draftMachine.value] ?? draftHost.value?.home ?? '~'),
+    cwd: folderOn(draftMachine.value, harness),
   };
 });
+
+/** The folder new chats use on a computer: the last one picked there, else its home. */
+export function folderOn(machine: string | null, harness: Harness): string {
+  if (machine !== null) return machineCwd.value[machine] ?? hostOf(machine)?.home ?? '~';
+  return harnessPrefs.value[harness]?.cwd ?? host.value?.home ?? '~';
+}
+
+/** Where new chats start, computer and folder, as one key. */
+export const draftPlace = computed(() => `${draftMachine.value ?? ''}\n${draft.value.cwd}`);
+
+// Another folder or computer: whether it is a repository is not known yet, and a
+// worktree asked for in the last one does not carry over.
+draftPlace.subscribe(() => {
+  batch(() => {
+    draftWorktree.value = false;
+    draftRepo.value = null;
+  });
+});
+
+/** Asks whether `place` (draftPlace) is in a repository; the bar calls it when the place changes. */
+export async function checkDraftRepo(place: string): Promise<void> {
+  if (place !== draftPlace.peek() || draftRepo.peek() !== null) return;
+  const machine = draftMachine.peek();
+  let repo = false;
+  try {
+    const r = await client.rpc({
+      t: 'fs.list',
+      path: draft.peek().cwd,
+      ...(machine === null ? {} : { machine }),
+    });
+    repo = r.repo === true;
+  } catch {
+    // A folder that cannot be listed gets no worktree.
+  }
+  if (place === draftPlace.peek()) draftRepo.value = repo;
+}
 
 export function pickHarness(id: Harness): void {
   batch(() => {
@@ -176,14 +228,26 @@ export function pickMode(mode: PermissionMode): void {
   setHarnessPrefs(draftHarness.peek(), { mode });
 }
 
-export function pickFolder(cwd: string, harness: Harness = draftHarness.peek()): void {
-  const m = draftMachine.peek();
-  if (m !== null) {
-    machineCwd.value = { ...machineCwd.peek(), [m]: cwd };
+/** The folder new chats use on `machine` (a linked computer's id, or null for this one). */
+export function pickFolder(
+  cwd: string,
+  harness: Harness = draftHarness.peek(),
+  machine: string | null = draftMachine.peek(),
+): void {
+  if (machine !== null) {
+    machineCwd.value = { ...machineCwd.peek(), [machine]: cwd };
     return;
   }
   setHarnessPrefs(harness, { cwd });
   pushRecentDir(cwd);
+}
+
+/** The folder sheet's answer: new chats start on `machine`, in `cwd` there. */
+export function pickPlace(machine: string | null, cwd: string): void {
+  batch(() => {
+    pickFolder(cwd, draftHarness.peek(), machine);
+    pickMachine(machine);
+  });
 }
 
 function termSize(): { cols: number; rows: number } {
@@ -210,7 +274,7 @@ export async function openTerminal(cwd = draft.peek().cwd): Promise<void> {
       t: 'session.create',
       params: { kind: 'terminal', cwd, ...termSize(), ...(machine === null ? {} : { machine }) },
     });
-    pickFolder(cwd, 'terminal');
+    pickFolder(cwd, 'terminal', machine);
     remember(s);
     openChat(s.id);
   } catch (e) {
@@ -229,6 +293,9 @@ export const starting = signal<PendingSend | null>(null);
 export async function startChat(text: string, attachments: Attachment[] = []): Promise<void> {
   const d = draft.peek();
   if (d.harness === 'terminal') return;
+  // Taken now: the bar can change while the chat is being created.
+  const machine = draftMachine.peek();
+  const worktree = draftWorktree.peek() && draftRepo.peek() === true;
   const pending = {
     localId: uid('local'),
     text,
@@ -248,11 +315,11 @@ export async function startChat(text: string, attachments: Attachment[] = []): P
         ...(d.model ? { model: d.model } : {}),
         ...(d.effort ? { effort: d.effort } : {}),
         permissionMode: d.mode,
-        ...(draftWorktree.peek() ? { worktree: { name: text.slice(0, 200) } } : {}),
-        ...(draftMachine.peek() === null ? {} : { machine: draftMachine.peek() ?? undefined }),
+        ...(worktree ? { worktree: { name: text.slice(0, 200) } } : {}),
+        ...(machine === null ? {} : { machine }),
       },
     });
-    pickFolder(d.cwd, d.harness);
+    pickFolder(d.cwd, d.harness, machine);
     lastHarness.value = d.harness;
     batch(() => {
       remember(s);

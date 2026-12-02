@@ -11,7 +11,7 @@ import { Chat } from '../lib/chat.ts';
 import { REPO, type Daemon } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { record } from '../lib/json.ts';
-import { call } from '../lib/protocol.ts';
+import { call, list } from '../lib/protocol.ts';
 
 /** `HOME/<name>` as a repository with one commit. */
 function repo(daemon: Daemon, name: string): string {
@@ -73,7 +73,8 @@ test('opening one from the chat, then the watcher: a failing check, a comment, a
   await expect
     .poll(() => chat.of('notice').map((n) => n['text']))
     .toContain('Checks failed on pull request #7: test.');
-  expect(record(chat.info()['pr'])['checks']).toBe('failing');
+  // The list comes a moment after the notice (it is debounced).
+  await expect.poll(() => record(chat.info()['pr'])['checks']).toBe('failing');
 
   // Handed to the agent from now on: a comment becomes a message it gets.
   record(await call(chat.ws, { t: 'git.watch', sessionId: chat.id, mode: 'agent' }));
@@ -81,6 +82,37 @@ test('opening one from the chat, then the watcher: a failing check, a comment, a
   await expect
     .poll(() => chat.of('user').map((u) => String(u['text'])))
     .toContainEqual(expect.stringContaining('There are new comments on pull request #7'));
+  await chat.turns(1);
+
+  // After a Stop the queue is the user's: what comes from the pull request waits in it.
+  await chat.send('long');
+  await expect.poll(() => chat.of('text').length).toBeGreaterThan(1);
+  chat.tell('chat.interrupt');
+  expect(await chat.turns(2)).toEqual(['completed', 'interrupted']);
+  const queuedTexts = (): string[] => list(chat.info()['queued'] ?? []).map((m) => String(m['text']));
+  edit({
+    comments: [{ body: 'Please add a heading' }, { body: 'And a date', author: { login: 'reviewer' } }],
+  });
+  await expect
+    .poll(queuedTexts)
+    .toEqual([expect.stringContaining('There are new comments on pull request #7')]);
+  expect(chat.of('turn')).toHaveLength(2);
+
+  // The agent's own comments (it comments as the signed-in user) are no news to it; a conflict is.
+  edit({
+    comments: [
+      { body: 'Please add a heading' },
+      { body: 'And a date', author: { login: 'reviewer' } },
+      { body: 'Done: heading and date added.', author: { login: 'wandr-tester' } },
+    ],
+    mergeable: 'CONFLICTING',
+  });
+  await expect
+    .poll(queuedTexts)
+    .toEqual([
+      expect.stringContaining('There are new comments on pull request #7'),
+      expect.stringContaining('Pull request #7 has conflicts with main'),
+    ]);
 
   // Merged: told once, then no more reads.
   edit({ state: 'MERGED' });

@@ -101,7 +101,7 @@ import {
   truncateOutput,
 } from '../shared/common.ts';
 import { tailFile } from '../shared/tail.ts';
-import { childEnv, runQuick, spawnAgent, type SpawnedAgent } from '../shared/proc.ts';
+import { childEnv, pidsOf, runQuick, spawnAgent, type SpawnedAgent } from '../shared/proc.ts';
 
 export const ACP_PROTOCOL_VERSION = 1;
 const AUTH_REQUIRED = -32000;
@@ -518,6 +518,10 @@ class AcpSession implements AgentSession {
     this.status.turnActive = false;
     this.status.crashed = true;
     this.status.emit();
+  }
+
+  pids(): number[] {
+    return [...pidsOf(this.proc), ...(this.client?.pids() ?? [])];
   }
 
   async dispose(): Promise<void> {

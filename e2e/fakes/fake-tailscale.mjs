@@ -55,14 +55,17 @@ if (cmd === 'status') {
     process.exit(0);
   }
 } else if (cmd === 'serve') {
-  if (stateFile) writeFileSync(`${stateFile}.serve-pid`, String(process.pid));
+  // `--https=<port>`: served on that https port (previews use 8443) instead of 443.
+  const https = rest.find((a) => a.startsWith('--https='))?.slice('--https='.length);
+  const at = https === undefined || https === '443' ? '' : `:${https}`;
+  if (stateFile) writeFileSync(`${stateFile}.serve-pid${at === '' ? '' : `-${https}`}`, String(process.pid));
   if (state === 'serve-disabled') {
     process.stdout.write(
       'Serve is not enabled on your tailnet.\nTo enable, visit:\n\n         https://login.tailscale.com/f/serve?node=nFAKE\n\n',
     );
   } else {
     process.stdout.write(
-      `Available within your tailnet:\n\nhttps://${DNS}/\n|-- / proxy ${rest.at(-1) ?? ''}\n\nPress Ctrl+C to exit.\n`,
+      `Available within your tailnet:\n\nhttps://${DNS}${at}/\n|-- / proxy ${rest.at(-1) ?? ''}\n\nPress Ctrl+C to exit.\n`,
     );
   }
   process.on('SIGINT', () => process.exit(0));

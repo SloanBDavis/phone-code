@@ -1,9 +1,10 @@
 import { timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
-import type { HandoffResponse, PairResponse } from '@wandr/protocol';
+import type { HandoffResponse, HealthResponse, PairResponse } from '@wandr/protocol';
 import type { DeviceStore, PublicDevice } from '../auth/devices.ts';
 import { PAIR_CODE_TTL_MS, type PairingCodes } from '../auth/pairing.ts';
 import { DAEMON_VERSION } from '../config.ts';
+import { waitSeconds } from '../control-client.ts';
 import type { HostInfoProvider } from '../host-info.ts';
 import { log } from '../log.ts';
 import {
@@ -52,6 +53,8 @@ export interface ServerOptions {
   control: ControlApi;
   /** Allow plain http from the network (--insecure). */
   insecure: boolean;
+  /** This daemon's instance id (HealthResponse). */
+  instance: string;
   /** The advertised URL; its origin may open the websocket. */
   publicUrl: () => string | undefined;
 }
@@ -254,8 +257,7 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
       try {
         if (path === '/_control/link')
           return json({ machine: await opts.client.hub.add(arg, publicOrigin()) });
-        await opts.client.hub.remove(arg);
-        return json({ ok: true });
+        return json(await opts.client.hub.remove(arg));
       } catch (err) {
         return json({ error: err instanceof UserError ? err.message : 'failed' });
       }
@@ -287,6 +289,8 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
         const machine = str('machine');
         const cwd = str('cwd');
         const agent = str('agent');
+        // Starting a chat on another computer can take longer than the idle timeout.
+        server.timeout(req, 0);
         return json(
           await delegation.start({
             from,
@@ -302,7 +306,7 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
         if (chat === undefined) return json({ error: 'bad request' }, 400);
         // Up to 90 s: longer than the server's idle timeout.
         server.timeout(req, 0);
-        return json(await delegation.wait(chat, typeof body['seconds'] === 'number' ? body['seconds'] : 60));
+        return json(await delegation.wait(chat, waitSeconds(body['seconds'])));
       }
     } catch (err) {
       return json({ error: err instanceof UserError ? err.message : 'failed' });
@@ -367,7 +371,10 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
       if (path === '/api/pair' && req.method === 'POST') return pair(req, ip);
       if (path === '/api/handoff' && req.method === 'POST') return handoff(req);
       if (path === '/api/unpair' && req.method === 'POST') return unpair(req);
-      if (path === '/api/health' && req.method === 'GET') return json({ ok: true, version: DAEMON_VERSION });
+      if (path === '/api/health' && req.method === 'GET') {
+        const health: HealthResponse = { ok: true, version: DAEMON_VERSION, instance: opts.instance };
+        return json(health);
+      }
       if (isImageRoute(path))
         return serveImage(req, url, {
           devices: opts.devices,
@@ -379,6 +386,8 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
     if (req.method !== 'GET' && req.method !== 'HEAD')
       return new Response('Method not allowed', { status: 405 });
     if (path === '/manifest.webmanifest') return serveManifest(url, opts.assets);
+    // Previews have an origin of their own (preview/server.ts); here /p/ is nothing, not the app.
+    if (path === '/p' || path.startsWith('/p/')) return json({ error: 'not found' }, 404);
     return serveStatic(req, path, opts.assets);
   };
 

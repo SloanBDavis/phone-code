@@ -124,6 +124,10 @@ test('with Tailscale ready the daemon serves through tailscale serve', async ({ 
     mode: 'tailscale',
     secure: true,
   });
+  // Previews get an origin of their own: a second serve, on https port 8443 of the same name.
+  await expect
+    .poll(async () => record((await ws.rpc({ t: 'host.info', id: `h${Date.now()}` }))['data'])['preview'])
+    .toEqual({ origin: 'https://box.tail-e2e.ts.net:8443' });
   ws.close();
 });
 

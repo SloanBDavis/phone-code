@@ -129,13 +129,65 @@ else
   die "need curl or wget"
 fi
 
-# The newest beta: the newest release GitHub lists (betas are pre-releases, which
-# /releases/latest never names). Releases are created in version order, newest first.
+# The highest version among the tags on stdin (one per line), by Semantic
+# Versioning as packages/daemon/src/version.ts orders them: numbers as numbers, a
+# release above its pre-releases (0.7.0-beta.10 < 0.7.0), pre-release numbers
+# below words. Anything else is skipped. Not list order: a hotfix of the stable
+# version published after a beta is not newer than that beta.
+newest_tag() {
+  LC_ALL=C awk '
+    function num(s) { return s ~ /^(0|[1-9][0-9]*)$/ }
+    # Splits a version into c[1..3] and its pre-release identifiers p[1..n]:
+    # returns n (0 for a release), or -1 when it is not a version.
+    function parse(v, c, p,   core, i, n, dash) {
+      sub(/^v/, "", v)
+      dash = index(v, "-")
+      core = dash ? substr(v, 1, dash - 1) : v
+      if (split(core, c, ".") != 3 || !num(c[1]) || !num(c[2]) || !num(c[3])) return -1
+      if (!dash) return 0
+      n = split(substr(v, dash + 1), p, ".")
+      if (n == 0) return -1
+      for (i = 1; i <= n; i++) {
+        if (p[i] !~ /^[0-9A-Za-z-]+$/) return -1
+        if (p[i] ~ /^[0-9]+$/ && !num(p[i])) return -1
+      }
+      return n
+    }
+    # Negative, zero or positive as a is older than, the same as or newer than b.
+    function cmp(a, b,   ca, pa, cb, pb, na, nb, i, x, y) {
+      na = parse(a, ca, pa)
+      nb = parse(b, cb, pb)
+      for (i = 1; i <= 3; i++) if (ca[i] + 0 != cb[i] + 0) return ca[i] + 0 - (cb[i] + 0)
+      # A release is newer than any of its pre-releases.
+      if (na == 0 || nb == 0) return nb - na
+      for (i = 1; i <= na && i <= nb; i++) {
+        x = pa[i]; y = pb[i]
+        if ((x "") == (y "")) continue
+        # Numbers sort below words; numbers by value, words by ASCII.
+        if (x ~ /^[0-9]+$/ && y ~ /^[0-9]+$/) return x + 0 - (y + 0)
+        if (x ~ /^[0-9]+$/) return -1
+        if (y ~ /^[0-9]+$/) return 1
+        return (x "") < (y "") ? -1 : 1
+      }
+      return na - nb
+    }
+    {
+      v = $0
+      gsub(/^[ \t]+|[ \t\r]+$/, "", v)
+      if (parse(v, c, p) < 0) next
+      if (best == "" || cmp(v, best) > 0) best = v
+    }
+    END { if (best != "") print best }
+  '
+}
+
+# The newest beta: the highest version among the releases GitHub lists (betas
+# are pre-releases, which /releases/latest never names).
 if [ -n "$beta" ] && [ "$VERSION" = latest ] && [ -z "${WANDR_BASE_URL:-}" ]; then
   list="$(mktemp 2>/dev/null || mktemp -t wandr)"
-  fetch "https://api.github.com/repos/$REPO/releases?per_page=10" "$list" || die "could not list the releases on GitHub"
+  fetch "https://api.github.com/repos/$REPO/releases?per_page=30" "$list" || die "could not list the releases on GitHub"
   # One field per line, however the JSON is laid out.
-  VERSION="$(tr ',{' '\n\n' <"$list" | sed -n 's/^ *"tag_name": *"\(v[^"]*\)".*/\1/p' | head -n 1)"
+  VERSION="$(tr ',{' '\n\n' <"$list" | sed -n 's/^ *"tag_name": *"\(v[^"]*\)".*/\1/p' | newest_tag)"
   rm -f "$list"
   [ -n "$VERSION" ] || die "no release found on GitHub"
   case "$VERSION" in

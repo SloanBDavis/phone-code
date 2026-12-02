@@ -9,10 +9,16 @@
  * wait       how a delegated task is doing, and its answer once done
  */
 import { createInterface } from 'node:readline';
-import { ControlClient } from '../control-client.ts';
+import { ControlClient, waitSeconds } from '../control-client.ts';
 import { isRecord, parseJson } from '../util/guards.ts';
 
-const PROTOCOL = '2025-06-18';
+/** The MCP versions this server speaks, newest first. */
+const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+
+/** The version to answer `initialize` with: the client's when we speak it, else our newest. */
+export function protocolVersion(asked: unknown): string {
+  return typeof asked === 'string' && PROTOCOLS.includes(asked) ? asked : (PROTOCOLS[0] ?? '2025-06-18');
+}
 
 const TOOLS = [
   {
@@ -52,8 +58,9 @@ const TOOLS = [
   {
     name: 'wait',
     description:
-      'How a delegated task is doing: "running", "needs-you" (it waits for the user to approve or answer something in its chat), "done" with its answer, or "failed". ' +
-      'Waits up to `seconds` (at most 90) for it to finish; call again while it is running.',
+      'How a delegated task is doing: "running", "needs-you" (it waits for the user to approve or answer something in its chat), ' +
+      '"offline" (its computer is not connected now), "done" with its answer, or "failed". ' +
+      'Waits up to `seconds` (at most 90) for it to finish; call again while it is not done.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -101,13 +108,16 @@ async function callTool(home: string, chat: string, name: string, args: Json): P
     }
     if (name === 'wait') {
       const id = typeof args['chat'] === 'string' ? args['chat'] : '';
-      const seconds = typeof args['seconds'] === 'number' ? args['seconds'] : 60;
-      const r = await client.waitDelegated(id, seconds);
+      const r = await client.waitDelegated(id, waitSeconds(args['seconds']));
       if (r.state === 'done') return text(`done\n\n${r.answer ?? ''}`.trim());
       if (r.state === 'failed') return text(`failed: ${r.error ?? 'it did not finish'}`, true);
       if (r.state === 'needs-you')
         return text(
-          'needs-you: it waits for the user to approve or answer something in its chat. Call wait again later.',
+          'needs-you: it waits for the user to approve or answer something in its chat. Call wait again later, or tell the user.',
+        );
+      if (r.state === 'offline')
+        return text(
+          'offline: its computer is not connected now, so how it is doing is not known. Call wait again later, or tell the user.',
         );
       return text('running: not finished yet. Call wait again.');
     }
@@ -140,8 +150,7 @@ export async function runMcp(home: string, chat: string): Promise<number> {
         out({
           id,
           result: {
-            protocolVersion:
-              typeof params['protocolVersion'] === 'string' ? params['protocolVersion'] : PROTOCOL,
+            protocolVersion: protocolVersion(params['protocolVersion']),
             capabilities: { tools: {} },
             serverInfo: { name: 'wandr', version: '1' },
           },

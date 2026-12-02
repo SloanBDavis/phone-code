@@ -50,7 +50,7 @@ import {
   truncateOutput,
   type Rec,
 } from '../shared/common.ts';
-import { childEnv, runQuick, spawnAgent, type SpawnedAgent } from '../shared/proc.ts';
+import { childEnv, pidsOf, runQuick, spawnAgent, type SpawnedAgent } from '../shared/proc.ts';
 import { findPiSession, listPiResumable, loadPiTranscript, piHistory } from './history.ts';
 import { finishTool, modelKey, resultImages, resultText, splitModel, toolView } from './map.ts';
 
@@ -372,6 +372,10 @@ class PiSession implements AgentSession {
     this.status.crashed = true;
     this.status.turnActive = false;
     this.status.emit(true);
+  }
+
+  pids(): number[] {
+    return pidsOf(this.proc);
   }
 
   async dispose(): Promise<void> {

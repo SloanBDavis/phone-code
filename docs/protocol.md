@@ -73,7 +73,7 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `session.delete`    | `id: string; sessionId: string`                                                         | Kills the process and removes the session.                                                                                                                                                                                                                                                             |
 | `fs.list`           | `id: string; path?: string; machine?: string`                                           | Directory listing for the "pick a folder" UI, here or on a linked `machine`. Result: FsListResult                                                                                                                                                                                                      |
 | `machines.link`     | `id: string; url: string`                                                               | Links another computer running wandr, from a pairing link it shows (`wandr pair` there): this one pairs with it like a phone does, and from then on lists its chats and can start chats there. Result: MachineInfo                                                                                     |
-| `machines.unlink`   | `id: string; machine: string`                                                           | Forgets a linked computer (and signs this one out of it). Result: none                                                                                                                                                                                                                                 |
+| `machines.unlink`   | `id: string; machine: string`                                                           | Forgets a linked computer (and signs this one out of it). Result: UnlinkResult                                                                                                                                                                                                                         |
 | `git.status`        | `id: string; sessionId: string`                                                         | The git repository a chat's folder is in: branch, upstream and the files changed against HEAD. Read-only. Result: GitStatus, or null when the folder is not in a repository.                                                                                                                           |
 | `git.diff`          | `id: string; sessionId: string; scope: GitDiffScope; path?: string`                     | File by file, with hunks: the working tree against HEAD, or what one turn changed (`TurnChanges.checkpoint`). `path` limits it to one file. Result: GitDiff                                                                                                                                            |
 | `git.commit`        | `id: string; sessionId: string; message: string; paths?: string[]`                      | Commits what is not committed in the chat's repository: every change, or only `paths` (relative to the top level). The user's identity, hooks and signing apply. Result: GitStatus (after the commit)                                                                                                  |
@@ -82,6 +82,8 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `git.pr`            | `id: string; sessionId: string`                                                         | The pull request of the branch checked out, through GitHub's `gh`. Result: GitPrInfo                                                                                                                                                                                                                   |
 | `git.watch`         | `id: string; sessionId: string; mode: PrWatch`                                          | How the chat's pull request is watched (SessionInfo.prWatch). Result: SessionInfo                                                                                                                                                                                                                      |
 | `git.createPr`      | `id: string; sessionId: string; title: string; body: string; draft?: boolean`           | Opens a pull request for the branch checked out, pushing it first. Result: GitPr                                                                                                                                                                                                                       |
+| `preview.list`      | `id: string; sessionId?: string`                                                        | Servers listening on this computer that a session's processes started (its agent, its shell, or anything under them), e.g. a dev server on :5173. `sessionId` limits it to that session's. Read every few seconds at most. Result: PreviewServer[]                                                     |
+| `preview.open`      | `id: string; port: number; path?: string`                                               | Opens `http://localhost:<port><path>` through the daemon's preview proxy, on the previews' own origin (`HostInfo.preview`). Any port a program of the user's listens on, except the daemon's own. Fails with the reason when previews have no address. Result: PreviewTicket                           |
 | `cursor.connect`    | `id: string`                                                                            | Installs (or removes) wandr's hooks in Cursor's user hooks (~/.cursor/hooks.json, keeping every other hook). Answered with the new `HostInfo.cursor`.                                                                                                                                                  |
 | `cursor.disconnect` | `id: string`                                                                            |                                                                                                                                                                                                                                                                                                        |
 | `host.info`         | `id: string; machine?: string`                                                          | The host as it is now (what `ready` carried when the socket opened): looks for the agents again, at most every few seconds, so one installed or signed in to since the daemon started shows up without a restart. Result: HostInfo                                                                     |
@@ -397,6 +399,19 @@ export interface HostInfo {
    * can start there (`CreateSessionParams.machine`). Absent from older daemons.
    */
   machines?: MachineInfo[];
+  /** Where previews of dev servers are served (`preview.open`). Absent from older daemons. */
+  preview?: PreviewInfo;
+}
+
+/**
+ * How `machines.unlink` went on the other computer. The computer is forgotten
+ * either way; when it could not be signed out (it was offline), `warning`
+ * says how to revoke this computer's access there.
+ */
+export interface UnlinkResult {
+  /** This computer's token there no longer works. */
+  signedOut: boolean;
+  warning?: string;
 }
 
 /** A computer linked to the one the app talks to. */
@@ -651,7 +666,7 @@ export type ClientMessage =
    * then on lists its chats and can start chats there. Result: MachineInfo
    */
   | { t: 'machines.link'; id: string; url: string }
-  /** Forgets a linked computer (and signs this one out of it). Result: none */
+  /** Forgets a linked computer (and signs this one out of it). Result: UnlinkResult */
   | { t: 'machines.unlink'; id: string; machine: string }
   /**
    * The git repository a chat's folder is in: branch, upstream and the files
@@ -685,6 +700,20 @@ export type ClientMessage =
   | { t: 'git.watch'; id: string; sessionId: string; mode: PrWatch }
   /** Opens a pull request for the branch checked out, pushing it first. Result: GitPr */
   | { t: 'git.createPr'; id: string; sessionId: string; title: string; body: string; draft?: boolean }
+  /**
+   * Servers listening on this computer that a session's processes started (its
+   * agent, its shell, or anything under them), e.g. a dev server on :5173.
+   * `sessionId` limits it to that session's. Read every few seconds at most.
+   * Result: PreviewServer[]
+   */
+  | { t: 'preview.list'; id: string; sessionId?: string }
+  /**
+   * Opens `http://localhost:<port><path>` through the daemon's preview proxy,
+   * on the previews' own origin (`HostInfo.preview`). Any port a program of the
+   * user's listens on, except the daemon's own. Fails with the reason when
+   * previews have no address. Result: PreviewTicket
+   */
+  | { t: 'preview.open'; id: string; port: number; path?: string }
   /**
    * Installs (or removes) wandr's hooks in Cursor's user hooks
    * (~/.cursor/hooks.json, keeping every other hook). Answered with the new
@@ -922,6 +951,47 @@ export interface GitDiff {
   truncated?: boolean;
 }
 
+// ----------------------------------------------------------------- previews
+
+/** A server a session started (`preview.list`). */
+export interface PreviewServer {
+  port: number;
+  /** The listening process's name, e.g. "node". */
+  process?: string;
+  pid?: number;
+  /** The session whose process tree it is in. */
+  sessionId?: string;
+}
+
+/**
+ * Where previews are served: an origin of their own (a second listener of the
+ * daemon, e.g. `https://<machine>.<tailnet>.ts.net:8443`), never the app's, so
+ * a previewed page cannot read what the app keeps in the browser.
+ */
+export interface PreviewInfo {
+  /** The previews' origin; absent when there is none. */
+  origin?: string;
+  /** Why previews cannot be opened (an own proxy or a tunnel without `WANDR_PREVIEW_URL`). */
+  unavailable?: string;
+}
+
+/**
+ * Previews: on the previews' origin, the daemon proxies `/p/<port>/...` to
+ * `http://127.0.0.1:<port>/...` (HTTP and WebSocket). A frame cannot send the
+ * device token, so the proxy asks for a cookie instead: load `url` once, the
+ * daemon spends its single-use ticket (`wandr_preview`, valid for a minute)
+ * and redirects to `path` with an HttpOnly, SameSite=Strict cookie for
+ * `/p/<port>/`, bound to the device. Requests without it are refused.
+ */
+export interface PreviewTicket {
+  /** `<preview origin>/p/<port>/<path>?wandr_preview=<ticket>`: load this, once. */
+  url: string;
+  /** Where it lands, without the ticket (absolute, on the previews' origin). */
+  path: string;
+  /** When the ticket stops working (epoch ms). */
+  expiresAt: number;
+}
+
 export interface ResumableSession {
   agent: AgentId;
   resumeId: string;
@@ -1017,6 +1087,17 @@ export interface HandoffResponse {
  * websockets are closed.
  */
 
+/**
+ * GET /api/health, without a token. `instance` is a random id the daemon keeps
+ * in its state folder: a computer about to link another asks for it, to refuse
+ * a link back to itself, or to a computer it already links under another URL.
+ */
+export interface HealthResponse {
+  ok: true;
+  version: string;
+  instance?: string;
+}
+
 /** Result type helpers for rpc calls. */
 export interface RpcResults {
   'session.create': SessionInfo;
@@ -1042,7 +1123,9 @@ export interface RpcResults {
   'cursor.disconnect': CursorStatus;
   'host.info': HostInfo;
   'machines.link': MachineInfo;
-  'machines.unlink': undefined;
+  'machines.unlink': UnlinkResult;
+  'preview.list': PreviewServer[];
+  'preview.open': PreviewTicket;
 }
 
 /**

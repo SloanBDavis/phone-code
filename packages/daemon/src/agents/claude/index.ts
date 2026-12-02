@@ -54,7 +54,7 @@ import {
   type Rec,
   attachmentText,
 } from '../shared/common.ts';
-import { childEnv, runQuick, spawnAgent, type SpawnedAgent } from '../shared/proc.ts';
+import { childEnv, pidsOf, runQuick, spawnAgent, type SpawnedAgent } from '../shared/proc.ts';
 
 /** Shown until the CLI has told us its real list (initialize response). */
 const DEFAULT_MODELS: ModelOption[] = [
@@ -394,6 +394,10 @@ class ClaudeSession implements AgentSession {
     }
     this.status.crashed = true;
     this.status.emit();
+  }
+
+  pids(): number[] {
+    return pidsOf(this.proc);
   }
 
   async dispose(): Promise<void> {

@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect } from 'preact/hooks';
 import { DEFAULT_AGENT, type PermissionMode, type SessionInfo } from '@wandr/protocol';
 import {
   CLASSIC_MODES,
@@ -12,18 +12,20 @@ import {
 import { client } from '../../lib/client';
 import {
   agentInfo,
+  checkDraftRepo,
   draft,
   draftHost,
   draftMachine,
+  draftPlace,
+  draftRepo,
   draftWorktree,
   harnessList,
   openTerminal,
-  pickFolder,
-  pickMachine,
   pickEffort,
   pickHarness,
   pickMode,
   pickModel,
+  pickPlace,
   refreshHost,
   type Harness,
 } from '../../lib/harness';
@@ -359,43 +361,36 @@ export function ModeChip({ session }: { session?: SessionInfo }): JSX.Element | 
 
 const FolderSheet = lazy(() => import('../folder'));
 
-export function openFolderPicker(start: string, onPick: (p: string) => void, machine?: string): void {
+/**
+ * Where a new chat runs: the folder, and with computers linked the computer
+ * too (the sheet's switcher at its top). Nothing changes until a folder is chosen.
+ */
+function openFolderPicker(): void {
   void FolderSheet.preload();
-  openSheet((close) => <FolderSheet start={start} onPick={onPick} close={close} machine={machine} />, {
-    testid: 'folder-sheet',
-    label: 'Choose folder',
-    large: true,
-  });
+  openSheet(
+    (close) => (
+      <FolderSheet
+        start={draft.peek().cwd}
+        machine={draftMachine.peek()}
+        onPick={(path, machine) => pickPlace(machine, path)}
+        close={close}
+      />
+    ),
+    { testid: 'folder-sheet', label: 'Choose folder', large: true },
+  );
 }
 
 /**
  * A new chat in a git repository can have a worktree of its own: its own
- * branch and checkout. Shown only when the folder is in a repository.
+ * branch and checkout. Shown only when the folder is known to be in one.
  */
 export function WorktreeChip(): JSX.Element | null {
-  const cwd = draft.value.cwd;
-  const machine = draftMachine.value;
-  const [repo, setRepo] = useState<boolean | null>(null);
+  const place = draftPlace.value;
+  // Asked once per folder and computer (fs.list says whether it is a repository).
   useEffect(() => {
-    let live = true;
-    setRepo(null);
-    const look = async (): Promise<void> => {
-      const inRepo = await client
-        .rpc({ t: 'fs.list', path: cwd, ...(machine === null ? {} : { machine }) })
-        .then(
-          (r) => r.repo === true,
-          () => false,
-        );
-      if (!live) return;
-      setRepo(inRepo);
-      if (!inRepo) draftWorktree.value = false;
-    };
-    void look();
-    return () => {
-      live = false;
-    };
-  }, [cwd, machine]);
-  if (repo !== true) return null;
+    void checkDraftRepo(place);
+  }, [place]);
+  if (draftRepo.value !== true) return null;
   const on = draftWorktree.value;
   return (
     <button
@@ -415,69 +410,25 @@ export function WorktreeChip(): JSX.Element | null {
   );
 }
 
-/** Which computer a new chat starts on, when others are linked (HostInfo.machines). */
-export function MachineChip(): JSX.Element | null {
-  const machines = host.value?.machines ?? [];
-  if (machines.length === 0) return null;
-  const current = draftMachine.value;
-  const name =
-    current === null ? (host.value?.name ?? 'This computer') : machines.find((m) => m.id === current)?.name;
-  return (
-    <button
-      type="button"
-      class={`chip machine-chip ${current === null ? '' : 'on'}`}
-      data-testid="composer-machine"
-      data-machine={current ?? ''}
-      onClick={(e) =>
-        openMenu(
-          e.currentTarget,
-          [
-            {
-              title: 'Start on',
-              items: [
-                {
-                  label: host.value?.name ?? 'This computer',
-                  hint: 'this computer',
-                  icon: 'laptop',
-                  checked: current === null,
-                  onSelect: () => pickMachine(null),
-                  testid: 'machine-here',
-                },
-                ...machines.map((m) => ({
-                  label: m.name,
-                  hint: m.online ? 'linked' : 'offline',
-                  icon: 'device' as const,
-                  checked: current === m.id,
-                  disabled: !m.online,
-                  onSelect: () => pickMachine(m.id),
-                  testid: `machine-${m.id}`,
-                })),
-              ],
-            },
-          ],
-          { testid: 'machine-menu' },
-        )
-      }
-    >
-      <Icon name="laptop" size={13} stroke={2.2} />
-      <span class="chip-text">{name ?? 'Computer'}</span>
-    </button>
-  );
-}
-
-/** Where a new chat runs: the last folder used with this harness, else home. */
+/** Where a new chat runs: the last folder used with this harness, else home; on a linked computer, which. */
 export function FolderChip(): JSX.Element {
   const d = draft.value;
+  const machine = draftMachine.value;
+  const folder = d.cwd === draftHost.value?.home ? '~' : basename(d.cwd) || d.cwd;
+  const on =
+    machine === null ? undefined : (host.value?.machines?.find((m) => m.id === machine)?.name ?? 'Computer');
   return (
     <button
       type="button"
-      class="chip folder-chip"
+      class={`chip folder-chip ${on === undefined ? '' : 'elsewhere'}`}
       data-testid="composer-folder"
-      title={d.cwd}
-      onClick={() => openFolderPicker(d.cwd, (p) => pickFolder(p), draftMachine.value ?? undefined)}
+      data-machine={machine ?? ''}
+      title={on === undefined ? d.cwd : `${d.cwd} on ${on}`}
+      onClick={openFolderPicker}
     >
-      <Icon name="folder" size={13} stroke={2.2} />
-      <span class="chip-text">{d.cwd === draftHost.value?.home ? '~' : basename(d.cwd) || d.cwd}</span>
+      <Icon name={on === undefined ? 'folder' : 'laptop'} size={13} stroke={2.2} />
+      {on !== undefined && <span class="chip-text folder-chip-machine">{`${on} · `}</span>}
+      <span class="chip-text">{folder}</span>
     </button>
   );
 }

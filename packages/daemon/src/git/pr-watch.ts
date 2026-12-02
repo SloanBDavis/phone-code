@@ -17,7 +17,7 @@ const MAX_BACKOFF_MS = 30 * 60_000;
 
 export interface PrSnapshot {
   pr: GitPr;
-  /** Comments and reviews so far. */
+  /** Comments and reviews so far, but for the user's own (the agent's `gh pr comment` among them). */
   activity: number;
 }
 
@@ -84,13 +84,25 @@ export interface WatchedChat {
   prEvent(event: PrEvent): void;
 }
 
+const sorted = (pr: GitPr): string =>
+  JSON.stringify(Object.entries(pr).toSorted(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+
+/** The same pull request, as the app shows it: setting it again would only send the list again. */
+function samePr(a: GitPr, b: GitPr): boolean {
+  return sorted(a) === sorted(b);
+}
+
 async function readWithGh(cwd: string, n: number): Promise<PrSnapshot | undefined> {
   const repo = await findRepo(cwd);
   return repo === undefined ? undefined : watchPr(repo, n);
 }
 
+/** One chat's one pull request: a chat that opens another starts over with it. */
+const keyOf = (chatId: string, pr: GitPr): string => `${chatId}#${pr.number}`;
+
 export class PrWatcher {
   private timer: ReturnType<typeof setInterval> | undefined;
+  /** Activity last read, by chat and pull request. */
   private readonly seen = new Map<string, number>();
   private readonly backoff = new Map<string, { until: number; ms: number }>();
   private sweeping = false;
@@ -118,36 +130,40 @@ export class PrWatcher {
     this.sweeping = true;
     try {
       const now = Date.now();
-      const due = this.chats().filter(
-        (c) =>
-          c.info.pr?.state === 'open' &&
-          c.info.prWatch !== 'off' &&
-          c.info.archived !== true &&
-          (this.backoff.get(c.info.id)?.until ?? 0) <= now,
-      );
-      await Promise.all(due.map((c) => this.check(c)));
+      const watched = new Map<string, WatchedChat>();
+      for (const c of this.chats()) {
+        const pr = c.info.pr;
+        if (pr?.state === 'open' && c.info.prWatch !== 'off' && c.info.archived !== true)
+          watched.set(keyOf(c.info.id, pr), c);
+      }
+      // Chats deleted, pull requests closed or replaced: forgotten.
+      for (const map of [this.seen, this.backoff])
+        for (const key of map.keys()) if (!watched.has(key)) map.delete(key);
+      const due = [...watched].filter(([key]) => (this.backoff.get(key)?.until ?? 0) <= now);
+      await Promise.all(due.map(([key, c]) => this.check(key, c)));
     } finally {
       this.sweeping = false;
     }
   }
 
-  private async check(chat: WatchedChat): Promise<void> {
+  private async check(key: string, chat: WatchedChat): Promise<void> {
     const before = chat.info.pr;
     if (before === undefined) return;
-    const id = chat.info.id;
     try {
       const next = await this.read(chat.info.cwd, before.number);
       if (next === undefined) return;
+      // While it was read, the chat got another pull request (one just opened): this read is stale.
+      if (chat.info.pr?.number !== before.number) return;
       // The first read since the daemon started: comments so far are not news.
-      const prev: PrSnapshot = { pr: before, activity: this.seen.get(id) ?? next.activity };
-      this.seen.set(id, next.activity);
-      this.backoff.delete(id);
-      chat.setPr(next.pr);
+      const prev: PrSnapshot = { pr: before, activity: this.seen.get(key) ?? next.activity };
+      this.seen.set(key, next.activity);
+      this.backoff.delete(key);
+      if (!samePr(chat.info.pr, next.pr)) chat.setPr(next.pr);
       for (const e of prEvents(prev, next)) chat.prEvent(e);
     } catch (err) {
-      const ms = Math.min(MAX_BACKOFF_MS, (this.backoff.get(id)?.ms ?? this.intervalMs) * 2);
-      this.backoff.set(id, { until: Date.now() + ms, ms });
-      log.debug(`could not read pull request #${before.number} of ${id}`, err);
+      const ms = Math.min(MAX_BACKOFF_MS, (this.backoff.get(key)?.ms ?? this.intervalMs) * 2);
+      this.backoff.set(key, { until: Date.now() + ms, ms });
+      log.debug(`could not read pull request #${before.number} of ${chat.info.id}`, err);
     }
   }
 }

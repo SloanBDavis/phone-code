@@ -22,6 +22,7 @@ import { haptic } from '../../lib/util';
 import { GlassButton } from '../../ui/glass';
 import { Icon, Spinner } from '../../ui/icons';
 import { openSheet, toast } from '../../ui/overlay';
+import { Counts, plural } from './changes';
 import { DiffView } from './tools';
 
 const BADGE: Record<GitChangeKind, { letter: string; label: string }> = {
@@ -34,16 +35,6 @@ const BADGE: Record<GitChangeKind, { letter: string; label: string }> = {
   typechange: { letter: 'T', label: 'Type changed' },
   conflicted: { letter: '!', label: 'Conflict' },
 };
-
-const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
-
-function Counts({ added, removed }: { added: number; removed: number }): JSX.Element {
-  return (
-    <span class="git-counts">
-      <span class="git-add">+{added}</span> <span class="git-del">−{removed}</span>
-    </span>
-  );
-}
 
 function FileRow({
   file,
@@ -78,9 +69,11 @@ function FileRow({
   return (
     <li class={`git-file ${open ? 'open' : ''}`} data-testid="git-file" data-path={file.path}>
       <button type="button" class="git-file-head" aria-expanded={open} onClick={toggle}>
-        <span class={`git-badge k-${file.kind}`} title={badge.label} aria-label={badge.label}>
+        {/* The letter is for the eye; the button's name says the kind in words. */}
+        <span class={`git-badge k-${file.kind}`} title={badge.label} aria-hidden="true">
           {badge.letter}
         </span>
+        <span class="sr-only">{badge.label}: </span>
         <span class="git-path">
           {dir && <span class="git-dir">{dir}</span>}
           <span class="git-name">{name}</span>

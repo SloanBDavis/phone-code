@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { commit, push, rollUp } from './actions.ts';
+import { activityOf, commit, currentPr, push, rollUp } from './actions.ts';
 import { Checkpoints, snapshot } from './checkpoints.ts';
 import { cleanDraft, commitPrompt } from './drafts.ts';
 import { diffRevs, diffWorktree, unquote } from './diff.ts';
@@ -165,6 +165,21 @@ describe('readStatus', () => {
     expect(s.files).toEqual([expect.objectContaining({ path: 'f.txt', kind: 'conflicted' })]);
   });
 
+  test('an untracked FIFO, or a symlink to one, is not read', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    Bun.spawnSync(['mkfifo', join(dir, 'pipe')]);
+    symlinkSync(join(dir, 'pipe'), join(dir, 'link'));
+    write(dir, 'new.txt', 'one\ntwo\n');
+    const s = await Promise.race([
+      readStatus(await repoOf(dir)),
+      new Promise<undefined>((resolve) => setTimeout(resolve, 3000)),
+    ]);
+    expect(s?.files.find((f) => f.path === 'new.txt')).toMatchObject({ added: 2 });
+    expect(s?.files.find((f) => f.path === 'link')?.added).toBeUndefined();
+  });
+
   test('status never takes the index lock', async () => {
     const dir = await repo();
     write(dir, 'f.txt', '1\n');
@@ -241,6 +256,28 @@ describe('diff', () => {
     expect(d.files.find((f) => f.path === 'small.txt')?.patch).toBe('@@ -0,0 +1 @@\n+s\n');
   });
 
+  test('a diff too large to send at all: its files, with renames, and only the one asked for', async () => {
+    const dir = await repo();
+    write(dir, 'old.txt', 'a\nb\nc\nd\ne\n');
+    write(dir, 'big.txt', '');
+    await commitAll(dir, 'one');
+    const one = (await gitText(dir, ['rev-parse', 'HEAD'])).trim();
+    rmSync(join(dir, 'old.txt'));
+    write(dir, 'new.txt', 'a\nb\nc\nd\nE\n');
+    // Over the 16 MB git may print for one diff.
+    write(dir, 'big.txt', 'x\n'.repeat(6_000_000));
+    await commitAll(dir, 'two');
+    const r = await repoOf(dir);
+    const all = await diffRevs(r, one, 'HEAD');
+    expect(all.truncated).toBe(true);
+    expect(all.files).toEqual([
+      { path: 'big.txt', kind: 'modified', tooLarge: true, added: 6_000_000, removed: 0 },
+      { path: 'new.txt', from: 'old.txt', kind: 'renamed', tooLarge: true, added: 1, removed: 1 },
+    ]);
+    const big = await diffRevs(r, one, 'HEAD', 'big.txt');
+    expect(big.files.map((f) => f.path)).toEqual(['big.txt']);
+  });
+
   test('unquote', () => {
     expect(unquote('plain')).toBe('plain');
     expect(unquote('"a\\tb"')).toBe('a\tb');
@@ -310,6 +347,50 @@ describe('checkpoints', () => {
     write(dir, 'two.txt', '2\n2\n');
     expect(await cp.end()).toEqual({ files: 1, added: 2, removed: 0, checkpoint: 'u_two' });
     expect((await cp.diff('u_two')).files.map((f) => f.path)).toEqual(['two.txt']);
+  });
+
+  test('a message taken in the middle of a turn: its own turn starts where that one ends', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    const cp = new Checkpoints(dir, 'chat6');
+    await cp.start('u_one');
+    write(dir, 'one.txt', '1\n');
+    await cp.follow('u_two');
+    expect(await cp.end()).toMatchObject({ files: 1, checkpoint: 'u_one' });
+    write(dir, 'two.txt', '2\n2\n');
+    expect(await cp.end()).toEqual({ files: 1, added: 2, removed: 0, checkpoint: 'u_two' });
+    expect((await cp.diff('u_two')).files.map((f) => f.path)).toEqual(['two.txt']);
+
+    // Taken just after the turn it was sent in had ended: from that end too.
+    await cp.start('u_three');
+    write(dir, 'three.txt', '3\n');
+    expect(await cp.end()).toMatchObject({ checkpoint: 'u_three' });
+    await cp.follow('u_four');
+    write(dir, 'four.txt', '4\n');
+    expect(await cp.end()).toEqual({ files: 1, added: 1, removed: 0, checkpoint: 'u_four' });
+
+    // A start that was not used (the message was taken back) leaves no turn behind.
+    await cp.start('u_five');
+    await cp.cancel('u_five');
+    write(dir, 'five.txt', '5\n');
+    expect(await cp.end()).toBeUndefined();
+  });
+
+  test('big untracked files stay out of snapshots', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    write(dir, 'small.txt', 's\n');
+    write(dir, 'data/huge.bin', new Uint8Array(21 * 1024 * 1024));
+    const snap = await snapshot(await repoOf(dir), 15_000);
+    expect((await gitText(dir, ['ls-tree', '-r', '--name-only', snap])).trim().split('\n')).toEqual([
+      'a.txt',
+      'small.txt',
+    ]);
+    // Nothing of it reached the object store either.
+    const blob = (await gitText(dir, ['hash-object', 'data/huge.bin'])).trim();
+    expect((await git(dir, ['cat-file', '-e', blob], { okCodes: [1, 128] })).code).not.toBe(0);
   });
 
   test('a turn that changed nothing has no changes', async () => {
@@ -397,6 +478,46 @@ describe('actions', () => {
     expect(s.files).toEqual([expect.objectContaining({ path: 'b.txt', staged: true })]);
   });
 
+  test('commit everything after a merge whose conflict was resolved', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', 'base\n');
+    await commitAll(dir);
+    await gitText(dir, ['checkout', '-q', '-b', 'other']);
+    write(dir, 'a.txt', 'theirs\n');
+    await commitAll(dir, 'theirs');
+    await gitText(dir, ['checkout', '-q', 'main']);
+    write(dir, 'a.txt', 'ours\n');
+    await commitAll(dir, 'ours');
+    await git(dir, ['merge', '-q', 'other'], { okCodes: [1] });
+    write(dir, 'a.txt', 'both\n');
+    await commit(await repoOf(dir), 'Merge other');
+    // A merge commit: two parents.
+    expect(
+      (await gitText(dir, ['log', '-1', '--format=%s|%p'])).trim().split('|')[1]?.split(' '),
+    ).toHaveLength(2);
+    expect((await readStatus(await repoOf(dir))).files).toEqual([]);
+  });
+
+  test('a hook that says no: its own words, and the index as it was', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    write(dir, 'b.txt', '1\n');
+    await commitAll(dir);
+    write(dir, 'a.txt', '2\n');
+    write(dir, 'b.txt', '2\n');
+    await gitText(dir, ['add', 'b.txt']);
+    write(dir, 'new.txt', 'n\n');
+    const before = await gitText(dir, ['status', '--porcelain']);
+    write(dir, '.git/hooks/pre-commit', '#!/bin/sh\necho "checking"\necho "lint failed: a.txt"\nexit 1\n');
+    chmodSync(join(dir, '.git/hooks/pre-commit'), 0o755);
+    const err = await failure(commit(await repoOf(dir), 'Change'));
+    expect(err.message).toBe('lint failed: a.txt');
+    expect(await gitText(dir, ['status', '--porcelain'])).toBe(before);
+    // And with some files only.
+    await failure(commit(await repoOf(dir), 'Change', ['a.txt', 'new.txt']));
+    expect(await gitText(dir, ['status', '--porcelain'])).toBe(before);
+  });
+
   test('nothing to commit, and no message, are said plainly', async () => {
     const dir = await repo();
     write(dir, 'a.txt', '1\n');
@@ -432,6 +553,46 @@ describe('actions', () => {
     write(dir, 'a.txt', '3\n');
     await commitAll(dir);
     expect((await failure(push(await repoOf(dir)))).message).toMatch(/pull them first/);
+  });
+
+  test('a push the remote turns down (a hook, a protected branch) is not a reason to pull', async () => {
+    const remote = mkdtempSync(join(tmpdir(), 'wandr-remote-'));
+    made.push(remote);
+    await gitText(remote, ['init', '-q', '--bare', '-b', 'main']);
+    write(remote, 'hooks/pre-receive', '#!/bin/sh\necho "main is protected" >&2\nexit 1\n');
+    chmodSync(join(remote, 'hooks/pre-receive'), 0o755);
+    const dir = await repo();
+    await gitText(dir, ['remote', 'add', 'origin', remote]);
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    const err = await failure(push(await repoOf(dir)));
+    expect(err.message).toBe(
+      'The remote turned the push down (pre-receive hook declined): main is protected',
+    );
+  });
+
+  test('gh failing without a word says which command failed', async () => {
+    const dir = await repo();
+    const bin = mkdtempSync(join(tmpdir(), 'wandr-bin-'));
+    made.push(bin);
+    write(bin, 'gh', '#!/bin/sh\nexit 1\n');
+    chmodSync(join(bin, 'gh'), 0o755);
+    const path = process.env['PATH'];
+    process.env['PATH'] = `${bin}:${path ?? ''}`;
+    try {
+      expect((await failure(currentPr(await repoOf(dir)))).message).toBe('gh pr failed');
+    } finally {
+      process.env['PATH'] = path;
+    }
+  });
+
+  test("activity on a pull request leaves out the signed-in user's own (the agent's) comments", () => {
+    const raw = {
+      comments: [{ author: { login: 'me' } }, { author: { login: 'reviewer' } }, { body: 'no author' }],
+      reviews: [{ author: { login: 'me' } }, { author: { login: 'reviewer' } }],
+    };
+    expect(activityOf(raw, 'me')).toBe(3);
+    expect(activityOf(raw, undefined)).toBe(5);
   });
 
   test('push needs a branch and a remote', async () => {
@@ -529,6 +690,23 @@ describe('worktrees', () => {
     expect(await gitText(dir, ['worktree', 'list'])).not.toContain(gone.worktree.path);
   });
 
+  test('from a folder reached through a symlink; a subfolder not in the checkout gives its top level', async () => {
+    const dir = await repo();
+    write(dir, 'src/a.txt', '1\n');
+    await commitAll(dir);
+    write(dir, 'scratch/x.txt', 'not committed\n');
+    const links = mkdtempSync(join(tmpdir(), 'wandr-link-'));
+    made.push(links);
+    const link = join(links, 'code');
+    symlinkSync(dir, link);
+    const root = stateDir();
+    const one = await createWorktree(root, join(link, 'src'), 'linked');
+    expect(one.cwd).toBe(join(one.worktree.path, 'src'));
+    expect(await Bun.file(join(one.cwd, 'a.txt')).text()).toBe('1\n');
+    const two = await createWorktree(root, join(link, 'scratch'), 'scratch');
+    expect(two.cwd).toBe(two.worktree.path);
+  });
+
   test('needs a repository with a commit', async () => {
     const plain = mkdtempSync(join(tmpdir(), 'wandr-nogit-'));
     made.push(plain);
@@ -556,6 +734,15 @@ describe('run', () => {
     const err = await failure(git(dir, ['show', 'HEAD:big.txt'], { maxBytes: 1000 }));
     expect(err.message).toContain('output too large');
     expect((await git(dir, ['show', 'HEAD:big.txt'])).stdout.byteLength).toBe(10_000);
+  });
+  test('a folder that is not there is said so (not "git is not installed")', async () => {
+    const gone = join(tmpdir(), 'wandr-no-such-folder');
+    expect((await failure(git(gone, ['status']))).message).toBe(`${gone} does not exist`);
+  });
+  test('with nothing on stderr, the last line on stdout says why', async () => {
+    const dir = await repo();
+    const err = await failure(git(dir, ['-c', 'alias.bad=!echo working; echo it broke; exit 3', 'bad']));
+    expect(err.message).toBe('it broke');
   });
   test("git's own message, without its prefix", async () => {
     const dir = await repo();
@@ -590,13 +777,17 @@ describe('parsers', () => {
     const z = ['3\t1\ta.txt', '0\t0\t', 'old.txt', 'new.txt', '-\t-\tpic.png', ''].join('\0');
     const m = parseNumstat(z);
     expect(m.get('a.txt')).toEqual({ added: 3, removed: 1 });
-    expect(m.get('new.txt')).toEqual({ added: 0, removed: 0 });
+    expect(m.get('new.txt')).toEqual({ added: 0, removed: 0, from: 'old.txt' });
     expect(m.get('pic.png')).toEqual({ binary: true });
+  });
+  test('numstat paths with tabs keep their counts', () => {
+    const m = parseNumstat(['2\t1\ta\tb.txt', ''].join('\0'));
+    expect(m.get('a\tb.txt')).toEqual({ added: 2, removed: 1 });
   });
   test('safeRev refuses options and odd characters', () => {
     expect(safeRev('HEAD')).toBe('HEAD');
     expect(safeRev('refs/wandr/checkpoints/a/1/start')).toBe('refs/wandr/checkpoints/a/1/start');
-    for (const bad of ['-x', '--output=/tmp/x', 'a b', 'a:b', 'HEAD~1', ''])
+    for (const bad of ['-x', '--output=/tmp/x', 'a b', 'a:b', 'HEAD~1', 'HEAD^{tree}', ''])
       expect(() => safeRev(bad)).toThrow();
   });
 });

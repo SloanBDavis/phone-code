@@ -5,7 +5,7 @@ in brackets carry state worth asserting on.
 
 Demo mode (`/?demo=1`) gives deterministic fixtures: sessions `demo-auth` (pending
 permission), `demo-billing` (running Codex), `demo-chart` (pending question),
-`demo-shell` (terminal), `demo-vite` (finished turn with sub-agent, todos, table, code),
+`demo-shell` (terminal), `demo-vite` (finished turn with sub-agent, todos, table, code, and a dev server on :5173 to preview),
 `demo-dev` (exited terminal), `demo-gemini` (finished turn of an ACP-backed agent, Gemini CLI),
 `demo-notes`, `demo-design` (images in a bubble, a tool card and a message), `demo-ci` (archived).
 The demo host also has Antigravity not installed, slash commands, and All-chats results from four harnesses. `?demo=1&demoItems=2000` adds `demo-long`.
@@ -81,8 +81,10 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `http-note`, `http-note-dismiss`                                                                               | plain-http note, shown once                                                                                |
 | `composer-harness`, `harness-menu`, `harness-<id>`                                                             | harness chip [`data-harness`], its menu, an entry (`terminal` included; unavailable ones have class `dim`) |
 | `setup-dialog`, `setup-dialog-confirm`                                                                         | how to set up an unavailable harness (copy the command)                                                    |
-| `composer-folder`                                                                                              | folder chip (new chats only)                                                                               |
+| `composer-folder` [`data-machine`]                                                                             | folder chip (new chats only); `data-machine`: the linked computer they start on, empty for this one        |
 | `folder-sheet`, `folder-picker`, `folder-close`, `folder-recent`, `folder-up`, `folder-entry`, `folder-choose` | folder picker                                                                                              |
+| `folder-machines`, `folder-machine` [`data-machine`, `aria-pressed`]                                           | folder picker: which computer (with computers linked); `data-machine` empty for this one                   |
+| `composer-pickers` [`data-repo`]                                                                               | the new chat bar: `yes`/`no` once it is known whether the folder is in a repository                        |
 | `composer-slash`, `slash-palette`, `slash-group` [`data-source`], `slash-item` [`data-command`]                | slash commands                                                                                             |
 
 ## This computer
@@ -116,12 +118,22 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `composer-worktree` [`aria-pressed`], `chat-branch`                                                                                     | new chat bar: a worktree of its own (in a repository); the chat's branch in its title |
 | `pr-watch` [`data-mode`], `pr-watch-notify`, `pr-watch-agent`, `pr-watch-off`                                                           | when the pull request needs attention: tell me, tell the agent, off                   |
 | `session-machine`, `chat-machine`                                                                                                       | the linked computer a chat runs on: in its sidebar row, in its title                  |
-| `composer-machine` [`data-machine`], `machine-menu`, `machine-here`, `machine-<id>`                                                     | new chat bar: the computer it starts on                                               |
 | `settings-machines`, `machine-row` [`data-machine`], `machine-status`, `machine-unlink`, `machine-link`, `link-dialog`, `unlink-dialog` | Settings: linked computers                                                            |
 | `commit-box`, `commit-message`, `commit-draft`, `commit-submit`, `commit-error`                                                         | commit: message, "Write it for me", Commit                                            |
 | `branch-actions`, `git-push`, `push-error`                                                                                              | push the branch                                                                       |
 | `git-pr` [`data-checks`], `pr-unavailable`                                                                                              | the branch's pull request; why there can be none                                      |
 | `pr-open-form`, `pr-form`, `pr-title`, `pr-body`, `pr-draft`, `pr-submit`, `pr-error`                                                   | open a pull request                                                                   |
+
+## Previews
+
+| id                                                                                                     | element                                                                          |
+| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `preview-strip`, `preview-chip` [`data-port`]                                                          | a chat's or terminal's servers; each chip opens one                              |
+| `menu-preview-port`, `preview-port-dialog`, `preview-port-dialog-input`, `preview-port-dialog-confirm` | chat and terminal menu: preview a port typed by number                           |
+| `preview-layer` [`data-port`], `preview-frame`, `preview-address`                                      | the full-screen preview, the app's frame, where it is (`localhost:<port><path>`) |
+| `preview-close`, `preview-reload`, `preview-more`, `preview-menu`                                      | close, reload (with a new ticket), the menu                                      |
+| `preview-open-browser`, `preview-copy`, `preview-error`                                                | open in the browser, copy the localhost address; why it did not open             |
+| `preview-outside`, `preview-outside-open`                                                              | a preview on another site than the app: it opens in the browser                  |
 
 ## Chat
 

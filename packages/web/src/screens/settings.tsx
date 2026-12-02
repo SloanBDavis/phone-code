@@ -244,10 +244,21 @@ async function linkMachine(): Promise<void> {
   try {
     const m = await client.rpc({ t: 'machines.link', url: url.trim() });
     toast(`Linked ${m.name}`, 'check');
-    await refreshHost();
+    await refreshUntilOnline(m.id);
   } catch (e) {
     toast(e instanceof Error ? e.message : 'Could not link it', 'warn');
   }
+}
+
+/**
+ * A computer just linked connects a moment after the link answers: look again
+ * until it has (a few seconds at most), so its row does not stay "Not connected".
+ */
+async function refreshUntilOnline(id: string, tries = 10): Promise<void> {
+  await refreshHost();
+  if (tries <= 0 || host.peek()?.machines?.find((m) => m.id === id)?.online !== false) return;
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await refreshUntilOnline(id, tries - 1);
 }
 
 /** Forgets a linked computer, after asking. */
@@ -261,8 +272,11 @@ async function unlinkMachine(id: string, name: string): Promise<void> {
   });
   if (!ok) return;
   try {
-    await client.rpc({ t: 'machines.unlink', machine: id });
+    const r = await client.rpc({ t: 'machines.unlink', machine: id });
     await refreshHost();
+    // It was offline: forgotten here, but still signed in there until revoked there.
+    if (r.warning !== undefined)
+      await alertDialog({ title: `Still signed in on ${name}`, message: r.warning, confirm: 'OK' });
   } catch (e) {
     toast(e instanceof Error ? e.message : 'Could not unlink it', 'warn');
   }

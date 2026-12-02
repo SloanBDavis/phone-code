@@ -28,7 +28,10 @@ export async function deleteSession(s: SessionInfo): Promise<void> {
     message:
       s.kind === 'terminal'
         ? 'The shell and anything running in it will be stopped.'
-        : 'The agent process on your computer will be stopped.',
+        : s.worktree === undefined
+          ? 'The agent process on your computer will be stopped.'
+          : // Files git ignores (.env, local databases, build output) are not changes: they go.
+            'The agent process on your computer will be stopped. Its worktree is removed unless it has changes not committed, and files git ignores in it go with it. Its branch stays.',
     confirm: 'Delete',
     destructive: true,
     testid: 'delete-dialog',

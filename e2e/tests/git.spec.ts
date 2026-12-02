@@ -12,7 +12,7 @@ import type { Daemon } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { record } from '../lib/json.ts';
 import { call, list } from '../lib/protocol.ts';
-import { currentId, newChat, pickFolder, send } from '../lib/ui.ts';
+import { currentId, newChat, openSidebar, pickFolder, row, send } from '../lib/ui.ts';
 import { WsClient } from '../lib/ws.ts';
 
 /** `HOME/<name>` as a repository with one commit. */
@@ -133,6 +133,8 @@ test('the Changes view: a turn’s changes from its chip, everything not committ
   await expect(phone.testId('git-branch')).toContainText('vite-6');
   const files = phone.testId('git-file');
   await expect(files).toHaveCount(3);
+  // A screen reader hears the kind of change in words, not the badge's letter.
+  await expect(files.nth(1).locator('button').first()).toHaveAccessibleName(/^Modified: vite\.config\.ts/);
   // A file opens to its diff.
   await files.nth(1).locator('button').click();
   await expect(files.nth(1).getByTestId('diff-view')).toContainText('preprocessorOptions');
@@ -274,13 +276,25 @@ test('the new chat bar: Worktree in a repository gives the chat its own branch, 
   daemon,
   phone,
 }) => {
-  // Not offered outside a repository.
+  // Not offered outside a repository (once the bar knows: the chip is absent while it asks too).
+  const bar = phone.testId('composer-pickers');
   await newChat(phone, 'claude', { folder: daemon.folder('git-ui-plain') });
   await expect(phone.testId('composer-folder')).toContainText('git-ui-plain');
+  await expect(bar).toHaveAttribute('data-repo', 'no');
   await expect(phone.testId('composer-worktree')).toHaveCount(0);
 
-  await pickFolder(phone, repo(daemon, 'git-ui'));
+  const inRepo = repo(daemon, 'git-ui');
+  await pickFolder(phone, inRepo);
+  await expect(bar).toHaveAttribute('data-repo', 'yes');
   const chip = phone.testId('composer-worktree');
+  await expect(chip).toHaveAttribute('aria-pressed', 'false');
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  // Another folder: the choice does not carry over, there or back here.
+  await pickFolder(phone, daemon.folder('git-ui-plain'));
+  await expect(bar).toHaveAttribute('data-repo', 'no');
+  await pickFolder(phone, inRepo);
+  await expect(bar).toHaveAttribute('data-repo', 'yes');
   await expect(chip).toHaveAttribute('aria-pressed', 'false');
   await chip.click();
   await expect(chip).toHaveAttribute('aria-pressed', 'true');
@@ -291,4 +305,53 @@ test('the new chat bar: Worktree in a repository gives the chat its own branch, 
   const info = record((await call(ws, { t: 'session.rename', sessionId: id, title: 'Login' })) ?? {});
   expect(record(info['worktree'])['branch']).toBe('wandr/fix-the-login-page');
   ws.close();
+
+  // Deleting it says what happens to the worktree, ignored files and all.
+  await openSidebar(phone);
+  await row(phone, id).click({ button: 'right' });
+  await phone.testId('row-menu').getByTestId('menu-delete').click();
+  await expect(phone.testId('delete-dialog')).toContainText(
+    'Its worktree is removed unless it has changes not committed, and files git ignores in it go with it.',
+  );
+});
+
+test('a message the agent takes in the middle of a turn: its own turn says what it changed', async ({
+  daemon,
+}) => {
+  const chat = await openIn(daemon, repo(daemon, 'git-follow'));
+  await chat.send('long');
+  await expect.poll(() => chat.of('text').length).toBeGreaterThan(0);
+  // Claude takes it at once; it becomes the turn after this one.
+  await chat.send('edit file');
+  expect(await chat.turns(2)).toEqual(['completed', 'completed']);
+  await expect
+    .poll(() => record(chat.of('turn')[1]?.['changes'] ?? {}))
+    .toEqual({ files: 1, added: 5, removed: 0, checkpoint: expect.any(String) });
+  expect(chat.of('turn')[0]?.['changes']).toBeUndefined();
+});
+
+test('Stop while the snapshot before a turn is taken: the message stays queued, and nothing runs', async ({
+  daemon,
+}) => {
+  const folder = repo(daemon, 'git-slow');
+  const dir = join(daemon.userHome, folder);
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+  // A clean filter that takes its time stands in for a repository slow to snapshot.
+  writeFileSync(join(dir, '.gitattributes'), '*.slow filter=slow\n');
+  git('config', 'filter.slow.clean', 'sleep 2; cat');
+  writeFileSync(join(dir, 'x.slow'), 'one\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'slow');
+  // Changed since: every snapshot runs the filter on it.
+  writeFileSync(join(dir, 'x.slow'), 'two\n');
+  const chat = await openIn(daemon, folder);
+
+  const id = await chat.send('edit file');
+  chat.tell('chat.interrupt');
+  await chat.queued([id]);
+  // Past the snapshot: a turn would have started by now if one were going to.
+  await new Promise((r) => setTimeout(r, 3500));
+  await chat.queued([id]);
+  expect(chat.of('user')).toEqual([]);
+  expect(existsSync(join(dir, 'notes.md'))).toBe(false);
 });
