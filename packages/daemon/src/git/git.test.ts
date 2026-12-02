@@ -7,6 +7,7 @@ import { Checkpoints, snapshot } from './checkpoints.ts';
 import { cleanDraft, commitPrompt } from './drafts.ts';
 import { diffRevs, diffWorktree, unquote } from './diff.ts';
 import { findRepo, type Repo } from './repo.ts';
+import { createWorktree, removeWorktree, slugify } from './worktrees.ts';
 import { git, gitText, safeRev } from './run.ts';
 import { parseNumstat, parsePorcelainV2, readStatus } from './status.ts';
 
@@ -468,6 +469,75 @@ describe('actions', () => {
     expect(prompt).toContain('+2');
     expect(cleanDraft('```\nFix it\n\nBody\n```')).toBe('Fix it\n\nBody');
     expect(cleanDraft('  Fix it  ')).toBe('Fix it');
+  });
+});
+
+/** A throwaway state folder (where worktrees go). */
+function stateDir(): string {
+  const d = mkdtempSync(join(tmpdir(), 'wandr-state-'));
+  made.push(d);
+  return d;
+}
+
+describe('worktrees', () => {
+  test('slugify', () => {
+    expect(slugify('Fix the flaky auth test!')).toBe('fix-the-flaky-auth-test');
+    expect(slugify('  Café — déjà vu  ')).toBe('cafe-deja-vu');
+    expect(slugify('!!!')).toBe('chat');
+    expect(slugify('a'.repeat(80))).toHaveLength(40);
+  });
+
+  test("a chat's worktree: its own branch and checkout, the same subfolder, a free name", async () => {
+    const dir = await repo();
+    write(dir, 'src/a.txt', '1\n');
+    await commitAll(dir);
+    write(dir, 'src/a.txt', 'not committed\n');
+    const root = stateDir();
+    const one = await createWorktree(root, join(dir, 'src'), 'Fix the tests');
+    expect(one.worktree.branch).toBe('wandr/fix-the-tests');
+    expect(one.cwd).toBe(join(one.worktree.path, 'src'));
+    expect(one.worktree.path.startsWith(join(root, 'worktrees'))).toBe(true);
+    // From what is committed: the uncommitted edit stays in the original checkout.
+    expect(await Bun.file(join(one.cwd, 'a.txt')).text()).toBe('1\n');
+    expect((await gitText(one.cwd, ['branch', '--show-current'])).trim()).toBe('wandr/fix-the-tests');
+    const two = await createWorktree(root, dir, 'Fix the tests');
+    expect(two.worktree.branch).toBe('wandr/fix-the-tests-2');
+    // The original checkout is as it was.
+    expect((await gitText(dir, ['branch', '--show-current'])).trim()).toBe('main');
+  });
+
+  test('removed when clean; kept with uncommitted work; the branch always stays', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    const root = stateDir();
+    const clean = await createWorktree(root, dir, 'clean');
+    write(clean.cwd, 'a.txt', 'committed in the worktree\n');
+    await commitAll(clean.cwd, 'work');
+    expect(await removeWorktree(clean.worktree)).toBe('removed');
+    expect(await Bun.file(join(clean.worktree.path, 'a.txt')).exists()).toBe(false);
+    expect((await gitText(dir, ['log', '-1', '--format=%s', 'wandr/clean'])).trim()).toBe('work');
+
+    const dirty = await createWorktree(root, dir, 'dirty');
+    write(dirty.cwd, 'new.txt', 'not committed\n');
+    expect(await removeWorktree(dirty.worktree)).toBe('kept');
+    expect(await Bun.file(join(dirty.cwd, 'new.txt')).exists()).toBe(true);
+
+    const gone = await createWorktree(root, dir, 'gone');
+    rmSync(gone.worktree.path, { recursive: true });
+    expect(await removeWorktree(gone.worktree)).toBe('gone');
+    expect(await gitText(dir, ['worktree', 'list'])).not.toContain(gone.worktree.path);
+  });
+
+  test('needs a repository with a commit', async () => {
+    const plain = mkdtempSync(join(tmpdir(), 'wandr-nogit-'));
+    made.push(plain);
+    expect((await failure(createWorktree(stateDir(), plain, 'x'))).message).toBe(
+      'A worktree needs a folder in a git repository.',
+    );
+    expect((await failure(createWorktree(stateDir(), await repo(), 'x'))).message).toBe(
+      'A worktree needs a repository with at least one commit.',
+    );
   });
 });
 

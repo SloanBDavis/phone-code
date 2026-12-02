@@ -123,6 +123,11 @@ function createParams(v: unknown): CreateSessionParams {
   if (cwd !== undefined) out.cwd = cwd;
   const title = optStr(p, 'title', 200);
   if (title !== undefined) out.title = title;
+  if (p['worktree'] !== undefined) {
+    const w = obj(p['worktree'], 'worktree');
+    const name = optStr(w, 'name', 2000);
+    out.worktree = name === undefined ? {} : { name };
+  }
   const model = optStr(p, 'model', 200);
   if (model !== undefined) out.model = model;
   const effort = optStr(p, 'effort', 64);

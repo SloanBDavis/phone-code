@@ -58,6 +58,12 @@ export async function refreshHost(): Promise<void> {
   }
 }
 
+/**
+ * New chats get a git worktree of their own (CreateSessionParams.worktree).
+ * Only offered, and only sent, while the folder is in a repository.
+ */
+export const draftWorktree = signal(false);
+
 /** The harness picked in this new chat, before falling back to the last one used. */
 const picked = signal<Harness | null>(null);
 
@@ -194,6 +200,7 @@ export async function startChat(text: string, attachments: Attachment[] = []): P
         ...(d.model ? { model: d.model } : {}),
         ...(d.effort ? { effort: d.effort } : {}),
         permissionMode: d.mode,
+        ...(draftWorktree.peek() ? { worktree: { name: text.slice(0, 200) } } : {}),
       },
     });
     pickFolder(d.cwd, d.harness);

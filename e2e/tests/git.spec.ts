@@ -5,13 +5,15 @@
  * "edit file" writes notes.md in the chat's folder.
  */
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Chat } from '../lib/chat.ts';
 import type { Daemon } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { record } from '../lib/json.ts';
 import { call, list } from '../lib/protocol.ts';
+import { currentId, newChat, pickFolder, send } from '../lib/ui.ts';
+import { WsClient } from '../lib/ws.ts';
 
 /** `HOME/<name>` as a repository with one commit. */
 function repo(daemon: Daemon, name: string): string {
@@ -220,4 +222,69 @@ test('the Changes view: write the message, commit, push, open a pull request', a
   await phone.testId('menu-changes').click();
   await expect(phone.testId('git-pr')).toHaveAttribute('data-checks', 'failing');
   await expect(phone.testId('git-pr')).toContainText('Checks failed');
+});
+
+test('a chat in a worktree of its own: its own branch and checkout; deleting it keeps uncommitted work', async ({
+  daemon,
+}) => {
+  const folder = repo(daemon, 'git-worktree');
+  const original = join(daemon.userHome, folder);
+  const chat = await Chat.open(daemon, 'claude', folder, {
+    permissionMode: 'bypassPermissions',
+    worktree: { name: 'Edit the notes' },
+  });
+  const w = record(chat.info()['worktree']);
+  expect(w).toMatchObject({ branch: 'wandr/edit-the-notes', repo: original });
+  expect(chat.info()['cwd']).toBe(w['path']);
+
+  expect(await chat.turn('edit file')).toBe('completed');
+  // The agent's edit is in the worktree, not in the checkout it came from.
+  expect(existsSync(join(String(w['path']), 'notes.md'))).toBe(true);
+  expect(existsSync(join(original, 'notes.md'))).toBe(false);
+  const status = record(await call(chat.ws, { t: 'git.status', sessionId: chat.id }));
+  expect(status).toMatchObject({ branch: 'wandr/edit-the-notes', root: w['path'] });
+
+  // notes.md is not committed: the worktree stays, and the answer says where.
+  const res = record(await call(chat.ws, { t: 'session.delete', sessionId: chat.id }));
+  expect(res['worktreeKept']).toBe(w['path']);
+  expect(existsSync(String(w['path']))).toBe(true);
+
+  // A clean one goes with its chat; its branch stays.
+  const clean = await Chat.open(daemon, 'claude', folder, { worktree: { name: 'Nothing' } });
+  const cw = record(clean.info()['worktree']);
+  expect(await call(clean.ws, { t: 'session.delete', sessionId: clean.id })).toBeUndefined();
+  expect(existsSync(String(cw['path']))).toBe(false);
+  expect(
+    execFileSync('git', ['branch', '--list', 'wandr/nothing'], { cwd: original, encoding: 'utf8' }),
+  ).toContain('wandr/nothing');
+});
+
+test('a worktree needs a repository', async ({ daemon }) => {
+  const err = await Chat.open(daemon, 'claude', daemon.folder('plain'), { worktree: {} }).catch(
+    (e: unknown) => e,
+  );
+  expect(String(err)).toContain('A worktree needs a folder in a git repository.');
+});
+
+test('the new chat bar: Worktree in a repository gives the chat its own branch, named from the message', async ({
+  daemon,
+  phone,
+}) => {
+  // Not offered outside a repository.
+  await newChat(phone, 'claude', { folder: daemon.folder('git-ui-plain') });
+  await expect(phone.testId('composer-folder')).toContainText('git-ui-plain');
+  await expect(phone.testId('composer-worktree')).toHaveCount(0);
+
+  await pickFolder(phone, repo(daemon, 'git-ui'));
+  const chip = phone.testId('composer-worktree');
+  await expect(chip).toHaveAttribute('aria-pressed', 'false');
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await send(phone, 'Fix the login page');
+  await expect(phone.testId('chat-branch')).toHaveText('wandr/fix-the-login-page');
+  const id = await currentId(phone);
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const info = record((await call(ws, { t: 'session.rename', sessionId: id, title: 'Login' })) ?? {});
+  expect(record(info['worktree'])['branch']).toBe('wandr/fix-the-login-page');
+  ws.close();
 });

@@ -324,6 +324,8 @@ export interface SessionInfo {
    * same to its side chats.
    */
   parentId?: string;
+  /** The chat's own git worktree (CreateSessionParams.worktree); its folder is in it. */
+  worktree?: SessionWorktree;
   /**
    * Messages sent while the agent could not take one, oldest first. Each goes
    * out as soon as the agent can take it: for most agents when the turn before
@@ -728,6 +730,13 @@ export interface CreateSessionParams {
    * the first message. Ignores `agent`, `cwd` and `resumeId`.
    */
   forkOf?: string;
+  /**
+   * Agent only: the chat works in a git worktree of its own, on a new branch
+   * (`wandr/<name>`, from what `cwd`'s repository has checked out), so it does
+   * not touch that checkout. `name` (e.g. the first message) names the branch.
+   * Fails when `cwd` is not in a repository.
+   */
+  worktree?: { name?: string };
   /** Terminal only: initial size. */
   cols?: number;
   rows?: number;
@@ -735,9 +744,21 @@ export interface CreateSessionParams {
   command?: string;
 }
 
+/** A chat's own worktree. */
+export interface SessionWorktree {
+  /** Its branch, e.g. `wandr/fix-the-tests`. */
+  branch: string;
+  /** Where it is checked out. */
+  path: string;
+  /** The checkout it was made from (its top level). */
+  repo: string;
+}
+
 export interface FsListResult {
   path: string; // absolute, resolved
   parent?: string;
+  /** `path` is in a git repository (so a chat there can have a worktree). Absent from older daemons. */
+  repo?: boolean;
   entries: Array<{ name: string; dir: boolean; hidden: boolean }>;
 }
 
@@ -943,7 +964,8 @@ export interface HandoffResponse {
 export interface RpcResults {
   'session.create': SessionInfo;
   'session.rename': SessionInfo;
-  'session.delete': undefined;
+  /** `worktreeKept`: the chat's worktree had uncommitted changes, so it is still at this path. */
+  'session.delete': { worktreeKept?: string } | undefined;
   'fs.list': FsListResult;
   'git.status': GitStatus | null;
   'git.diff': GitDiff;

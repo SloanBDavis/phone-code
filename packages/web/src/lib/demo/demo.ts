@@ -1,4 +1,4 @@
-import { demoGitAct, demoGitDiff, demoGitStatus } from './git';
+import { demoGitAct, demoGitDiff, demoGitStatus, demoWorktree } from './git';
 import {
   DEFAULT_AGENT,
   PROTOCOL_VERSION,
@@ -595,6 +595,9 @@ export class DemoTransport implements Transport {
           updatedAt: Date.now(),
           status: 'idle',
           ...(parent ? { parentId: parent.id } : {}),
+          ...(p.worktree && demoGitStatus(cwd) !== null
+            ? { worktree: demoWorktree(cwd, p.worktree.name) }
+            : {}),
           ...(p.kind === 'agent'
             ? {
                 model: p.model ?? demoHost.agentCatalog?.find((a) => a.id === p.agent)?.models?.[0],
@@ -641,9 +644,11 @@ export class DemoTransport implements Transport {
         this.ok(msg.id);
         return;
       }
-      case 'fs.list':
-        this.ok(msg.id, fsList(msg.path));
+      case 'fs.list': {
+        const list = fsList(msg.path);
+        this.ok(msg.id, demoGitStatus(list.path) === null ? list : { ...list, repo: true });
         return;
+      }
       // The demo computer has Cursor; connecting only flips the flag.
       case 'cursor.connect':
       case 'cursor.disconnect':

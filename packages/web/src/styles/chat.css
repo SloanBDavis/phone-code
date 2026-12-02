@@ -2695,3 +2695,22 @@
 .git-pr.checks-failing .git-pr-sub {
   color: var(--danger);
 }
+
+/* A new chat with a worktree of its own. */
+.chip.worktree-chip.on {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.chip.worktree-chip.on > svg {
+  color: inherit;
+}
+
+.title-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

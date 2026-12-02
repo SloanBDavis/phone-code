@@ -64,5 +64,28 @@ export async function listDirectory(input: string | undefined): Promise<FsListRe
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   entries.sort((a, b) => (a.dir === b.dir ? collator.compare(a.name, b.name) : a.dir ? -1 : 1));
   const parent = dirname(path);
-  return { path, ...(parent === path ? {} : { parent }), entries };
+  return {
+    path,
+    ...(parent === path ? {} : { parent }),
+    ...((await inRepo(path)) ? { repo: true } : {}),
+    entries,
+  };
+}
+
+/** Is `path` in a git repository: a `.git` in it or a folder above (no git run needed). */
+async function inRepo(path: string): Promise<boolean> {
+  const dirs: string[] = [];
+  for (let dir = path; ; dir = dirname(dir)) {
+    dirs.push(dir);
+    if (dirname(dir) === dir) break;
+  }
+  const found = await Promise.all(
+    dirs.map((dir) =>
+      stat(join(dir, '.git')).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  );
+  return found.includes(true);
 }

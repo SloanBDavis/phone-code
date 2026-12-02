@@ -14,7 +14,7 @@ import { haptic } from '../../lib/util';
 import { GlassSurface } from '../../ui/glass';
 import { Icon } from '../../ui/icons';
 import { toast } from '../../ui/overlay';
-import { EffortChip, FolderChip, HarnessChip, ModeChip, ModelChip } from './pickers';
+import { EffortChip, FolderChip, HarnessChip, ModeChip, ModelChip, WorktreeChip } from './pickers';
 import { Queue } from './queue';
 
 export { MODES, modeInfo } from './pickers';
@@ -543,6 +543,7 @@ export function Composer({
           <EffortChip session={session} />
           <ModeChip session={session} />
           {isDraft && <FolderChip />}
+          {isDraft && <WorktreeChip />}
           {session && <ContextRing sessionId={session.id} />}
         </div>
       </GlassSurface>

@@ -299,10 +299,11 @@ export class Connection implements Subscriber {
         return;
       case 'session.delete':
         this.rpc(msg.id, async () => {
-          if (!(await manager.delete(msg.sessionId))) throw new RpcError('session not found');
+          const deleted = await manager.delete(msg.sessionId);
+          if (deleted === false) throw new RpcError('session not found');
           // Its side chats went with it.
           for (const id of this.subs) if (manager.get(id) === undefined) this.subs.delete(id);
-          return undefined;
+          return deleted.worktreeKept === undefined ? undefined : deleted;
         });
         return;
       case 'fs.list':

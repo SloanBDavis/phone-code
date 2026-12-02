@@ -314,7 +314,17 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
         {link
           ? (isCursorChat(s) ? CURSOR_STATUS_LABEL : STATUS_LABEL)[s.status]
           : awayLabel(conn.value.status)}{' '}
-        · {s.cwd === host.value?.home ? '~' : basename(s.cwd) || s.cwd}
+        ·{' '}
+        {s.worktree ? (
+          <span class="title-branch" data-testid="chat-branch">
+            <Icon name="branch" size={11} stroke={2.4} />
+            {s.worktree.branch}
+          </span>
+        ) : s.cwd === host.value?.home ? (
+          '~'
+        ) : (
+          basename(s.cwd) || s.cwd
+        )}
       </span>
     </GlassButton>
   );

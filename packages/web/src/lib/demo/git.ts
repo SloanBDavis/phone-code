@@ -3,7 +3,15 @@
  * tolerating clock skew) and site the Vite 6 migration, both not committed
  * yet; other folders are not repositories.
  */
-import type { GitDiff, GitDiffFile, GitDiffScope, GitPr, GitPrInfo, GitStatus } from '@wandr/protocol';
+import type {
+  GitDiff,
+  GitDiffFile,
+  GitDiffScope,
+  GitPr,
+  GitPrInfo,
+  GitStatus,
+  SessionWorktree,
+} from '@wandr/protocol';
 
 const SESSION_PATCH = `@@ -12,9 +12,11 @@ export class SessionStore {
    }
@@ -216,4 +224,22 @@ export function demoGitAct(
     default:
       return 'unknown request';
   }
+}
+
+/** A demo chat's worktree (the daemon's git/worktrees.ts names them the same way). */
+export function demoWorktree(cwd: string, name: string | undefined): SessionWorktree {
+  const slug =
+    (name ?? '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40)
+      .replace(/-+$/, '') || 'chat';
+  const root = repoOf(cwd)?.root ?? cwd;
+  const home = root.replace(/\/code\/.*$/, '');
+  return {
+    branch: `wandr/${slug}`,
+    path: `${home}/.wandr/worktrees/${root.split('/').at(-1) ?? 'repo'}-3f9a1c2e/${slug}`,
+    repo: root,
+  };
 }
