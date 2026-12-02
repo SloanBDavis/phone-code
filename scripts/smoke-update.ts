@@ -6,7 +6,8 @@
  * Pretends a newer release is out (a local server answers like GitHub's
  * /releases/latest) and lets the binary update itself from the release
  * directory with install.sh; the binary must be replaced and still run.
- * Then the same on the beta channel (`wandr update --beta`), where the server
+ * First on the stable channel (`wandr update --stable`), then on the beta
+ * channel (`wandr update --beta`), where the server
  * answers like GitHub's release list with a newer beta.
  */
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -76,7 +77,8 @@ async function update(args: string[], want: string): Promise<void> {
 }
 
 try {
-  await update([], '999.0.0');
+  // Explicit: a beta binary (a beta release smoke-tests itself) starts on the beta channel.
+  await update(['--stable'], '999.0.0');
   await update(['--beta'], '999.1.0-beta.2');
 } finally {
   await server.stop(true);

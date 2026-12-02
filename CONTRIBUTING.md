@@ -70,7 +70,19 @@ CI runs all three on every push and pull request, plus a build and a smoke test 
 
 ## Releases
 
-Maintainers only.
+Maintainers only. There are two lanes: stable releases from `main` and tags, and beta releases from the `beta` branch.
+
+### Beta
+
+Every push to `beta` that changes something shipped (not only docs or tests) is a beta release: the [release workflow](.github/workflows/release.yml) builds, signs, smoke-tests and publishes `vX.Y.Z-beta.N` as a GitHub pre-release, numbering the betas of each version by itself. `X.Y.Z` is `packages/daemon/package.json` on `beta`, the next stable version, and it must be newer than the latest stable release (the workflow says so if it is not), or no one would be offered the beta. `scripts/stamp-version.ts` writes the full beta version into the build, so the binaries and the Mac app report it; it is never committed. Copies on the beta channel ([Beta versions](docs/guide.md#beta-versions)) get it the next time they check; stable copies never see it. Betas are not published to npm.
+
+The usual flow:
+
+1. Work on a branch; merge into `beta` (with the pre-push hook's tests passing) to ship it as a beta.
+2. When `beta` is ready, merge it into `main` and release stable as below.
+3. Bump `packages/daemon/package.json` on `beta` to the next version (and `MARKETING_VERSION` in `apple/project.yml`), so the next betas sort above the stable release.
+
+### Stable
 
 1. Bump `version` in `packages/daemon/package.json` and commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.

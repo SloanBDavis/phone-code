@@ -101,6 +101,7 @@ Not sure which applies, or something is not working? Run `wandr setup`. It check
 
 - **The Mac app** tells you when a new version is out, or choose **Wandr > Check for Updates…**. It downloads it and reopens. On a Mac with the app, the `wandr` command is the app's own, so it updates too.
 - **The command on its own** (Linux, or a Mac without the app): `wandr update`. When a newer version is out, `wandr` also offers it when it starts.
+- **Beta versions** get new features first: turn on **Beta versions** in the Mac app's Settings, or run `wandr update --beta`. See [Beta versions](docs/guide.md#beta-versions).
 
 wandr was called phone-code before 0.6.0. Updating from phone-code moves everything over by itself; see [Updating from phone-code](docs/guide.md#updating-from-phone-code).
 
