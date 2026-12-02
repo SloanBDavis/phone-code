@@ -538,6 +538,18 @@ export function buildDemo(now = Date.now()): DemoSession[] {
       output:
         '\x1b[36mvite v6.0.3 \x1b[32mbuilding for production...\x1b[0m\n\x1b[32m✓\x1b[0m 412 modules transformed.\n\x1b[2mdist/\x1b[22m\x1b[32mindex.html                 \x1b[0m\x1b[1m\x1b[2m  0.62 kB\x1b[22m\n\x1b[2mdist/\x1b[22m\x1b[35massets/index-4f1c2a.css     \x1b[0m\x1b[1m\x1b[2m 18.40 kB\x1b[22m\n\x1b[2mdist/\x1b[22m\x1b[36massets/index-b81d9e.js      \x1b[0m\x1b[1m\x1b[2m142.07 kB\x1b[22m\n\x1b[32m✓ built in 2.81s\x1b[0m',
     },
+    // The dev server it left running: the strip above the message box shows it, and its preview.
+    {
+      id: id('tool'),
+      ts: ago(186),
+      kind: 'tool',
+      name: 'Bash',
+      title: 'npm run dev',
+      status: 'running',
+      detail: { type: 'command', command: 'npm run dev', background: true },
+      output:
+        '\n  \x1b[32m\x1b[1mVITE\x1b[22m v6.0.3\x1b[39m  ready in 412 ms\n\n  ➜  Local:   http://localhost:5173/\n',
+    },
     {
       id: id('tool'),
       ts: ago(186),

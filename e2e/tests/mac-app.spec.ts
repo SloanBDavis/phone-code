@@ -283,12 +283,13 @@ test('Settings: Beta versions switches the app to betas and offers the newest on
   const beta = phone.testId('update-beta');
   await expect(status).toHaveText('Up to date');
   await expect(beta).not.toBeChecked();
-  await expect(phone.testId('update-channel-note')).toContainText('Turn on to get new features first');
+  await expect(phone.testId('update-channel-note')).toHaveText(
+    'New features early. Betas can have rough edges.',
+  );
   await beta.check();
   await expect(status).toHaveText('0.6.0-beta.2 is available');
   await expect(beta).toBeChecked();
   await expect(phone.testId('update-action')).toHaveText('Update and restart');
-  await expect(phone.testId('update-channel-note')).toContainText('Betas can have rough edges');
   await beta.uncheck();
   await expect(status).toHaveText('Up to date');
   await expect(beta).not.toBeChecked();

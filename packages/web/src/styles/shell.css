@@ -493,14 +493,9 @@ mark {
   min-width: 72px;
 }
 
-/* New chats start on a linked computer: the chip says which, plainly; its name
-   gives way before the folder's. */
+/* New chats start on a linked computer: the laptop icon says so. */
 .folder-chip.elsewhere {
   color: var(--label);
-}
-
-.folder-chip-machine {
-  flex-shrink: 20;
 }
 
 .slash-chip.on {
@@ -1138,16 +1133,8 @@ html.mac-app .http-note {
   max-width: calc(100% - 224px);
 }
 
-/* A chat on a linked computer: which one. */
+/* A chat on a linked computer: which one, at the start of its subtitle. */
 .sb-machine {
-  flex: none;
-  max-width: 40%;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: var(--fill-2);
+  font-weight: 500;
   color: var(--label-2);
-  font: 500 11px/1.4 var(--font);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }

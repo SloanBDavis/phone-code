@@ -24,16 +24,20 @@ function shortPath(p: string, max = 38): string {
 export default function FolderSheet({
   start,
   machine: startMachine,
+  worktree: startWorktree,
   onPick,
   close,
 }: {
   start: string;
   /** The computer `start` is on: a linked one (MachineInfo id), or null for this one. */
   machine: string | null;
-  onPick: (path: string, machine: string | null) => void;
+  /** Whether new chats get a worktree of their own (draftWorktree). */
+  worktree: boolean;
+  onPick: (path: string, machine: string | null, worktree: boolean) => void;
   close: () => void;
 }): JSX.Element {
   const [machine, setMachine] = useState(startMachine);
+  const [worktree, setWorktree] = useState(startWorktree);
   const [path, setPath] = useState(start);
   const [res, setRes] = useState<FsListResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +60,8 @@ export default function FolderSheet({
   const recents = machine === null ? recentDirs().filter((r) => r !== shown) : [];
   const linked = host.value?.machines ?? [];
   const pick = (p: string): void => {
-    onPick(p, machine);
+    // A recent folder may not be a repository: only the one listed here is known to be.
+    onPick(p, machine, worktree && res?.repo === true && p === shown);
     close();
   };
   /** Another computer: its folder for new chats, its listing. */
@@ -181,6 +186,26 @@ export default function FolderSheet({
         </div>
       </div>
       <div class="folder-foot">
+        {res?.repo === true && (
+          <div class="list folder-worktree">
+            <label class="cell">
+              <span class="cell-icon">
+                <Icon name="branch" size={17} stroke={2} />
+              </span>
+              <span class="cell-main cell-title">Own worktree</span>
+              <input
+                type="checkbox"
+                class="switch"
+                checked={worktree}
+                data-testid="folder-worktree"
+                onChange={(e) => {
+                  haptic('light');
+                  setWorktree(e.currentTarget.checked);
+                }}
+              />
+            </label>
+          </div>
+        )}
         <button
           type="button"
           class="btn btn-primary btn-block"

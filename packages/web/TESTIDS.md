@@ -84,6 +84,7 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `composer-folder` [`data-machine`]                                                                             | folder chip (new chats only); `data-machine`: the linked computer they start on, empty for this one        |
 | `folder-sheet`, `folder-picker`, `folder-close`, `folder-recent`, `folder-up`, `folder-entry`, `folder-choose` | folder picker                                                                                              |
 | `folder-machines`, `folder-machine` [`data-machine`, `aria-pressed`]                                           | folder picker: which computer (with computers linked); `data-machine` empty for this one                   |
+| `folder-worktree`                                                                                              | folder picker: the "Own worktree" switch (only for a folder in a git repository)                           |
 | `composer-pickers` [`data-repo`]                                                                               | the new chat bar: `yes`/`no` once it is known whether the folder is in a repository                        |
 | `composer-slash`, `slash-palette`, `slash-group` [`data-source`], `slash-item` [`data-command`]                | slash commands                                                                                             |
 
@@ -107,33 +108,33 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 
 ## Changes (git)
 
-| id                                                                                                                                      | element                                                                               |
-| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `turn-changes`                                                                                                                          | under a turn that changed files: how many, opens them                                 |
-| `menu-changes`                                                                                                                          | the chat menu's Changes item                                                          |
-| `changes-sheet`, `changes-view` [`data-view`], `changes-close`                                                                          | the sheet (`turn` or `worktree`), its content, close                                  |
-| `changes-turn`, `changes-worktree`                                                                                                      | This turn / Not committed                                                             |
-| `git-branch`, `changes-summary`, `changes-empty`                                                                                        | branch, totals, nothing changed                                                       |
-| `git-file` [`data-path`]                                                                                                                | a changed file; its button opens its `diff-view`                                      |
-| `composer-worktree` [`aria-pressed`], `chat-branch`                                                                                     | new chat bar: a worktree of its own (in a repository); the chat's branch in its title |
-| `pr-watch` [`data-mode`], `pr-watch-notify`, `pr-watch-agent`, `pr-watch-off`                                                           | when the pull request needs attention: tell me, tell the agent, off                   |
-| `session-machine`, `chat-machine`                                                                                                       | the linked computer a chat runs on: in its sidebar row, in its title                  |
-| `settings-machines`, `machine-row` [`data-machine`], `machine-status`, `machine-unlink`, `machine-link`, `link-dialog`, `unlink-dialog` | Settings: linked computers                                                            |
-| `commit-box`, `commit-message`, `commit-draft`, `commit-submit`, `commit-error`                                                         | commit: message, "Write it for me", Commit                                            |
-| `branch-actions`, `git-push`, `push-error`                                                                                              | push the branch                                                                       |
-| `git-pr` [`data-checks`], `pr-unavailable`                                                                                              | the branch's pull request; why there can be none                                      |
-| `pr-open-form`, `pr-form`, `pr-title`, `pr-body`, `pr-draft`, `pr-submit`, `pr-error`                                                   | open a pull request                                                                   |
+| id                                                                                                                                      | element                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `turn-changes`                                                                                                                          | in the footer of a turn that changed files: how many, opens them                   |
+| `menu-changes`                                                                                                                          | the chat menu's Changes item (absent outside a repository)                         |
+| `changes-sheet`, `changes-view` [`data-view`], `changes-close`                                                                          | the sheet (`turn` or `worktree`), its content, close                               |
+| `changes-turn`, `changes-worktree`                                                                                                      | This turn / Not committed                                                          |
+| `git-branch`, `changes-summary`, `changes-empty`, `changes-no-repo`                                                                     | branch, totals, nothing changed, not a repository                                  |
+| `git-file` [`data-path`]                                                                                                                | a changed file; its button opens its `diff-view`                                   |
+| `chat-branch`                                                                                                                           | the chat's branch in its title (without `wandr/`)                                  |
+| `pr-watch` [`data-mode`], `pr-watch-menu`, `pr-watch-notify`, `pr-watch-agent`, `pr-watch-off`                                          | "When it needs you" in the PR's card, its menu: tell me, tell the agent, off       |
+| `session-machine`, `chat-machine`                                                                                                       | the linked computer a chat runs on: in its sidebar row's subtitle, in its title    |
+| `settings-machines`, `machine-row` [`data-machine`], `machine-status`, `machine-unlink`, `machine-link`, `link-dialog`, `unlink-dialog` | Settings: linked computers                                                         |
+| `commit-box`, `commit-message`, `commit-draft`, `commit-submit`, `commit-error`                                                         | commit: message, "Write it for me" (the pencil in its corner), Commit              |
+| `branch-actions`, `git-push`, `push-error`                                                                                              | the next step once all is committed: push the branch                               |
+| `git-pr` [`data-checks`], `pr-unavailable`                                                                                              | the branch's pull request; why there can be none                                   |
+| `pr-open-form`, `pr-sheet`, `pr-form`, `pr-title`, `pr-body`, `pr-draft`, `pr-as-draft`, `pr-submit`, `pr-error`, `pr-close`            | Create pull request, its sheet: title, description, "Write it for me", Draft, Open |
 
 ## Previews
 
-| id                                                                                                     | element                                                                          |
-| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| `preview-strip`, `preview-chip` [`data-port`]                                                          | a chat's or terminal's servers; each chip opens one                              |
-| `menu-preview-port`, `preview-port-dialog`, `preview-port-dialog-input`, `preview-port-dialog-confirm` | chat and terminal menu: preview a port typed by number                           |
-| `preview-layer` [`data-port`], `preview-frame`, `preview-address`                                      | the full-screen preview, the app's frame, where it is (`localhost:<port><path>`) |
-| `preview-close`, `preview-reload`, `preview-more`, `preview-menu`                                      | close, reload (with a new ticket), the menu                                      |
-| `preview-open-browser`, `preview-copy`, `preview-error`                                                | open in the browser, copy the localhost address; why it did not open             |
-| `preview-outside`, `preview-outside-open`                                                              | a preview on another site than the app: it opens in the browser                  |
+| id                                                                                                     | element                                                                                                    |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `preview-strip`, `preview-chip` [`data-port`]                                                          | a chat's or terminal's servers (in a chat, on the running strip while something runs); each chip opens one |
+| `menu-preview-port`, `preview-port-dialog`, `preview-port-dialog-input`, `preview-port-dialog-confirm` | chat and terminal menu: preview a port typed by number (while no chip shows)                               |
+| `preview-layer` [`data-port`], `preview-frame`, `preview-address`                                      | the full-screen preview, the app's frame, where it is (`localhost:<port><path>`)                           |
+| `preview-close`, `preview-reload`, `preview-more`, `preview-menu`                                      | close, reload (with a new ticket), the menu                                                                |
+| `preview-open-browser`, `preview-copy`, `preview-error`                                                | open in the browser, copy the localhost address; why it did not open                                       |
+| `preview-outside`, `preview-outside-open`                                                              | a preview on another site than the app: it opens in the browser                                            |
 
 ## Chat
 
@@ -144,6 +145,7 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `menu-side-chat`                                                                                           | starts a side chat beside this one                                                           |
 | `transcript`                                                                                               | transcript container                                                                         |
 | `chat-item-user`, `chat-item-text` [`data-streaming`], `chat-item-thinking`                                | messages                                                                                     |
+| `chat-item-wandr`                                                                                          | a message wandr wrote for the agent (UserItem.from): a quiet line that opens to its text     |
 | `chat-item-tool` [`data-tool`, `data-status`], `tool-group`, `diff-view`                                   | tool calls                                                                                   |
 | `chat-item-todo`, `todo-list`, `chat-item-task` [`data-status`]                                            | plan and sub-agent cards                                                                     |
 | `task-open`, `task-status`, `running-strip`, `running-chip`, `running-steps`, `watch-sheet`, `watch-close` | a sub-agent's card, the strip of what runs, and the sheet that shows one                     |

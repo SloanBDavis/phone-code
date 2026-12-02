@@ -5,7 +5,7 @@
  * "edit file" writes notes.md in the chat's folder.
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Chat } from '../lib/chat.ts';
 import type { Daemon } from '../lib/daemon.ts';
@@ -131,7 +131,9 @@ test('the Changes view: a turn’s changes from its chip, everything not committ
   const phone = await newPhone();
   await phone.page.goto('/?demo=1#/s/demo-vite');
   const chip = phone.testId('turn-changes');
-  await expect(chip).toContainText('Changed 3 files');
+  // In the turn's footer: how many files, how many lines (a zero count is left out).
+  await expect(phone.testId('chat-item-turn').last()).toContainText('3 files');
+  await expect(chip).toHaveAccessibleName('Changed 3 files: show them');
   await expect(chip).toContainText('+4');
   await chip.click();
   const view = phone.testId('changes-view');
@@ -158,13 +160,32 @@ test('the Changes view: a turn’s changes from its chip, everything not committ
   await expect(phone.testId('changes-summary')).toContainText('3 files');
 });
 
-test('the Changes view outside a repository says so', async ({ newPhone }) => {
-  const phone = await newPhone();
-  // The demo's notes chat is in a folder that is not a repository.
-  await phone.page.goto('/?demo=1#/s/demo-notes');
+test('outside a repository: no Changes in the menu; a folder that stopped being one says so', async ({
+  daemon,
+  phone,
+}) => {
+  // The daemon says whether a chat's folder is in a repository, without running git.
+  const plain = await openIn(daemon, daemon.folder('git-plain'));
+  await expect.poll(() => plain.info()['repo']).toBe(false);
+  await openChat(phone, plain.id);
+  await phone.testId('chat-title').click();
+  await expect(phone.testId('menu-rename')).toBeVisible();
+  await expect(phone.testId('menu-changes')).toHaveCount(0);
+  await phone.page.keyboard.press('Escape');
+
+  const folder = repo(daemon, 'git-gone');
+  const chat = await openIn(daemon, folder);
+  await expect.poll(() => chat.info()['repo']).toBe(true);
+  // The repository goes: the chat learns it when a turn ends; a sheet opened before says it plainly.
+  rmSync(join(daemon.userHome, folder, '.git'), { recursive: true, force: true });
+  await openChat(phone, chat.id);
   await phone.testId('chat-title').click();
   await phone.testId('menu-changes').click();
-  await expect(phone.testId('changes-view').getByRole('alert')).toHaveText('not in a git repository');
+  await expect(phone.testId('changes-no-repo')).toHaveText("This folder isn't a git repository.");
+  await expect(phone.testId('changes-view').getByRole('alert')).toHaveCount(0);
+  await phone.testId('changes-close').click();
+  expect(await chat.turn('hello')).toBe('completed');
+  await expect.poll(() => chat.info()['repo']).toBe(false);
 });
 
 test('commit and push over the websocket; the agent drafts in a side chat no one sees', async ({
@@ -254,19 +275,32 @@ test('the Changes view: write the message, commit, push, open a pull request', a
   await phone.page.goto('/?demo=1#/s/demo-vite');
   await phone.testId('turn-changes').click();
   await phone.testId('changes-worktree').click();
+  // While files are not committed, Commit is the one step: no Push, no pull request.
+  await expect(phone.testId('commit-submit')).toHaveText('Commit 3 files');
+  await expect(phone.testId('git-push')).toHaveCount(0);
+  await expect(phone.testId('pr-open-form')).toHaveCount(0);
+  await expect(phone.testId('commit-draft')).toHaveAccessibleName('Write it for me');
   await phone.testId('commit-draft').click();
   await expect(phone.testId('commit-message')).toHaveValue(/^Move the site to Vite 6/);
   await phone.testId('commit-submit').click();
   await expect(phone.testId('changes-empty')).toBeVisible();
+  // Then the next step: push (the branch has no upstream yet), then open a pull request.
   await expect(phone.testId('git-push')).toHaveText(/Push vite-6/);
+  await expect(phone.testId('pr-open-form')).toHaveCount(0);
+  await phone.testId('git-push').click();
+  await expect(phone.testId('git-push')).toHaveCount(0);
   await phone.testId('pr-open-form').click();
-  await phone.testId('pr-draft').click();
-  await expect(phone.testId('pr-title')).toHaveValue('Move the site to Vite 6');
-  await phone.testId('pr-submit').click();
+  // Its own sheet: title, description, Draft, Open.
+  const form = phone.testId('pr-sheet');
+  await expect(form).toBeVisible();
+  await form.getByTestId('pr-draft').click();
+  await expect(form.getByTestId('pr-title')).toHaveValue('Move the site to Vite 6');
+  await expect(form.getByTestId('pr-as-draft')).not.toBeChecked();
+  await form.getByTestId('pr-submit').click();
+  await expect(form).toHaveCount(0);
   await expect(phone.testId('git-pr')).toContainText('#52');
   await expect(phone.testId('git-pr')).toContainText('Checks running');
-  // Opening the pull request pushed the branch.
-  await expect(phone.testId('git-push')).toHaveCount(0);
+  await expect(phone.testId('pr-open-form')).toHaveCount(0);
 
   // A branch whose pull request exists shows it, checks and all.
   await phone.testId('changes-close').click();
@@ -276,9 +310,22 @@ test('the Changes view: write the message, commit, push, open a pull request', a
   await expect(phone.testId('git-pr')).toHaveAttribute('data-checks', 'failing');
   await expect(phone.testId('git-pr')).toContainText('Checks failed');
   // What happens when it needs attention: told to the user, by default; or to the agent.
-  await expect(phone.testId('pr-watch')).toHaveAttribute('data-mode', 'notify');
+  const watch = phone.testId('pr-watch');
+  await expect(watch).toHaveAttribute('data-mode', 'notify');
+  await expect(watch).toContainText('Tell me');
+  await watch.click();
   await phone.testId('pr-watch-agent').click();
-  await expect(phone.testId('pr-watch')).toHaveAttribute('data-mode', 'agent');
+  await expect(watch).toHaveAttribute('data-mode', 'agent');
+  await expect(watch).toContainText('Tell the agent');
+  // The demo then shows what that looks like: one notice, and wandr's message as a quiet line.
+  await phone.testId('changes-close').click();
+  await expect(phone.testId('chat-item-notice').last()).toHaveText(
+    'Checks failed on pull request #418 · sent to the agent',
+  );
+  const note = phone.testId('chat-item-wandr');
+  await expect(note).toContainText('Sent to the agent: Checks failed on pull request #418');
+  await note.locator('button').click();
+  await expect(note.locator('code').first()).toHaveText('gh pr checks 418');
 });
 
 test('a chat in a worktree of its own: its own branch and checkout; deleting it keeps uncommitted work', async ({
@@ -323,34 +370,48 @@ test('a worktree needs a repository', async ({ daemon }) => {
   expect(String(err)).toContain('A worktree needs a folder in a git repository.');
 });
 
-test('the new chat bar: Worktree in a repository gives the chat its own branch, named from the message', async ({
+test('the folder sheet: Own worktree in a repository gives the chat its own branch, named from the message', async ({
   daemon,
   phone,
 }) => {
-  // Not offered outside a repository (once the bar knows: the chip is absent while it asks too).
+  // Not offered outside a repository.
   const bar = phone.testId('composer-pickers');
+  const empty = phone.testId('new-chat-empty');
   await newChat(phone, 'claude', { folder: daemon.folder('git-ui-plain') });
   await expect(phone.testId('composer-folder')).toContainText('git-ui-plain');
   await expect(bar).toHaveAttribute('data-repo', 'no');
-  await expect(phone.testId('composer-worktree')).toHaveCount(0);
+  await phone.testId('composer-folder').click();
+  const picker = phone.testId('folder-picker');
+  await expect(picker.getByTestId('folder-up')).toBeVisible();
+  await expect(picker.getByTestId('folder-worktree')).toHaveCount(0);
+  await phone.testId('folder-close').click();
+  await expect(picker).toBeHidden();
 
   const inRepo = repo(daemon, 'git-ui');
-  await pickFolder(phone, inRepo);
+  await pickFolder(phone, inRepo, { worktree: true });
   await expect(bar).toHaveAttribute('data-repo', 'yes');
-  const chip = phone.testId('composer-worktree');
-  await expect(chip).toHaveAttribute('aria-pressed', 'false');
-  await chip.click();
-  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(empty).toContainText(', in a new worktree');
   // Another folder: the choice does not carry over, there or back here.
   await pickFolder(phone, daemon.folder('git-ui-plain'));
   await expect(bar).toHaveAttribute('data-repo', 'no');
+  await expect(empty).not.toContainText('worktree');
   await pickFolder(phone, inRepo);
   await expect(bar).toHaveAttribute('data-repo', 'yes');
-  await expect(chip).toHaveAttribute('aria-pressed', 'false');
-  await chip.click();
-  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(empty).not.toContainText('worktree');
+  // Opened again on the same folder, the sheet shows the choice made.
+  await phone.testId('composer-folder').click();
+  const sw = picker.getByTestId('folder-worktree');
+  await expect(sw).not.toBeChecked();
+  await sw.check();
+  await picker.getByTestId('folder-choose').click();
+  await expect(empty).toContainText(', in a new worktree');
+  await phone.testId('composer-folder').click();
+  await expect(sw).toBeChecked();
+  await picker.getByTestId('folder-choose').click();
+  await expect(picker).toBeHidden();
   await send(phone, 'Fix the login page');
-  await expect(phone.testId('chat-branch')).toHaveText('wandr/fix-the-login-page');
+  // The title shows the branch without wandr's own prefix.
+  await expect(phone.testId('chat-branch')).toHaveText('fix-the-login-page');
   const id = await currentId(phone);
   const ws = await WsClient.connect(daemon, await daemon.pairToken());
   const info = record((await call(ws, { t: 'session.rename', sessionId: id, title: 'Login' })) ?? {});

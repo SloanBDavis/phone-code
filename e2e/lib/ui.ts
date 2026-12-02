@@ -98,8 +98,15 @@ export async function currentId(phone: Phone): Promise<string> {
   return (await screen.getAttribute('data-session-id')) ?? '';
 }
 
-/** In a new chat: choose `folder` (relative to HOME) with the folder picker. */
-export async function pickFolder(phone: Phone, folder: string): Promise<void> {
+/**
+ * In a new chat: choose `folder` (relative to HOME) with the folder picker, and with
+ * `worktree` set, turn "Own worktree" on or off there (it is shown only in a repository).
+ */
+export async function pickFolder(
+  phone: Phone,
+  folder: string,
+  opts: { worktree?: boolean } = {},
+): Promise<void> {
   await phone.testId('composer-folder').click();
   const picker = phone.testId('folder-picker');
   await expect(picker).toBeVisible();
@@ -119,6 +126,7 @@ export async function pickFolder(phone: Phone, folder: string): Promise<void> {
       .click();
     await expect(crumb).not.toHaveText(before);
   }
+  if (opts.worktree !== undefined) await picker.getByTestId('folder-worktree').setChecked(opts.worktree);
   await picker.getByTestId('folder-choose').click();
   await expect(picker).toBeHidden();
   const name = folder.split('/').findLast((p) => p !== '') ?? '~';

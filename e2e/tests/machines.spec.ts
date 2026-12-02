@@ -13,7 +13,16 @@ import { Daemon, REPO } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { record } from '../lib/json.ts';
 import { call, callFails, list, newChat as newChatOver } from '../lib/protocol.ts';
-import { closeSidebar, currentId, newChat, openComputer, send, waitTurn } from '../lib/ui.ts';
+import {
+  closeSidebar,
+  currentId,
+  newChat,
+  openComputer,
+  pickHarness,
+  send,
+  startNewChat,
+  waitTurn,
+} from '../lib/ui.ts';
 import { tokenWorks, WsClient } from '../lib/ws.ts';
 
 const ACP = join(REPO, 'e2e/fakes/fake-acp.mjs');
@@ -120,7 +129,8 @@ test('in the app: link a computer from Settings, its chats in the sidebar, a cha
   // Its chat, in the sidebar, with the computer's name.
   const row = phone.page.locator(`[data-testid="session-row"][data-session-id$="~${there.id}"]`);
   await expect(row).toHaveCount(1);
-  await expect(row.getByTestId('session-machine')).toHaveText(/.+/);
+  // The computer's name starts its subtitle.
+  await expect(row.locator('.sb-sub').getByTestId('session-machine')).toHaveText(/.+/);
 
   // A new chat there: pick the computer in the folder sheet (its home folder), send.
   await newChat(phone, 'claude', {});
@@ -135,6 +145,22 @@ test('in the app: link a computer from Settings, its chats in the sidebar, a cha
   const id = await currentId(phone);
   expect(id).toContain('~');
   await waitTurn(phone, 1);
+  // Its computer says whether its folder is a repository (it is not): no Changes, and no
+  // previews, which are of this computer's servers.
+  await phone.testId('chat-title').click();
+  await expect(phone.testId('menu-rename')).toBeVisible();
+  await expect(phone.testId('menu-changes')).toHaveCount(0);
+  await expect(phone.testId('menu-preview-port')).toHaveCount(0);
+  await phone.page.keyboard.press('Escape');
+
+  // A terminal there offers no previews either.
+  await startNewChat(phone);
+  await expect(phone.testId('composer-folder')).toHaveAttribute('data-machine', /.+/);
+  await pickHarness(phone, 'terminal');
+  await expect(phone.testId('screen-terminal')).toBeVisible();
+  await phone.testId('term-title').click();
+  await expect(phone.page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
+  await expect(phone.testId('menu-preview-port')).toHaveCount(0);
 });
 
 /** `wandr mcp` for chat `chat` of `d`: wandr's tools for agents, spoken to as an agent would. */

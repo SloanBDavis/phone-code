@@ -283,7 +283,7 @@ test.describe('protocol and proxy', () => {
 async function openFromChip(phone: Phone, port: number): Promise<void> {
   const chip = phone.page.locator(`[data-testid="preview-chip"][data-port="${port}"]`);
   await expect(chip).toBeVisible({ timeout: 15_000 });
-  await expect(chip).toContainText(`localhost:${port}`);
+  await expect(chip).toHaveText(`Preview :${port}`);
   await chip.click();
   await expect(phone.testId('preview-layer')).toBeVisible();
 }
@@ -392,13 +392,22 @@ test('the demo previews the site chat’s dev server', async ({ newPhone }) => {
   await phone.page.goto('/?demo=1');
   await expect(phone.testId('screen-chat')).toHaveAttribute('data-draft', 'true');
   await openChat(phone, 'demo-vite');
+  // Its dev server runs in the background: its preview chip is on the running strip, not on a strip of its own.
+  await expect(phone.testId('running-strip').getByTestId('preview-chip')).toBeVisible();
+  await expect(phone.testId('preview-strip')).toHaveCount(0);
+  // With a chip showing, the menu does not offer to type a port.
+  await phone.testId('chat-title').click();
+  await expect(phone.testId('menu-changes')).toBeVisible();
+  await expect(phone.testId('menu-preview-port')).toHaveCount(0);
+  await phone.page.keyboard.press('Escape');
   await openFromChip(phone, 5173);
   const app = phone.page.frameLocator('[data-testid="preview-frame"]');
   await expect(app.locator('h1')).toContainText('invoices');
   await shot(phone, 'demo-preview');
   await phone.testId('preview-close').click();
 
-  // Another port: the demo says what it has.
+  // Another port, from a chat without a server: the demo says what it has.
+  await openChat(phone, 'demo-auth');
   await phone.testId('chat-title').click();
   await phone.testId('menu-preview-port').click();
   await phone.testId('preview-port-dialog-input').fill('3000');

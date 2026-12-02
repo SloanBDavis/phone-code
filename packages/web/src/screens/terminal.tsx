@@ -19,7 +19,7 @@ import { usePaneButtons, wide as wideScreen } from '../ui/drawer';
 import { GlassButton, GlassSurface } from '../ui/glass';
 import { Icon } from '../ui/icons';
 import { openMenu, toast } from '../ui/overlay';
-import { askPreviewPort, PreviewStrip } from './preview/strip';
+import { askPreviewPort, PreviewStrip, useServers } from './preview/strip';
 
 const DARK: ITheme = {
   background: '#0c0c0e',
@@ -146,6 +146,8 @@ export default function TerminalScreen({
   const exited = useSignal<number | null | undefined>(undefined);
   const ready = useSignal(false);
   const pane = usePaneButtons();
+  // Previews are of this computer's servers only: a terminal on a linked one has none.
+  const servers = useServers(s && !s.machine ? sessionId : undefined);
 
   useEffect(() => {
     const el = boxRef.current;
@@ -291,12 +293,17 @@ export default function TerminalScreen({
         items: [
           { label: 'Rename', icon: 'pencil', onSelect: () => void renameSession(s) },
           { label: 'Clear screen', icon: 'refresh', onSelect: () => termRef.current?.clear() },
-          {
-            label: 'Preview a port',
-            icon: 'globe',
-            onSelect: () => void askPreviewPort(),
-            testid: 'menu-preview-port',
-          },
+          // With a server chip showing, the chip is the way in.
+          ...(s.machine || servers.length > 0
+            ? []
+            : [
+                {
+                  label: 'Preview a port',
+                  icon: 'globe' as const,
+                  onSelect: () => void askPreviewPort(),
+                  testid: 'menu-preview-port',
+                },
+              ]),
           {
             label: 'Archive',
             icon: 'archive',
@@ -363,7 +370,7 @@ export default function TerminalScreen({
           </>
         }
       />
-      <PreviewStrip sessionId={sessionId} />
+      <PreviewStrip servers={servers} />
       <GlassSurface class="keybar" data-testid="term-keybar">
         <div class="keys-fixed">
           <Key label="esc" data={'\x1b'} testid="key-esc" aria="Escape" onKey={sendKey} />

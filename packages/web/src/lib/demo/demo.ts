@@ -67,6 +67,12 @@ const REPLIES = [
   },
 ];
 
+/** As the daemon: a chat says whether its folder is in a repository (the box has none). */
+function withRepo(info: SessionInfo): SessionInfo {
+  if (info.kind !== 'agent') return info;
+  return { ...info, repo: info.machine === undefined && demoGitStatus(info.cwd) !== null };
+}
+
 /** A whole host simulated in the browser: sessions, scripted agents, a fake shell. */
 export class DemoTransport implements Transport {
   readonly demo = true;
@@ -95,7 +101,12 @@ export class DemoTransport implements Transport {
     const long = Number(new URLSearchParams(location.search).get('demoItems') ?? 0);
     const all = long > 0 ? [...buildDemo(), longSession(Math.min(long, 20_000))] : buildDemo();
     for (const d of all) {
-      this.sims.set(d.info.id, { info: d.info, items: d.items, seq: d.items.length, subscribed: false });
+      this.sims.set(d.info.id, {
+        info: withRepo(d.info),
+        items: d.items,
+        seq: d.items.length,
+        subscribed: false,
+      });
       this.order.push(d.info.id);
     }
     events.status('connecting');
@@ -644,10 +655,11 @@ export class DemoTransport implements Transport {
               },
             ]
           : [];
-        this.sims.set(id, { info, items, seq: items.length, subscribed: false });
+        const sim = { info: withRepo(info), items, seq: items.length, subscribed: false };
+        this.sims.set(id, sim);
         this.order.unshift(id);
         this.pushSessions();
-        this.ok(msg.id, info);
+        this.ok(msg.id, sim.info);
         return;
       }
       case 'session.rename': {
@@ -875,10 +887,32 @@ export class DemoTransport implements Transport {
           this.fail(msg.id, 'session not found');
           return;
         }
-        const { prWatch: _old, ...rest } = sim.info;
+        const { prWatch: old, ...rest } = sim.info;
         sim.info = msg.mode === 'notify' ? rest : { ...rest, prWatch: msg.mode };
         this.pushSessions();
         this.ok(msg.id, sim.info);
+        // As the daemon on its next look at a pull request whose checks fail: one notice, and
+        // the message wandr writes for the agent.
+        const pr = demoGitAct(sim.info.cwd, { t: 'git.pr' });
+        if (msg.mode === 'agent' && old !== 'agent' && typeof pr !== 'string' && 'pr' in pr) {
+          const n = pr.pr?.number;
+          if (pr.pr?.checks !== 'failing' || n === undefined) return;
+          const text = `Checks failed on pull request #${n}`;
+          this.put(sim, {
+            id: this.nid('n'),
+            ts: Date.now(),
+            kind: 'notice',
+            level: 'warn',
+            text: `${text} · sent to the agent`,
+          });
+          this.put(sim, {
+            id: this.nid('u'),
+            ts: Date.now(),
+            kind: 'user',
+            from: 'wandr',
+            text: `${text}. Look at what failed (\`gh pr checks ${n}\`, \`gh run view --log-failed\`), fix it, commit and push.`,
+          });
+        }
         return;
       }
       case 'git.commit':

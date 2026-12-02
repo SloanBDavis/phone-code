@@ -117,9 +117,9 @@ export async function refreshHost(): Promise<void> {
 }
 
 /**
- * New chats get a git worktree of their own (CreateSessionParams.worktree).
- * Only offered, and only sent, while the folder is known to be in a repository
- * (draftRepo).
+ * New chats get a git worktree of their own (CreateSessionParams.worktree): the
+ * folder sheet's "Own worktree". Only offered, and only sent, while the folder is
+ * known to be in a repository (draftRepo).
  */
 export const draftWorktree = signal(false);
 
@@ -249,12 +249,22 @@ export function pickFolder(
   pushRecentDir(cwd);
 }
 
-/** The folder sheet's answer: new chats start on `machine`, in `cwd` there. */
-export function pickPlace(machine: string | null, cwd: string): void {
+/**
+ * The folder sheet's answer: new chats start on `machine`, in `cwd` there, in a
+ * worktree of their own when `worktree` (only offered in a repository).
+ */
+export function pickPlace(machine: string | null, cwd: string, worktree = false): void {
   batch(() => {
     pickFolder(cwd, draftHarness.peek(), machine);
     pickMachine(machine);
   });
+  // After the batch: a new place has just reset both (draftPlace above).
+  if (worktree) {
+    batch(() => {
+      draftRepo.value = true;
+      draftWorktree.value = true;
+    });
+  } else draftWorktree.value = false;
 }
 
 function termSize(): { cols: number; rows: number } {
