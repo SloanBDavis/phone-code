@@ -23,7 +23,7 @@ import {
   isChannel,
   isNewer,
   isPrerelease,
-  newestFor,
+  newest,
   parseVersion,
   type Channel,
 } from './version.ts';
@@ -36,41 +36,50 @@ const SCRIPT_URL = `https://raw.githubusercontent.com/${REPO}/main/install.sh`;
 const CHECK_EVERY_MS = 12 * 60 * 60_000;
 const CHECK_TIMEOUT_MS = 2500;
 
+/** What a look for the latest version found: a version, or why there is none. */
+type Latest = { version: string } | { failed: 'rate-limited' | 'unreachable' };
+
+/** GitHub answers 403 or 429 to a network that asked too often (60 times an hour without a token). */
+const failure = (status: number): Latest => ({
+  failed: status === 403 || status === 429 ? 'rate-limited' : 'unreachable',
+});
+
 /** The latest stable release's version, without the `v`. */
-async function latestStable(timeoutMs: number): Promise<string | undefined> {
+async function latestStable(timeoutMs: number): Promise<Latest> {
   try {
     const res = await fetch(process.env['WANDR_LATEST_URL'] || LATEST_URL, {
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
     const tag = /\/releases\/tag\/v?([^/?#]+)/.exec(res.headers.get('location') ?? '')?.[1];
-    return tag !== undefined && parseVersion(tag)?.pre.length === 0 ? tag : undefined;
+    return tag !== undefined && parseVersion(tag)?.pre.length === 0 ? { version: tag } : failure(res.status);
   } catch {
-    return undefined;
+    return { failed: 'unreachable' };
   }
 }
 
 /** The newest release, beta or stable, among the recent ones; without the `v`. */
-async function latestBeta(timeoutMs: number): Promise<string | undefined> {
+async function latestBeta(timeoutMs: number): Promise<Latest> {
   try {
     const res = await fetch(process.env['WANDR_RELEASES_URL'] || RELEASES_URL, {
       headers: { accept: 'application/vnd.github+json', 'user-agent': 'wandr-updater' },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return undefined;
+    if (!res.ok) return failure(res.status);
     const list: unknown = await res.json();
-    if (!Array.isArray(list)) return undefined;
+    if (!Array.isArray(list)) return { failed: 'unreachable' };
     const tags = list.flatMap((r) =>
       isRecord(r) && r['draft'] !== true && typeof r['tag_name'] === 'string' ? [r['tag_name']] : [],
     );
-    return newestFor('beta', tags);
+    const version = newest(tags);
+    return version === undefined ? { failed: 'unreachable' } : { version };
   } catch {
-    return undefined;
+    return { failed: 'unreachable' };
   }
 }
 
 /** The newest version `channel` is offered, without the `v`. */
-export function latestVersion(channel: Channel, timeoutMs = CHECK_TIMEOUT_MS): Promise<string | undefined> {
+function latestVersion(channel: Channel, timeoutMs = CHECK_TIMEOUT_MS): Promise<Latest> {
   return channel === 'beta' ? latestBeta(timeoutMs) : latestStable(timeoutMs);
 }
 
@@ -98,6 +107,31 @@ const HOW: Record<Exclude<InstallKind['kind'], 'standalone'>, string> = {
   app: "This wandr is the Mac app's own: update the app (Wandr > Check for Updates) and the command updates with it.",
   npm: 'This wandr was installed with npm: run `npm install -g wandr@latest`.',
   source: 'This wandr runs from source: `git pull` updates it.',
+};
+
+/** `wandr update --beta` / `--stable` where the channel is not this wandr's to switch. */
+const SWITCH: Record<Exclude<InstallKind['kind'], 'standalone'>, Record<Channel, string>> = {
+  app: {
+    beta: "This wandr is the Mac app's own: turn on Beta versions in the app's Settings (or Wandr > Beta Versions), and the command updates with the app.",
+    stable:
+      "This wandr is the Mac app's own: turn off Beta versions in the app's Settings (or Wandr > Beta Versions), and the command updates with the app.",
+  },
+  npm: {
+    beta: 'This wandr was installed with npm, which has stable versions only. For betas, install the command with install.sh and --beta (see the guide).',
+    stable:
+      'This wandr was installed with npm, which has stable versions only: `npm install -g wandr@latest` updates it.',
+  },
+  source: {
+    beta: 'This wandr runs from source: check out the beta branch (`git checkout beta && git pull`) for betas.',
+    stable:
+      'This wandr runs from source: check out main (`git checkout main && git pull`) for stable versions.',
+  },
+};
+
+const NOT_FOUND: Record<'rate-limited' | 'unreachable', string> = {
+  'rate-limited':
+    'GitHub is limiting how often this network can ask for new versions: try again later (within the hour).',
+  unreachable: 'Could not find the latest version (is github.com reachable?).',
 };
 
 async function installScript(): Promise<string> {
@@ -138,6 +172,20 @@ interface UpdateState {
 
 const stateFile = (home: string): string => join(home, 'update.json');
 
+/**
+ * The saved state. A pre-release with no channel saved saves `beta` here: the
+ * channel otherwise follows the running version, and the stable version a beta
+ * updates to would put the copy back on stable.
+ */
+export async function loadState(home: string, current = DAEMON_VERSION): Promise<UpdateState> {
+  const state = await readState(home);
+  if (state.channel === undefined && isPrerelease(current)) {
+    state.channel = 'beta';
+    await writeState(home, state);
+  }
+  return state;
+}
+
 async function readState(home: string): Promise<UpdateState> {
   const saved = await readJson(stateFile(home));
   const rec = isRecord(saved) ? saved : {};
@@ -159,7 +207,12 @@ const channelOf = (state: UpdateState): Channel => state.channel ?? defaultChann
 /** `wandr update [--beta | --stable]`: 0 when up to date or updated. */
 export async function updateCommand(home: string, choose?: Channel): Promise<number> {
   const how = installKind();
-  const state = await readState(home);
+  // Only a standalone wandr updates itself: elsewhere the channel is the app's, npm's or git's.
+  if (choose !== undefined && how.kind !== 'standalone') {
+    process.stdout.write(`${SWITCH[how.kind][choose]}\n`);
+    return 1;
+  }
+  const state = await loadState(home);
   if (choose !== undefined && choose !== channelOf(state)) {
     state.channel = choose;
     delete state.declined;
@@ -171,11 +224,12 @@ export async function updateCommand(home: string, choose?: Channel): Promise<num
     );
   }
   const channel = channelOf(state);
-  const latest = await latestVersion(channel, 15_000);
-  if (latest === undefined) {
-    process.stderr.write('Could not find the latest version (is github.com reachable?).\n');
+  const found = await latestVersion(channel, 15_000);
+  if ('failed' in found) {
+    process.stderr.write(`${NOT_FOUND[found.failed]}\n`);
     return 1;
   }
+  const latest = found.version;
   state.latest = latest;
   state.checkedChannel = channel;
   state.checkedAt = Date.now();
@@ -226,18 +280,20 @@ async function ask(question: string): Promise<string> {
  * check cannot reach GitHub quickly.
  */
 export async function offerUpdate(home: string): Promise<boolean> {
+  // First, whatever happens next: a beta keeps its channel (loadState).
+  const state = await loadState(home);
   if (envFlag('WANDR_NO_UPDATE_CHECK') || envFlag('WANDR_JSON') || envFlag('CI')) return false;
   if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
   const how = installKind();
   if (how.kind !== 'standalone') return false;
 
-  const state = await readState(home);
   const channel = channelOf(state);
   const stale = state.checkedChannel !== channel || Date.now() - (state.checkedAt ?? 0) > CHECK_EVERY_MS;
   if (stale) {
-    const latest = await latestVersion(channel);
+    const found = await latestVersion(channel);
     // An unreachable GitHub is tried again next time, not for another 12 hours.
-    if (latest === undefined) return false;
+    if ('failed' in found) return false;
+    const latest = found.version;
     state.latest = latest;
     state.checkedChannel = channel;
     state.checkedAt = Date.now();
