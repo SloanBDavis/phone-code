@@ -379,6 +379,8 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
     if (req.method !== 'GET' && req.method !== 'HEAD')
       return new Response('Method not allowed', { status: 405 });
     if (path === '/manifest.webmanifest') return serveManifest(url, opts.assets);
+    // Previews have an origin of their own (preview/server.ts); here /p/ is nothing, not the app.
+    if (path === '/p' || path.startsWith('/p/')) return json({ error: 'not found' }, 404);
     return serveStatic(req, path, opts.assets);
   };
 

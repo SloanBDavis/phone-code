@@ -237,6 +237,13 @@ export class AcpClientSide {
     }
   }
 
+  /** The terminals still running, by pid. */
+  pids(): number[] {
+    return [...this.terms.values()].flatMap((t) =>
+      t.exit === undefined && t.proc.pid !== undefined ? [t.proc.pid] : [],
+    );
+  }
+
   /** Kill every terminal (their whole process groups). */
   async dispose(): Promise<void> {
     const all = [...this.terms.values()];

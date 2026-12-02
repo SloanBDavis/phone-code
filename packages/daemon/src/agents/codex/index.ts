@@ -67,7 +67,7 @@ import {
   type Rec,
   attachmentText,
 } from '../shared/common.ts';
-import { childEnv, runQuick, spawnAgent, type SpawnedAgent } from '../shared/proc.ts';
+import { childEnv, pidsOf, runQuick, spawnAgent, type SpawnedAgent } from '../shared/proc.ts';
 import { DAEMON_VERSION } from '../../config.ts';
 
 const DEFAULT_MODELS: ModelOption[] = [{ id: 'gpt-5-codex' }, { id: 'gpt-5' }];
@@ -479,6 +479,10 @@ class CodexSession implements AgentSession {
     }
     this.status.crashed = true;
     this.status.emit();
+  }
+
+  pids(): number[] {
+    return pidsOf(this.proc);
   }
 
   async dispose(): Promise<void> {

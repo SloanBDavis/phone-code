@@ -111,6 +111,7 @@ of the process. A `setMode` update changes the mode, as in the real CLI.
 | `hello`                                      | streams a short markdown answer word by word                                                                                                                                                                                             |
 | `think`                                      | streams a thinking block, then the answer                                                                                                                                                                                                |
 | `run tests`                                  | sends text, then `Bash npm test` and asks for permission (unless always-allowed or the mode is `bypassPermissions`). If allowed: test output, then a markdown table. If denied: an acknowledgement                                       |
+| `serve the app on <port>`                    | runs `bun server.mjs` in its folder with `PORT=<port>` as a child that keeps running (until the fake exits), shown as a `Bash` call                                                                                                      |
 | `failing`                                    | runs `Bash ls ./does-not-exist`, which fails with `Exit code 2` (no permission needed)                                                                                                                                                   |
 | `edit file`                                  | creates `notes.md` in cwd with `Write`, or changes it with `Edit` if it exists (`hello world` becomes `hello wandr` plus one line). Asks for permission unless the mode is `acceptEdits` or `bypassPermissions`. The file really changes |
 | `ask me`                                     | an `AskUserQuestion` with 2 options. The answer comes back in `updatedInput.answers`                                                                                                                                                     |
@@ -335,11 +336,11 @@ list. The echo reply lists the image content blocks it got.
 Plays one state of the `tailscale` CLI, chosen with `FAKE_TAILSCALE_STATE`:
 `ready` (default), `stopped`, `needs-login`, `starting`, `no-daemon`, `hang`
 (`status` never answers), `no-magicdns`, `no-https`, `serve-disabled`. It
-implements `version`, `status --json` and `serve <target>` (stays up until
-SIGINT). With `FAKE_TAILSCALE_STATE_FILE` the state is read from that file on
+implements `version`, `status --json` and `serve [--https=<port>] <target>`
+(stays up until SIGINT). With `FAKE_TAILSCALE_STATE_FILE` the state is read from that file on
 every call, so a test can change it while the daemon runs (Tailscale that
-answers late), and `serve` leaves its pid in `<file>.serve-pid` (a serve that
-dies). Put it on PATH as `tailscale`, or point `WANDR_TAILSCALE_APP` at it
+answers late), and `serve` leaves its pid in `<file>.serve-pid` (with
+`--https=<port>`: `<file>.serve-pid-<port>`), for a serve that dies. Put it on PATH as `tailscale`, or point `WANDR_TAILSCALE_APP` at it
 to play the macOS app's bundled CLI. Shapes follow Tailscale's documentation;
 the real CLI was not available to check them.
 

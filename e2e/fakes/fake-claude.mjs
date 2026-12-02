@@ -8,6 +8,7 @@
 // Framing and field names are copied from a capture of Claude Code 2.1.330.
 // Dependency-free; runs under bun or node.
 /* oxlint-disable no-await-in-loop -- a scripted agent streams and runs turns sequentially on purpose */
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -851,6 +852,27 @@ scenario(/run tests?/i, async (t) => {
   );
   t.endMessage('end_turn');
   return 'All 3 tests passed';
+});
+
+// A dev server the agent leaves running: a real child process, listening (previews find it).
+scenario(/serve the app on (\d+)/i, async (t, text) => {
+  const port = /serve the app on (\d+)/i.exec(text)?.[1] ?? '0';
+  const command = `PORT=${port} bun server.mjs`;
+  // The runtime this fake runs in: bun, by its shebang (server.mjs needs it).
+  const server = spawn(process.execPath, ['server.mjs'], {
+    cwd,
+    env: { ...process.env, PORT: port },
+    stdio: 'ignore',
+  });
+  process.on('exit', () => server.kill());
+  t.newMessage();
+  const id = await t.toolUse('Bash', { command, description: 'Start the dev server' });
+  t.endMessage('tool_use');
+  t.newMessage();
+  t.toolResult(id, `Started (pid ${server.pid})`);
+  await t.text(`The dev server runs on http://localhost:${port}.`);
+  t.endMessage('end_turn');
+  return 'started';
 });
 
 scenario(/failing/i, async (t) => {
