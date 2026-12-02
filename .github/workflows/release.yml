@@ -276,14 +276,29 @@ jobs:
         run: |
           test -f release/Wandr-mac.zip
           files="release/*.tar.gz release/SHA256SUMS release/Wandr-mac.zip release/Wandr-mac.zip.sha256"
-          # A run for a version that is already released completes it (same files, replaced).
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" $files --repo "$GITHUB_REPOSITORY" --clobber
-            exit 0
-          fi
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
           # On a tag push the tag must already exist; on a manual run it is created here.
-          if [ "$GITHUB_REF_TYPE" = tag ]; then tagflag="--verify-tag"; else tagflag="--target $GITHUB_SHA"; fi
-          gh release create "$TAG" $files \
-            --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes $tagflag $prerelease
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tagflag="--verify-tag" edittarget=""
+          else
+            # A draft left by an earlier run gets its tag at what this run built.
+            tagflag="--target $GITHUB_SHA" edittarget="--target $GITHUB_SHA"
+          fi
+          # GitHub's API fails now and then (an HTTP 500 halfway through leaves a draft
+          # with some files). So: a few tries, and a release that is already there,
+          # draft or not, is completed (same files, replaced) and published.
+          for try in 1 2 3; do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              if gh release upload "$TAG" $files --repo "$GITHUB_REPOSITORY" --clobber &&
+                gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false $prerelease $edittarget; then
+                exit 0
+              fi
+            elif gh release create "$TAG" $files \
+              --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes $tagflag $prerelease; then
+              exit 0
+            fi
+            echo "::warning::publishing $TAG failed (try $try of 3)"
+            sleep $((try * 20))
+          done
+          exit 1
