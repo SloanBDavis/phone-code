@@ -4,9 +4,11 @@ import {
   parseProcNetTcp,
   parseProcStat,
   parsePs,
+  type Listener,
   PortScanner,
   reachableFromLoopback,
   sessionOf,
+  targetFor,
 } from './ports.ts';
 
 const HEADER =
@@ -81,6 +83,12 @@ describe('parseLsof', () => {
       'nlocalhost:9999',
       'f5',
       'nweird',
+      'f6',
+      'tIPv4',
+      'n*:3000',
+      'f7',
+      'tIPv6',
+      'n*:3000',
       '',
     ].join('\n');
     expect(parseLsof(text)).toEqual([
@@ -88,6 +96,9 @@ describe('parseLsof', () => {
       { port: 5173, address: '::1', pid: 501, command: 'node', uid: 501 },
       { port: 8000, address: '127.0.0.1', pid: 777, command: 'Python', uid: 0 },
       { port: 9999, address: 'localhost', pid: 777, command: 'Python', uid: 0 },
+      // A wildcard says its family with `t`.
+      { port: 3000, address: '0.0.0.0', pid: 777, command: 'Python', uid: 0 },
+      { port: 3000, address: '::', pid: 777, command: 'Python', uid: 0 },
     ]);
   });
 });
@@ -108,6 +119,45 @@ describe('reachableFromLoopback', () => {
       expect(reachableFromLoopback(a)).toBe(true);
     for (const a of ['192.168.1.5', '10.0.0.2', 'fe80::1', '::ffff:10.0.0.1'])
       expect(reachableFromLoopback(a)).toBe(false);
+  });
+});
+
+const ME = 1000;
+const OTHER = 1001;
+const at = (address: string, uid: number, port = 5173): Listener => ({ port, address, uid });
+
+describe('targetFor', () => {
+  test('a server of this user is reached where it listens', () => {
+    expect(targetFor([at('127.0.0.1', ME)], 5173, ME)).toEqual({ host: '127.0.0.1' });
+    expect(targetFor([at('::1', ME)], 5173, ME)).toEqual({ host: '[::1]' });
+    expect(targetFor([at('0.0.0.0', ME)], 5173, ME)).toEqual({ host: '127.0.0.1' });
+    expect(targetFor([at('::', ME)], 5173, ME)).toEqual({ host: '[::1]' });
+    expect(targetFor([at('::ffff:127.0.0.1', ME)], 5173, ME)).toEqual({ host: '127.0.0.1' });
+    // Root's servers are not another user's.
+    expect(targetFor([at('127.0.0.1', 0)], 5173, ME)).toEqual({ host: '127.0.0.1' });
+  });
+
+  test("another user's server on the same port is never the one reached", () => {
+    // Theirs on 127.0.0.1, ours on [::1] (Vite on "localhost"): [::1], not 127.0.0.1.
+    expect(targetFor([at('127.0.0.1', OTHER), at('::1', ME)], 5173, ME)).toEqual({ host: '[::1]' });
+    expect(targetFor([at('::1', ME), at('127.0.0.1', OTHER)], 5173, ME)).toEqual({ host: '[::1]' });
+    // Ours on every address, theirs on 127.0.0.1 (more specific, it gets those connections).
+    expect(targetFor([at('0.0.0.0', ME), at('127.0.0.1', OTHER)], 5173, ME)).toEqual({ refusal: 'foreign' });
+    expect(targetFor([at('0.0.0.0', ME), at('::ffff:127.0.0.1', OTHER)], 5173, ME)).toEqual({
+      refusal: 'foreign',
+    });
+    // A specific address of ours is tried before a wildcard.
+    expect(targetFor([at('::', ME), at('::1', OTHER), at('127.0.0.1', ME)], 5173, ME)).toEqual({
+      host: '127.0.0.1',
+    });
+    // Theirs only, or an owner not known.
+    expect(targetFor([at('127.0.0.1', OTHER), at('::1', OTHER)], 5173, ME)).toEqual({ refusal: 'foreign' });
+    expect(targetFor([{ port: 5173, address: '127.0.0.1' }], 5173, ME)).toEqual({ refusal: 'foreign' });
+  });
+
+  test('nothing on the port, or only where loopback does not reach', () => {
+    expect(targetFor([at('127.0.0.1', ME, 3000)], 5173, ME)).toEqual({ refusal: 'nothing' });
+    expect(targetFor([at('192.168.1.5', ME)], 5173, ME)).toEqual({ refusal: 'nothing' });
   });
 });
 
@@ -154,7 +204,7 @@ describe('sessionOf', () => {
 });
 
 describe.if(process.platform === 'linux')('PortScanner on this computer', () => {
-  test("finds a server a session's process started, and not the daemon's own port", async () => {
+  test("finds a server a session's process started, and never offers the daemon's own port", async () => {
     // This test process plays the daemon; a child it starts plays a session's shell.
     const child = Bun.spawn(
       [
@@ -169,18 +219,20 @@ describe.if(process.platform === 'linux')('PortScanner on this computer', () => 
       const { value } = await reader.read();
       const port = Number(new TextDecoder().decode(value).trim());
       expect(port).toBeGreaterThan(0);
-      const own = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('self') });
-      try {
-        const scanner = new PortScanner(() => [own.port ?? 0]);
-        const servers = await scanner.servers(new Map([[child.pid, 'term-1']]));
-        expect(servers).toContainEqual({ port, pid: child.pid, sessionId: 'term-1', process: 'bun' });
-        expect(servers.some((s) => s.port === own.port)).toBe(false);
-        expect(await scanner.refusal(port)).toBeUndefined();
-        expect(await scanner.refusal(own.port ?? 0)).toBe('self');
-        expect(await scanner.addresses(port)).toEqual(['127.0.0.1']);
-      } finally {
-        await own.stop(true);
-      }
+      const roots = new Map([[child.pid, 'term-1']]);
+      const scanner = new PortScanner(() => []);
+      expect(await scanner.servers(roots)).toContainEqual({
+        port,
+        pid: child.pid,
+        sessionId: 'term-1',
+        process: 'bun',
+      });
+      expect(await scanner.refusal(port)).toBeUndefined();
+      expect(await scanner.target(port)).toEqual({ host: '127.0.0.1' });
+      // The same listener as the daemon's own port: a session's process holds it, and still it is not offered.
+      const self = new PortScanner(() => [port]);
+      expect((await self.servers(roots)).some((s) => s.port === port)).toBe(false);
+      expect(await self.refusal(port)).toBe('self');
     } finally {
       child.kill();
     }

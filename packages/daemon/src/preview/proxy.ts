@@ -3,7 +3,8 @@
  * `http://localhost:<port>/...` on this computer, for any method, with
  * streamed bodies and WebSocket upgrades (dev servers reload pages over one).
  *
- * - Only loopback, and never the daemon's own port.
+ * - Only loopback, never the daemon's own port, and only an address a server
+ *   of this user's holds, checked again on every request (ports.ts).
  * - Every request needs the preview cookie (auth.ts); the ticket that sets it
  *   is spent with a redirect that takes it out of the address.
  * - Responses may be framed by wandr's page: X-Frame-Options and CSP
@@ -18,14 +19,18 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import type { ServerWebSocket } from 'bun';
 import { log } from '../log.ts';
 import { arrivedOverHttps } from '../net/transport.ts';
-import { COOKIE_NAME, cookieFrom, type PreviewAuth, TICKET_PARAM, withoutCookie } from './auth.ts';
-import type { PortScanner } from './ports.ts';
+import { COOKIE_NAME, cookieFrom, type PreviewAuth, TICKET_PARAM } from './auth.ts';
+import type { PortTarget } from './ports.ts';
 import {
   prefixOf,
+  previewScript,
   rewriteHtml,
   rewriteLink,
   rewriteSetCookie,
   rewriteUrl,
+  SCRIPT_PATH,
+  scriptNonce,
+  upstreamCookie,
   withoutFrameAncestors,
 } from './rewrite.ts';
 
@@ -33,9 +38,10 @@ const HEADERS_TIMEOUT_MS = 60_000;
 const WS_OPEN_TIMEOUT_MS = 10_000;
 /** A compressed page is unpacked whole (pages are asked for uncompressed; few servers insist). */
 const MAX_PACKED_HTML = 8 * 1024 * 1024;
+/** What it may unpack to: past this it is not rewritten but refused, so a small bomb cannot fill memory. */
+const MAX_UNPACKED_HTML = 32 * 1024 * 1024;
 /** Bytes a preview socket may have waiting in either direction before it is closed. */
 const WS_BUFFER_LIMIT = 16 * 1024 * 1024;
-const HOST_MEMO_MS = 30_000;
 
 /** Hop-by-hop headers, and what a proxy in front of the daemon added. Never passed on. */
 const DROP_REQUEST = new Set([
@@ -91,7 +97,6 @@ const DROP_RESPONSE = new Set([
 /** One proxied WebSocket: the phone's side (`client`, once open) and the server's. */
 export interface PreviewSocket {
   upstream: WebSocket;
-  deviceId: string;
   /** What the server sent before the phone's side was open. */
   early: Array<string | ArrayBuffer>;
   client?: ServerWebSocket<{ preview?: PreviewSocket }>;
@@ -127,6 +132,17 @@ function page(ancestors: string, status: number, title: string, text: string): R
   });
 }
 
+/** The preview script (rewrite.ts), a file of the preview's own so a policy allowing 'self' allows it. */
+function script(port: number): Response {
+  return new Response(previewScript(port), {
+    headers: {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 /** A request the browser makes to show a page (a frame, a tab), not one a script makes. */
 function isDocument(req: Request): boolean {
   const dest = req.headers.get('sec-fetch-dest');
@@ -154,11 +170,11 @@ function sendableCode(code: number): number {
 export class PreviewProxy {
   /** Long-lived things open for each device (sockets, event streams): closed when it is revoked. */
   private readonly live = new Map<string, Set<() => void>>();
-  private readonly hosts = new Map<number, { host: string; at: number }>();
 
   constructor(
     readonly auth: PreviewAuth,
-    private readonly scanner: PortScanner,
+    /** Where a port is reached, if a server of this user's holds it (PortScanner). */
+    private readonly ports: { target(port: number): Promise<PortTarget> },
     private readonly selfPorts: () => readonly number[],
     /** The previews' origin (its scheme says whether cookies are Secure). */
     private readonly previewOrigin: () => string | undefined,
@@ -226,18 +242,6 @@ export class PreviewProxy {
     });
   }
 
-  /** Which loopback address reaches `port`: [::1] only for servers bound to nothing else. */
-  private async hostFor(port: number): Promise<string> {
-    const memo = this.hosts.get(port);
-    if (memo !== undefined && Date.now() - memo.at < HOST_MEMO_MS) return memo.host;
-    const addresses = await this.scanner.addresses(port);
-    const v6only = addresses.length > 0 && addresses.every((a) => a === '::1');
-    const host = v6only ? '[::1]' : '127.0.0.1';
-    if (this.hosts.size > 256) this.hosts.clear();
-    this.hosts.set(port, { host, at: Date.now() });
-    return host;
-  }
-
   /** `/p/<port>/...`. Undefined when the request became a WebSocket. */
   async handle(
     req: Request,
@@ -267,11 +271,31 @@ export class PreviewProxy {
         'This address works only in the wandr app on a paired device. Open the preview again from the chat or terminal that started the server.',
       );
     }
+    if (m.rest === SCRIPT_PATH) return script(port);
+    // Checked on every request, not only when the ticket was given: the server may
+    // have stopped since, and another user's taken the port.
+    const where = await this.ports.target(port);
+    if ('refusal' in where) {
+      return where.refusal === 'foreign'
+        ? refuse(
+            this.frameAncestors(),
+            req,
+            403,
+            `localhost:${port} is not yours`,
+            'Another user of this computer runs the server on this port. Only your own servers can be previewed.',
+          )
+        : refuse(
+            this.frameAncestors(),
+            req,
+            502,
+            `Nothing answers on localhost:${port}`,
+            'The server may have stopped, or still be starting. Reload in a moment.',
+          );
+    }
     // A dev server can take a while to compile a page, and event streams stay open: the
     // daemon's idle timeout is not for them (forward() has its own for the answer to start).
     noTimeout();
-    const host = await this.hostFor(port);
-    const target = `${host}:${port}${m.rest}${url.search}`;
+    const target = `${where.host}:${port}${m.rest}${url.search}`;
     if (req.headers.get('upgrade')?.toLowerCase() === 'websocket')
       return this.socket(req, ip, port, deviceId, target, upgrade);
     return this.forward(req, ip, port, deviceId, target);
@@ -310,7 +334,7 @@ export class PreviewProxy {
     for (const [k, v] of req.headers) if (!DROP_REQUEST.has(k)) out.set(k, v);
     const self = `http://localhost:${port}`;
     out.set('host', `localhost:${port}`);
-    const cookie = withoutCookie(req.headers.get('cookie'), COOKIE_NAME);
+    const cookie = upstreamCookie(req.headers.get('cookie'));
     if (cookie !== undefined) out.set('cookie', cookie);
     // Its own pages asked: say so in its terms, so dev servers that check where requests come from agree.
     const origin = this.origin(req, ip);
@@ -370,10 +394,8 @@ export class PreviewProxy {
     const headers = this.responseHeaders(res, port);
     const type = res.headers.get('content-type') ?? '';
     const empty = req.method === 'HEAD' || res.status === 204 || res.status === 304 || res.body === null;
-    if (!empty && /^text\/html\b/i.test(type)) {
-      if (!/charset=/i.test(type)) headers.set('content-type', `${type}; charset=utf-8`);
-      return this.page(res, headers, port, document);
-    }
+    // Pages are rewritten byte for byte, in whatever encoding they are: their Content-Type stays.
+    if (!empty && /^text\/html\b/i.test(type)) return this.page(res, headers, port, document);
     if (/^text\/event-stream\b/i.test(type) && res.body !== null) {
       // Open for as long as the app listens: revoking the device ends it.
       const untrack = this.track(deviceId, () => aborter.abort());
@@ -405,6 +427,8 @@ export class PreviewProxy {
   }
 
   private async page(res: Response, headers: Headers, port: number, document: boolean): Promise<Response> {
+    // A policy with nonces (or 'strict-dynamic') would block the preview script without its nonce.
+    const nonce = scriptNonce(headers.get('content-security-policy') ?? '');
     const encoding = (res.headers.get('content-encoding') ?? '').trim().toLowerCase();
     headers.delete('content-length');
     headers.delete('content-encoding');
@@ -417,7 +441,7 @@ export class PreviewProxy {
           this.frameAncestors(),
           502,
           'This page could not be shown',
-          `The server sent it as ${encoding}, too large or unreadable.`,
+          `The server sent it as ${encoding}: unreadable, or too large to rewrite (over 8 MB packed or 32 MB unpacked).`,
         );
       body = unpacked;
     }
@@ -425,6 +449,7 @@ export class PreviewProxy {
       new Response(body, { status: res.status, statusText: res.statusText, headers }),
       port,
       document,
+      nonce,
     );
   }
 
@@ -446,7 +471,7 @@ export class PreviewProxy {
       .map((p) => p.trim())
       .filter((p) => p !== '');
     const headers: Record<string, string> = { origin: `http://localhost:${port}` };
-    const cookie = withoutCookie(req.headers.get('cookie'), COOKIE_NAME);
+    const cookie = upstreamCookie(req.headers.get('cookie'));
     if (cookie !== undefined) headers['cookie'] = cookie;
     const ua = req.headers.get('user-agent');
     if (ua !== null) headers['user-agent'] = ua;
@@ -466,7 +491,7 @@ export class PreviewProxy {
       upstream.close();
       return new Response(`Nothing answers on localhost:${port}`, { status: 502 });
     }
-    const sock: PreviewSocket = { upstream, deviceId, early: [], closed: false };
+    const sock: PreviewSocket = { upstream, early: [], closed: false };
     const untrack = this.track(deviceId, () => {
       sock.client?.close(4401, 'revoked');
       upstream.close(1000);
@@ -569,11 +594,13 @@ async function boundedBytes(res: Response, max: number): Promise<Buffer | undefi
   return Buffer.concat(chunks);
 }
 
+/** The page unpacked, or undefined when it is unreadable or unpacks past MAX_UNPACKED_HTML. */
 function unpack(bytes: Buffer, encoding: string): Uint8Array<ArrayBuffer> | undefined {
+  const limit = { maxOutputLength: MAX_UNPACKED_HTML };
   try {
-    if (encoding === 'gzip' || encoding === 'x-gzip') return gunzipSync(bytes);
-    if (encoding === 'deflate') return inflateSync(bytes);
-    if (encoding === 'br') return brotliDecompressSync(bytes);
+    if (encoding === 'gzip' || encoding === 'x-gzip') return gunzipSync(bytes, limit);
+    if (encoding === 'deflate') return inflateSync(bytes, limit);
+    if (encoding === 'br') return brotliDecompressSync(bytes, limit);
   } catch {
     return undefined;
   }

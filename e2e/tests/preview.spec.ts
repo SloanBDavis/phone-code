@@ -44,6 +44,17 @@ const server = Bun.serve({
       case '/go': return new Response(null, { status: 302, headers: { location: '/about', 'set-cookie': 'sid=1; Path=/; Domain=localhost' } });
       case '/packed': return new Response(Bun.gzipSync('<a id="x" href="/x">x</a>'), { headers: { 'content-type': 'text/html', 'content-encoding': 'gzip' } });
       case '/headers': return new Response('framable', { headers: { 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'; img-src *" } });
+      case '/host-cookie': return new Response('set', { headers: { 'set-cookie': '__Host-sid=h1; Path=/; Secure; HttpOnly' } });
+      // A page whose policy allows only its own scripts, sent as two headers (one says no framing),
+      // with its client on a scheme-relative address and a socket on a root-absolute one.
+      case '/strict': return new Response(
+        '<!doctype html><html><head><script type="module" src="//localhost:' + server.port + '/strict.js"></script></head>' +
+        '<body><h1 id="title">Strict page</h1></body></html>',
+        { headers: [['content-type', 'text/html'], ['content-security-policy', "script-src 'self'"], ['content-security-policy', "frame-ancestors 'none'"]] });
+      case '/strict.js': return reply("document.getElementById('title').dataset.module = 'strict loaded';" +
+        "const sock = new WebSocket('ws://' + location.host + '/hmr');" +
+        "sock.onopen = () => sock.send('strict'); sock.onmessage = (e) => { document.body.dataset.ws = e.data; };",
+        'text/javascript');
       default: return new Response('not found', { status: 404 });
     }
   },
@@ -106,7 +117,9 @@ async function cookieFor(ws: WsClient, port: number): Promise<string> {
   const url = str(ticket, 'url');
   const res = await fetch(url, { redirect: 'manual' });
   expect(res.status).toBe(302);
-  expect(new URL(res.headers.get('location') ?? '', url).href).toBe(str(ticket, 'path'));
+  const landed = new URL(url);
+  landed.searchParams.delete('wandr_preview');
+  expect(new URL(res.headers.get('location') ?? '', url).href).toBe(landed.href);
   const set = res.headers.get('set-cookie') ?? '';
   expect(set).toContain(`Path=/p/${port}/`);
   expect(set).toContain('HttpOnly');
@@ -158,7 +171,6 @@ test.describe('protocol and proxy', () => {
     // A made-up or reused ticket opens nothing.
     expect((await fetch(`${origin}/p/${port}/?wandr_preview=nope`, { redirect: 'manual' })).status).toBe(401);
     const ticket = record(await call(ws, { t: 'preview.open', port, path: '/about?x=1' }));
-    expect(str(ticket, 'path')).toBe(`${origin}/p/${port}/about?x=1`);
     expect(str(ticket, 'url').startsWith(`${origin}/p/${port}/about?x=1&wandr_preview=`)).toBe(true);
     expect((await fetch(str(ticket, 'url'), { redirect: 'manual' })).status).toBe(302);
     expect((await fetch(str(ticket, 'url'), { redirect: 'manual' })).status).toBe(401);
@@ -174,7 +186,9 @@ test.describe('protocol and proxy', () => {
     expect(html).toContain(`href="/p/${port}/style.css"`);
     expect(html).toContain(`src="/p/${port}/main.js"`);
     expect(html).toContain(`href="/p/${port}/about"`);
-    expect(html).toContain('__wandrPreview');
+    // The preview script is a file of its own (a policy of script-src 'self' allows it).
+    expect(html).toContain(`<script src="/p/${port}/__wandr/preview.js"></script>`);
+    expect(await (await get(`/p/${port}/__wandr/preview.js`)).text()).toContain('__wandrPreview');
     // Only wandr's own pages may frame it.
     expect(pageRes.headers.get('content-security-policy')).toBe(
       `frame-ancestors ${daemon.url} http://127.0.0.1:${daemon.port}`,
@@ -208,7 +222,21 @@ test.describe('protocol and proxy', () => {
     expect(packed.headers.get('content-encoding')).toBeNull();
     expect(await packed.text()).toBe(`<a id="x" href="/p/${port}/x">x</a>`);
     // Another port's cookie does not open this one.
-    expect((await fetch(`${origin}/p/${port + 1}/`, { headers: { cookie } })).status).not.toBe(200);
+    expect((await fetch(`${origin}/p/${port + 1}/`, { headers: { cookie } })).status).toBe(401);
+    // Each of the app's policies loses its frame-ancestors, when it sends two headers too.
+    const strict = await get(`/p/${port}/strict`);
+    expect(strict.headers.get('content-security-policy')).toBe(
+      `script-src 'self', frame-ancestors ${daemon.url} http://127.0.0.1:${daemon.port}`,
+    );
+    expect(await strict.text()).toContain(`src="/p/${port}/strict.js"`);
+    // A __Host- cookie needs Path=/: it is kept under another name, and the app gets it back under its own.
+    const hostCookie = (await get(`/p/${port}/host-cookie`)).headers.get('set-cookie') ?? '';
+    expect(hostCookie).toBe(`__wandr-Host-sid=h1; Path=/p/${port}/; Secure; HttpOnly`);
+    expect(
+      await (
+        await get(`/p/${port}/api/hello`, { cookie: `${cookie}; ${hostCookie.split(';')[0] ?? ''}` })
+      ).text(),
+    ).toBe('hello from the api __Host-sid=h1');
     ws.close();
   });
 
@@ -331,6 +359,32 @@ test('a port typed by number opens too', async ({ phone, daemon }) => {
   await expect(phone.testId('preview-layer')).toBeVisible();
   const app = phone.page.frameLocator('[data-testid="preview-frame"]');
   await expect(app.locator('#title')).toHaveText('Preview works');
+});
+
+test('a page whose policy allows only its own scripts still runs the preview script', async ({
+  phone,
+  daemon,
+}) => {
+  const token = await daemon.pairToken();
+  const ws = await WsClient.connect(daemon, token);
+  const port = await freePort();
+  const cwd = join(daemon.userHome, 'preview-strict');
+  const command = fixture(daemon, 'preview-strict', port);
+  const term = record(await call(ws, { t: 'session.create', params: { kind: 'terminal', cwd, command } }));
+  await waitListed(ws, str(term, 'id'), port);
+  ws.close();
+
+  await openTerminal(phone, { folder: 'preview-strict' });
+  await phone.testId('term-title').click();
+  await phone.testId('menu-preview-port').click();
+  await phone.testId('preview-port-dialog-input').fill(`localhost:${port}/strict`);
+  await phone.testId('preview-port-dialog-confirm').click();
+  const app = phone.page.frameLocator('[data-testid="preview-frame"]');
+  // Framed despite its frame-ancestors 'none'; its client found on a scheme-relative address.
+  await expect(app.locator('#title')).toHaveAttribute('data-module', 'strict loaded');
+  // Its socket to a root-absolute address works only through the preview script.
+  await expect(app.locator('body')).toHaveAttribute('data-ws', 'echo:strict');
+  await expect(phone.testId('preview-address')).toHaveText(`localhost:${port}/strict`);
 });
 
 test('the demo previews the site chat’s dev server', async ({ newPhone }) => {

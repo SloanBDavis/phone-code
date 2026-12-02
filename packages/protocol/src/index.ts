@@ -848,19 +848,16 @@ export interface PreviewInfo {
 
 /**
  * Previews: on the previews' origin, the daemon proxies `/p/<port>/...` to
- * `http://127.0.0.1:<port>/...` (HTTP and WebSocket). A frame cannot send the
- * device token, so the proxy asks for a cookie instead: load `url` once, the
- * daemon spends its single-use ticket (`wandr_preview`, valid for a minute)
- * and redirects to `path` with an HttpOnly, SameSite=Strict cookie for
- * `/p/<port>/`, bound to the device. Requests without it are refused.
+ * the user's own server on `127.0.0.1:<port>` or `[::1]:<port>` (HTTP and
+ * WebSocket). A frame cannot send the device token, so the proxy asks for a
+ * cookie instead: load `url` once, the daemon spends its single-use ticket
+ * (`wandr_preview`, valid for a minute) and redirects to the same address
+ * without it, with an HttpOnly, SameSite=Strict cookie for `/p/<port>/`,
+ * bound to the device. Requests without it are refused.
  */
 export interface PreviewTicket {
   /** `<preview origin>/p/<port>/<path>?wandr_preview=<ticket>`: load this, once. */
   url: string;
-  /** Where it lands, without the ticket (absolute, on the previews' origin). */
-  path: string;
-  /** When the ticket stops working (epoch ms). */
-  expiresAt: number;
 }
 
 export interface ResumableSession {

@@ -35,6 +35,8 @@ interface Scan {
 }
 
 const CACHE_MS = 3000;
+/** How long one read of the listening sockets answers for the proxy's ownership checks. */
+const LISTEN_CACHE_MS = 2000;
 const COMMAND_TIMEOUT_MS = 3000;
 /** Processes and file descriptors looked at, at most, in one scan. */
 const MAX_PROCS = 4000;
@@ -109,15 +111,17 @@ export function parseProcStat(text: string): { ppid: number; comm: string } | un
 }
 
 /**
- * `lsof -nP -iTCP -sTCP:LISTEN -F pcun` output: a `p` line starts a process,
- * then its `c`ommand and `u`id, then `f` and `n` lines for each socket
- * (`n*:5173`, `n127.0.0.1:3000`, `n[::1]:8080`).
+ * `lsof -nP -iTCP -sTCP:LISTEN -F pcutn` output: a `p` line starts a process,
+ * then its `c`ommand and `u`id, then `f`, `t` (IPv4 or IPv6) and `n` lines for
+ * each socket (`n*:5173`, `n127.0.0.1:3000`, `n[::1]:8080`). A wildcard is
+ * written `*` for both families: it becomes `0.0.0.0` or `::`.
  */
 export function parseLsof(text: string): Listener[] {
   const out: Listener[] = [];
   let pid: number | undefined;
   let command: string | undefined;
   let uid: number | undefined;
+  let family: string | undefined;
   for (const line of text.split('\n')) {
     const tag = line[0];
     const value = line.slice(1);
@@ -127,10 +131,13 @@ export function parseLsof(text: string): Listener[] {
       uid = undefined;
     } else if (tag === 'c') command = value;
     else if (tag === 'u') uid = Number(value);
+    else if (tag === 'f') family = undefined;
+    else if (tag === 't') family = value;
     else if (tag === 'n' && pid !== undefined) {
       const m = /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/.exec(value);
       const port = Number(m?.[3]);
-      const address = m?.[1] ?? m?.[2];
+      const given = m?.[1] ?? m?.[2];
+      const address = given === '*' && family !== undefined ? (family === 'IPv6' ? '::' : '0.0.0.0') : given;
       if (address === undefined || !(port > 0 && port < 65536)) continue;
       out.push({
         port,
@@ -166,6 +173,42 @@ export function reachableFromLoopback(address: string): boolean {
     /^127\.\d+\.\d+\.\d+$/.test(a) ||
     /^::ffff:(?:127\.\d+\.\d+\.\d+|0\.0\.0\.0)$/.test(a)
   );
+}
+
+/** Why a port cannot be previewed. */
+export type PortRefusal = 'self' | 'nothing' | 'foreign';
+
+/** Where the proxy connects for a port (`127.0.0.1`, `[::1]`), or why it may not. */
+export type PortTarget = { host: string } | { refusal: PortRefusal };
+
+/** The loopback address that reaches a listener bound to `address`, written for a URL. */
+function loopbackHost(address: string): string | undefined {
+  const a = address.toLowerCase();
+  if (a === '::' || a === '::1') return '[::1]';
+  if (a === '*' || a === '0.0.0.0' || a === '::ffff:0.0.0.0') return '127.0.0.1';
+  return /^(?:::ffff:)?(127\.\d+\.\d+\.\d+)$/.exec(a)?.[1];
+}
+
+/**
+ * Where to reach `port` so that the server answering is this user's (`uid`,
+ * or root's, who can do anything anyway): an address one of its own
+ * listeners holds. A specific address beats a wildcard (the more specific
+ * socket gets the connection), so a wildcard of ours counts only where no
+ * one else holds the address it would use: another user's server on
+ * 127.0.0.1 is never reached through our `0.0.0.0` or our `[::1]`.
+ */
+export function targetFor(listeners: readonly Listener[], port: number, uid: number): PortTarget {
+  const here = listeners.filter((l) => l.port === port && reachableFromLoopback(l.address));
+  if (here.length === 0) return { refusal: 'nothing' };
+  const owned = (l: Listener): boolean => l.uid === uid || l.uid === 0;
+  const wildcard = (l: Listener): boolean => /^(?:\*|0\.0\.0\.0|::|::ffff:0\.0\.0\.0)$/i.test(l.address);
+  const taken = new Set(here.filter((l) => !owned(l) && !wildcard(l)).map((l) => loopbackHost(l.address)));
+  const ours = here.filter(owned).toSorted((a, b) => Number(wildcard(a)) - Number(wildcard(b)));
+  for (const l of ours) {
+    const host = loopbackHost(l.address);
+    if (host !== undefined && !taken.has(host)) return { host };
+  }
+  return { refusal: 'foreign' };
 }
 
 /**
@@ -247,9 +290,18 @@ async function socketsOf(pid: number, wanted: ReadonlySet<number>): Promise<numb
   });
 }
 
-async function scanLinux(): Promise<Scan> {
+/** Linux: the listening sockets and their owners, from /proc/net alone (cheap). */
+async function listenersLinux(): Promise<Listener[]> {
   const [v4, v6] = await Promise.all([readText('/proc/net/tcp'), readText('/proc/net/tcp6')]);
-  const listeners = [...parseProcNetTcp(v4 ?? ''), ...parseProcNetTcp(v6 ?? '')];
+  return [...parseProcNetTcp(v4 ?? ''), ...parseProcNetTcp(v6 ?? '')];
+}
+
+async function listenersMac(): Promise<Listener[]> {
+  return parseLsof((await run(['lsof', '+c', '0', '-nP', '-iTCP', '-sTCP:LISTEN', '-Fpcutn'])) ?? '');
+}
+
+async function scanLinux(): Promise<Scan> {
+  const listeners = await listenersLinux();
   const parents = new Map<number, number>();
   const names = new Map<number, string>();
   if (listeners.length === 0) return { listeners, parents };
@@ -285,19 +337,15 @@ async function scanLinux(): Promise<Scan> {
 }
 
 async function scanMac(): Promise<Scan> {
-  const [lsof, ps] = await Promise.all([
-    run(['lsof', '+c', '0', '-nP', '-iTCP', '-sTCP:LISTEN', '-Fpcun']),
-    run(['ps', '-axo', 'pid=,ppid=']),
-  ]);
-  return { listeners: parseLsof(lsof ?? ''), parents: parsePs(ps ?? '') };
+  const [listeners, ps] = await Promise.all([listenersMac(), run(['ps', '-axo', 'pid=,ppid='])]);
+  return { listeners, parents: parsePs(ps ?? '') };
 }
-
-/** Why a port cannot be previewed, or undefined when it can. */
-export type PortRefusal = 'self' | 'nothing' | 'foreign';
 
 /** Listening ports and their sessions, cached for a few seconds. */
 export class PortScanner {
   private cached: { at: number; scan: Promise<Scan> } | undefined;
+  /** The listening sockets alone, for the checks on each proxied request. */
+  private listened: { at: number; listeners: Promise<Listener[]> } | undefined;
   private readonly uid = process.getuid?.() ?? -1;
 
   constructor(
@@ -339,31 +387,45 @@ export class PortScanner {
     return [...byPort.values()].toSorted((a, b) => a.port - b.port);
   }
 
+  /** The listening sockets, read again when the last read is older than LISTEN_CACHE_MS. */
+  private listeners(): { at: number; listeners: Promise<Listener[]> } {
+    const now = Date.now();
+    if (this.listened !== undefined && now - this.listened.at < LISTEN_CACHE_MS) return this.listened;
+    const read =
+      this.platform === 'linux' ? listenersLinux() : this.platform === 'darwin' ? listenersMac() : undefined;
+    this.listened = {
+      at: now,
+      listeners: (read ?? Promise.resolve([])).catch((err: unknown) => {
+        log.warn('could not list listening ports', err);
+        return [];
+      }),
+    };
+    return this.listened;
+  }
+
   /**
-   * Whether `port` may be previewed: not the daemon's, and a program of this
-   * user (or of root, who can do anything anyway) listens on it where
-   * 127.0.0.1 or ::1 reaches. On a computer shared with other people, their
-   * servers are never put into this user's app.
+   * Where the proxy may connect for `port`, asked on every request (a few
+   * seconds' cache): an address that one of this user's listeners holds,
+   * where 127.0.0.1 or ::1 reaches. On a computer shared with other people,
+   * their servers are never put into this user's app, even when theirs
+   * shares the port with one of ours or takes it over later.
    */
+  async target(port: number): Promise<PortTarget> {
+    const started = Date.now();
+    const first = this.listeners();
+    const t = targetFor(await first.listeners, port, this.uid);
+    // Typed right after the server started: look again rather than trust a read from before.
+    if ('refusal' in t && t.refusal === 'nothing' && first.at < started) {
+      this.listened = undefined;
+      return targetFor(await this.listeners().listeners, port, this.uid);
+    }
+    return t;
+  }
+
+  /** Why `port` may not be previewed, or undefined when it may. */
   async refusal(port: number): Promise<PortRefusal | undefined> {
     if (this.selfPorts().includes(port)) return 'self';
-    let here = await this.listening(port);
-    if (here.length === 0) {
-      // Typed right after the server started: look again rather than trust a scan from before.
-      this.cached = undefined;
-      here = await this.listening(port);
-    }
-    if (here.length === 0) return 'nothing';
-    return here.some((l) => l.uid === this.uid || l.uid === 0) ? undefined : 'foreign';
-  }
-
-  /** The addresses `port` listens on that loopback reaches (from the last scan). */
-  async addresses(port: number): Promise<string[]> {
-    return (await this.listening(port)).map((l) => l.address);
-  }
-
-  private async listening(port: number): Promise<Listener[]> {
-    const { listeners } = await this.scan();
-    return listeners.filter((l) => l.port === port && reachableFromLoopback(l.address));
+    const t = await this.target(port);
+    return 'refusal' in t ? t.refusal : undefined;
   }
 }

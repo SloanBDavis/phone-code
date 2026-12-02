@@ -276,13 +276,18 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
               onSelect: () => openChanges(s.id),
               testid: 'menu-changes',
             },
-            {
-              label: 'Preview a port',
-              icon: 'globe',
-              hint: 'a server on your computer',
-              onSelect: () => void askPreviewPort(),
-              testid: 'menu-preview-port',
-            },
+            // Previews are of this computer's servers only: a chat on a linked one has none.
+            ...(s.machine
+              ? []
+              : [
+                  {
+                    label: 'Preview a port',
+                    icon: 'globe' as const,
+                    hint: 'a server on your computer',
+                    onSelect: () => void askPreviewPort(),
+                    testid: 'menu-preview-port',
+                  },
+                ]),
             {
               label: 'Copy last response',
               icon: 'copy',
@@ -489,7 +494,7 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
         {s?.parentId !== undefined && <SideChatBar s={s} parentId={s.parentId} />}
         {s && <AskBar sessionId={s.id} agent={agent} />}
         {chat && <RunningStrip chat={chat} />}
-        {s && <PreviewStrip sessionId={s.id} />}
+        {s && !s.machine && <PreviewStrip sessionId={s.id} />}
         <Composer
           session={s}
           text={text}

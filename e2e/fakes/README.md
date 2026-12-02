@@ -336,7 +336,8 @@ list. The echo reply lists the image content blocks it got.
 Plays one state of the `tailscale` CLI, chosen with `FAKE_TAILSCALE_STATE`:
 `ready` (default), `stopped`, `needs-login`, `starting`, `no-daemon`, `hang`
 (`status` never answers), `no-magicdns`, `no-https`, `serve-disabled`. It
-implements `version`, `status --json` and `serve [--https=<port>] <target>`
+implements `version`, `status --json`, `serve status --json` (prints
+`FAKE_TAILSCALE_SERVE_STATUS`, else `{}`) and `serve [--https=<port>] <target>`
 (stays up until SIGINT). With `FAKE_TAILSCALE_STATE_FILE` the state is read from that file on
 every call, so a test can change it while the daemon runs (Tailscale that
 answers late), and `serve` leaves its pid in `<file>.serve-pid` (with

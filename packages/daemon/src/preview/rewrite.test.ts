@@ -6,6 +6,8 @@ import {
   rewriteSetCookie,
   rewriteSrcset,
   rewriteUrl,
+  scriptNonce,
+  upstreamCookie,
   withoutFrameAncestors,
 } from './rewrite.ts';
 
@@ -50,6 +52,13 @@ describe('rewriteUrl', () => {
       'http://localhost.example.com:5173/x',
     );
   });
+
+  test('scheme-relative URLs to the server itself too', () => {
+    expect(rewriteUrl('//localhost:5173/@vite/client', 5173)).toBe('/p/5173/@vite/client');
+    expect(rewriteUrl('//127.0.0.1:5173', 5173)).toBe('/p/5173/');
+    expect(rewriteUrl('/\\localhost:5173/x', 5173)).toBe('/p/5173/x');
+    expect(rewriteUrl('//cdn.example.com/x.js', 5173)).toBe('//cdn.example.com/x.js');
+  });
 });
 
 test('rewriteSrcset keeps each descriptor', () => {
@@ -76,13 +85,50 @@ describe('rewriteSetCookie', () => {
   test("the app cannot set or replace the preview's own cookie", () => {
     expect(rewriteSetCookie('wandr_preview=forged; Path=/', 3000)).toBeUndefined();
   });
+
+  test('a Path is a path, not a URL', () => {
+    expect(rewriteSetCookie('a=1; Path=//x', 3000)).toBe('a=1; Path=/p/3000//x');
+    expect(rewriteSetCookie('a=1; Path=/p/3000/in', 3000)).toBe('a=1; Path=/p/3000/in');
+    expect(rewriteSetCookie('a=1; Path=x', 3000)).toBe('a=1; Path=/p/3000/');
+  });
+
+  test('__Host- cookies, which need Path=/, are kept under another name and given back under theirs', () => {
+    const set = rewriteSetCookie('__Host-sid=1; Path=/; Secure; HttpOnly', 3000);
+    expect(set).toBe('__wandr-Host-sid=1; Path=/p/3000/; Secure; HttpOnly');
+    expect(set?.startsWith('__Host-')).toBe(false);
+    expect(upstreamCookie('wandr_preview=v; __wandr-Host-sid=1; theme=dark')).toBe(
+      '__Host-sid=1; theme=dark',
+    );
+    expect(upstreamCookie('wandr_preview=v')).toBeUndefined();
+    expect(upstreamCookie(null)).toBeUndefined();
+  });
 });
 
-test('withoutFrameAncestors drops only that directive', () => {
-  expect(withoutFrameAncestors("default-src 'self'; frame-ancestors 'none'; img-src *")).toBe(
-    "default-src 'self'; img-src *",
-  );
-  expect(withoutFrameAncestors("frame-ancestors 'none'")).toBeUndefined();
+describe('withoutFrameAncestors', () => {
+  test('drops only that directive', () => {
+    expect(withoutFrameAncestors("default-src 'self'; frame-ancestors 'none'; img-src *")).toBe(
+      "default-src 'self'; img-src *",
+    );
+    expect(withoutFrameAncestors("frame-ancestors 'none'")).toBeUndefined();
+  });
+
+  test('in every policy, when two headers arrive joined with a comma', () => {
+    const h = new Headers();
+    h.append('content-security-policy', "default-src 'self'");
+    h.append('content-security-policy', "frame-ancestors 'none'; img-src *");
+    h.append('content-security-policy', "frame-ancestors 'self'");
+    expect(withoutFrameAncestors(h.get('content-security-policy') ?? '')).toBe(
+      "default-src 'self', img-src *",
+    );
+  });
+});
+
+test('scriptNonce finds the nonce a page policy wants on scripts', () => {
+  expect(scriptNonce("script-src 'nonce-abc+/=' 'strict-dynamic'; object-src 'none'")).toBe('abc+/=');
+  expect(scriptNonce("img-src *, default-src 'nonce-d1'")).toBe('d1');
+  expect(scriptNonce("script-src 'self'; style-src 'nonce-s'")).toBeUndefined();
+  // Never anything that could leave the attribute.
+  expect(scriptNonce(`script-src 'nonce-a"><b'`)).toBeUndefined();
 });
 
 async function html(source: string, inject = true): Promise<string> {
@@ -108,16 +154,45 @@ describe('rewriteHtml', () => {
     expect(out).toContain('href="https://example.com/"');
   });
 
+  const TAG = '<script src="/p/5173/__wandr/preview.js"></script>';
+
   test('the preview script goes first: inside <html>, before anything of the page', async () => {
     const out = await html('<!doctype html><html><head><script src="/a.js"></script></head></html>');
-    expect(out.indexOf('<script>(()=>{')).toBeGreaterThan(out.indexOf('<html>'));
-    expect(out.indexOf('<script>(()=>{')).toBeLessThan(out.indexOf('<head>'));
-    expect(out.match(/__wandrPreview=1/g)?.length).toBe(1);
+    expect(out.indexOf(TAG)).toBeGreaterThan(out.indexOf('<html>'));
+    expect(out.indexOf(TAG)).toBeLessThan(out.indexOf('<head>'));
+    expect(out.split(TAG).length).toBe(2);
+    // A file of the preview's own, not inline: a policy of script-src 'self' allows it.
+    expect(out).not.toContain('__wandrPreview');
   });
 
   test('a page without <html> or <head> still gets it before its first element', async () => {
     const out = await html('<title>t</title><script src="/a.js"></script>');
-    expect(out.startsWith('<script>(()=>{')).toBe(true);
+    expect(out.startsWith(TAG)).toBe(true);
+  });
+
+  test('with the nonce the page policy wants', async () => {
+    const res = new Response('<html><head></head></html>', { headers: { 'content-type': 'text/html' } });
+    expect(await rewriteHtml(res, 5173, true, 'n0nce').text()).toContain(
+      '<script src="/p/5173/__wandr/preview.js" nonce="n0nce"></script>',
+    );
+  });
+
+  test('scheme-relative URLs to the dev server move under the prefix', async () => {
+    const out = await html('<script type="module" src="//localhost:5173/@vite/client"></script>');
+    expect(out).toContain('src="/p/5173/@vite/client"');
+  });
+
+  test('bytes in another encoding pass through as they are', async () => {
+    const page = new Uint8Array([
+      ...new TextEncoder().encode('<meta charset="iso-8859-1"><a href="/x">caf'),
+      0xe9,
+      ...new TextEncoder().encode('</a>'),
+    ]);
+    const res = new Response(page, { headers: { 'content-type': 'text/html' } });
+    const out = new Uint8Array(await rewriteHtml(res, 5173, false).arrayBuffer());
+    expect(Buffer.from(out).toString('latin1')).toBe(
+      '<meta charset="iso-8859-1"><a href="/p/5173/x">café</a>',
+    );
   });
 
   test('a fragment fetched by a script is rewritten without the script', async () => {
@@ -172,6 +247,7 @@ describe('previewScript', () => {
     call(win['fetch'], win, 'relative');
     call(win['fetch'], win, 'http://localhost:5173/x');
     call(win['fetch'], win, 'https://other.example/y');
+    call(win['fetch'], win, '//127.0.0.1:5173/z');
     xhr.open('GET', '/xhr');
     const Ws = win['WebSocket'];
     if (typeof Ws === 'function') {
@@ -186,6 +262,7 @@ describe('previewScript', () => {
       'relative',
       'https://box.example.ts.net/p/5173/x',
       'https://other.example/y',
+      'https://box.example.ts.net/p/5173/z',
       '/p/5173/xhr',
       'wss://box.example.ts.net/p/5173/?token=t',
       'wss://box.example.ts.net/p/5173/',
