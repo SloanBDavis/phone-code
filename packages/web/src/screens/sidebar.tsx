@@ -265,6 +265,11 @@ function SessionRow({ s, active, open }: { s: SessionInfo; active: boolean; open
         <span class="sb-main">
           <span class="sb-top">
             <span class="sb-title">{s.title}</span>
+            {s.machine && (
+              <span class="sb-machine" data-testid="session-machine" title={`On ${s.machine.name}`}>
+                {s.machine.name}
+              </span>
+            )}
             <span class="sb-time">{relTime(s.updatedAt, now.value)}</span>
           </span>
           <span class="sb-sub">

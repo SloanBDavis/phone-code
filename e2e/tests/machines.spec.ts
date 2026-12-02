@@ -10,7 +10,8 @@ import { Chat } from '../lib/chat.ts';
 import { Daemon, REPO } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { record } from '../lib/json.ts';
-import { call, list, newChat } from '../lib/protocol.ts';
+import { call, list, newChat as newChatOver } from '../lib/protocol.ts';
+import { closeSidebar, currentId, newChat, openComputer, send, waitTurn } from '../lib/ui.ts';
 import { WsClient } from '../lib/ws.ts';
 
 const ACP = join(REPO, 'e2e/fakes/fake-acp.mjs');
@@ -54,7 +55,7 @@ test('link a computer, see its chats, start one there and talk to it through the
 
   // A chat started there from the hub: it runs on the other computer.
   const folder = box.folder('from-the-hub');
-  const remoteId = await newChat(ws, 'claude', folder, { machine: id });
+  const remoteId = await newChatOver(ws, 'claude', folder, { machine: id });
   expect(remoteId.startsWith(`${id}~`)).toBe(true);
   const ownId = remoteId.slice(id.length + 1);
   const direct = await WsClient.connect(box, await box.pairToken());
@@ -94,4 +95,42 @@ test('a bad link is refused with a reason', async ({ daemon }) => {
   );
   expect(String(wrong)).toContain('invalid or expired code');
   ws.close();
+});
+
+test('in the app: link a computer from Settings, its chats in the sidebar, a chat started there', async ({
+  phone,
+}) => {
+  const box = await otherComputer();
+  const there = await Chat.open(box, 'claude', 'ui-there');
+  expect(await there.turn('hello')).toBe('completed');
+  const { pairUrl } = await box.newPairCode();
+
+  await openComputer(phone);
+  await phone.testId('machine-link').click();
+  await phone.testId('link-dialog').locator('input').fill(pairUrl);
+  await phone.testId('link-dialog').getByRole('button', { name: 'Link' }).click();
+  await expect(phone.testId('machine-row')).toHaveCount(1);
+  await expect(phone.testId('machine-status')).toHaveText('Connected');
+  await phone.testId('computer-close').click();
+  await expect(phone.testId('computer-sheet')).toHaveCount(0);
+  await closeSidebar(phone);
+
+  // Its chat, in the sidebar, with the computer's name.
+  const row = phone.page.locator(`[data-testid="session-row"][data-session-id$="~${there.id}"]`);
+  await expect(row).toHaveCount(1);
+  await expect(row.getByTestId('session-machine')).toHaveText(/.+/);
+
+  // A new chat there: pick the computer, send.
+  await newChat(phone, 'claude', {});
+  await phone.testId('composer-machine').click();
+  await phone
+    .testId('machine-menu')
+    .locator('[data-testid^="machine-"]:not([data-testid="machine-here"])')
+    .click();
+  await expect(phone.testId('composer-machine')).toHaveAttribute('data-machine', /.+/);
+  await send(phone, 'hello from the hub');
+  await expect(phone.testId('chat-machine')).toBeVisible();
+  const id = await currentId(phone);
+  expect(id).toContain('~');
+  await waitTurn(phone, 1);
 });
