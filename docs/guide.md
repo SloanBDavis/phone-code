@@ -14,6 +14,8 @@ wandr cursor connect   follow Cursor desktop chats (see "Cursor desktop app")
 wandr cursor disconnect
 wandr cursor status
 wandr update            install the latest version
+wandr update --beta     switch to beta versions and install the latest
+wandr update --stable   switch back to stable versions only
 ```
 
 Options: `--port <n>` (default 7777, or `$WANDR_PORT`), `--url <https url>`, `--tunnel`, `--local`, `--insecure`, `--host <addr>`, `--no-qr`. Run `wandr --help` for details. State (paired devices, chats, images, push keys) lives in `~/.wandr`, or `$WANDR_HOME`.
@@ -31,6 +33,16 @@ On a Mac with the app, the `wandr` command is the app's own `wandr` (`~/.local/b
 ### Updates
 
 `wandr update` installs the latest release over the `wandr` you are running, with the same script. When you start `wandr` at a terminal it looks for a newer release (at most once every 12 hours, by asking github.com where its latest release is) and offers to install it; say no (or leave the question unanswered for a minute) and it only mentions it from then on. `WANDR_NO_UPDATE_CHECK=1` turns the check off. A `wandr` installed with npm or built from source is not replaced this way; it tells you how to update instead. The Mac app updates itself from **Wandr > Check for Updates…**, and with it the `wandr` command, which is the app's own.
+
+### Beta versions
+
+New features land in betas first: versions like `0.7.0-beta.3`, built from the `beta` branch and published as pre-releases on GitHub. They have had less use than a stable version, so expect the odd rough edge, and say what you find.
+
+- **The Mac app:** turn on **Beta versions** in Settings (or **Wandr > Beta Versions** in the menu). The app looks for the newest beta straight away and offers it.
+- **The command:** `wandr update --beta`. From then on `wandr update` and the question at startup offer betas.
+- **A fresh install:** add `--beta`: `curl -fsSL https://raw.githubusercontent.com/SloanBDavis/wandr/main/install.sh | sh -s -- --beta`.
+
+On beta you get every new beta and every stable version, whichever is newest. A beta stays on beta until you switch it back: turn the setting off, or run `wandr update --stable`. Switching back does not install an older version: you stay on the beta you have until the next stable version, which is newer than it, comes out.
 
 An update that cannot be installed leaves you with what you had: a download that does not run never replaces your `wandr`, and the Mac app you have is put back if the new one cannot take its place.
 

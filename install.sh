@@ -9,6 +9,9 @@
 #   ... | sh -s -- --cli     the wandr command only
 #   ... | sh -s -- --app     the Mac app only (it has its own wandr inside)
 #   ... | sh -s -- --all     both (the command is then the app's own wandr)
+# Add --beta for the newest beta (built from the beta branch); a beta then keeps
+# updating to betas until you switch it back (wandr update --stable, or the
+# Mac app's Settings).
 #
 # Environment:
 #   WANDR_INSTALL   where the command goes (default: ~/.local/bin)
@@ -43,13 +46,15 @@ die() {
 # ---------------------------------------------------------------- what to install
 
 want=""
+beta=""
 for arg in "$@"; do
   case "$arg" in
     --cli) want=cli ;;
     --app) want=app ;;
     --all | --both) want=both ;;
+    --beta) beta=1 ;;
     -h | --help)
-      sed -n '2,22p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true
+      sed -n '2,26p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true
       exit 0
       ;;
     *) die "unknown option $arg (use --cli, --app or --all)" ;;
@@ -116,20 +121,35 @@ fi
 
 # ---------------------------------------------------------------- downloads
 
-if [ -n "${WANDR_BASE_URL:-}" ]; then
-  base="$WANDR_BASE_URL"
-elif [ "$VERSION" = latest ]; then
-  base="https://github.com/$REPO/releases/latest/download"
-else
-  base="https://github.com/$REPO/releases/download/$VERSION"
-fi
-
 if command -v curl >/dev/null 2>&1; then
   fetch() { curl -fsSL --retry 3 -o "$2" "$1"; }
 elif command -v wget >/dev/null 2>&1; then
   fetch() { wget -q -O "$2" "$1"; }
 else
   die "need curl or wget"
+fi
+
+# The newest beta: the newest release GitHub lists (betas are pre-releases, which
+# /releases/latest never names). Releases are created in version order, newest first.
+if [ -n "$beta" ] && [ "$VERSION" = latest ] && [ -z "${WANDR_BASE_URL:-}" ]; then
+  list="$(mktemp 2>/dev/null || mktemp -t wandr)"
+  fetch "https://api.github.com/repos/$REPO/releases?per_page=10" "$list" || die "could not list the releases on GitHub"
+  # One field per line, however the JSON is laid out.
+  VERSION="$(tr ',{' '\n\n' <"$list" | sed -n 's/^ *"tag_name": *"\(v[^"]*\)".*/\1/p' | head -n 1)"
+  rm -f "$list"
+  [ -n "$VERSION" ] || die "no release found on GitHub"
+  case "$VERSION" in
+    *-*) ;;
+    *) say "There is no beta newer than the latest stable version ($VERSION): installing that." ;;
+  esac
+fi
+
+if [ -n "${WANDR_BASE_URL:-}" ]; then
+  base="$WANDR_BASE_URL"
+elif [ "$VERSION" = latest ]; then
+  base="https://github.com/$REPO/releases/latest/download"
+else
+  base="https://github.com/$REPO/releases/download/$VERSION"
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
