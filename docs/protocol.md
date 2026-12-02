@@ -73,7 +73,7 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `session.delete`    | `id: string; sessionId: string`                                                         | Kills the process and removes the session.                                                                                                                                                                                                                                                             |
 | `fs.list`           | `id: string; path?: string; machine?: string`                                           | Directory listing for the "pick a folder" UI, here or on a linked `machine`. Result: FsListResult                                                                                                                                                                                                      |
 | `machines.link`     | `id: string; url: string`                                                               | Links another computer running wandr, from a pairing link it shows (`wandr pair` there): this one pairs with it like a phone does, and from then on lists its chats and can start chats there. Result: MachineInfo                                                                                     |
-| `machines.unlink`   | `id: string; machine: string`                                                           | Forgets a linked computer (and signs this one out of it). Result: none                                                                                                                                                                                                                                 |
+| `machines.unlink`   | `id: string; machine: string`                                                           | Forgets a linked computer (and signs this one out of it). Result: UnlinkResult                                                                                                                                                                                                                         |
 | `git.status`        | `id: string; sessionId: string`                                                         | The git repository a chat's folder is in: branch, upstream and the files changed against HEAD. Read-only. Result: GitStatus, or null when the folder is not in a repository.                                                                                                                           |
 | `git.diff`          | `id: string; sessionId: string; scope: GitDiffScope; path?: string`                     | File by file, with hunks: the working tree against HEAD, or what one turn changed (`TurnChanges.checkpoint`). `path` limits it to one file. Result: GitDiff                                                                                                                                            |
 | `git.commit`        | `id: string; sessionId: string; message: string; paths?: string[]`                      | Commits what is not committed in the chat's repository: every change, or only `paths` (relative to the top level). The user's identity, hooks and signing apply. Result: GitStatus (after the commit)                                                                                                  |
@@ -399,6 +399,17 @@ export interface HostInfo {
   machines?: MachineInfo[];
 }
 
+/**
+ * How `machines.unlink` went on the other computer. The computer is forgotten
+ * either way; when it could not be signed out (it was offline), `warning`
+ * says how to revoke this computer's access there.
+ */
+export interface UnlinkResult {
+  /** This computer's token there no longer works. */
+  signedOut: boolean;
+  warning?: string;
+}
+
 /** A computer linked to the one the app talks to. */
 export interface MachineInfo {
   /** Short id, the prefix of its sessions' ids here (`<id>~<its own session id>`). */
@@ -651,7 +662,7 @@ export type ClientMessage =
    * then on lists its chats and can start chats there. Result: MachineInfo
    */
   | { t: 'machines.link'; id: string; url: string }
-  /** Forgets a linked computer (and signs this one out of it). Result: none */
+  /** Forgets a linked computer (and signs this one out of it). Result: UnlinkResult */
   | { t: 'machines.unlink'; id: string; machine: string }
   /**
    * The git repository a chat's folder is in: branch, upstream and the files
@@ -1017,6 +1028,17 @@ export interface HandoffResponse {
  * websockets are closed.
  */
 
+/**
+ * GET /api/health, without a token. `instance` is a random id the daemon keeps
+ * in its state folder: a computer about to link another asks for it, to refuse
+ * a link back to itself, or to a computer it already links under another URL.
+ */
+export interface HealthResponse {
+  ok: true;
+  version: string;
+  instance?: string;
+}
+
 /** Result type helpers for rpc calls. */
 export interface RpcResults {
   'session.create': SessionInfo;
@@ -1042,7 +1064,7 @@ export interface RpcResults {
   'cursor.disconnect': CursorStatus;
   'host.info': HostInfo;
   'machines.link': MachineInfo;
-  'machines.unlink': undefined;
+  'machines.unlink': UnlinkResult;
 }
 
 /**

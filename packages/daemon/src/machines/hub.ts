@@ -17,11 +17,13 @@ import type {
   PairResponse,
   ServerMessage,
   SessionInfo,
+  UnlinkResult,
 } from '@wandr/protocol';
 import { log } from '../log.ts';
 import type { AttentionReason } from '../sessions/types.ts';
 import { UserError } from '../util/errors.ts';
 import { randomId } from '../util/files.ts';
+import { isLoopbackHost } from '../net/transport.ts';
 import { isRecord } from '../util/guards.ts';
 import { LinkStore, type MachineLink } from './links.ts';
 import { RemoteMachine, type SessionFrame } from './remote.ts';
@@ -47,6 +49,11 @@ export function parsePairLink(input: string): { origin: string; code: string } {
   if (code === null || code === '') throw new UserError('That link has no pairing code in it.');
   if (url.protocol !== 'https:' && url.protocol !== 'http:')
     throw new UserError('Only http(s) links can be linked.');
+  // The device token would cross the network in the clear.
+  if (url.protocol === 'http:' && !isLoopbackHost(url.hostname))
+    throw new UserError(
+      'That link is plain http: only an https link can be linked (http only for this same computer, localhost).',
+    );
   return { origin: url.origin, code };
 }
 
@@ -60,14 +67,23 @@ function asLocal(s: SessionInfo, m: MachineLink): SessionInfo {
   };
 }
 
-/** Results that carry a session there: as listed here. */
-function localResult(data: unknown, m: MachineLink): unknown {
-  if (isRecord(data) && typeof data['id'] === 'string' && typeof data['kind'] === 'string' && 'cwd' in data) {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a SessionInfo from a wandr daemon
+/** Requests answered with a SessionInfo (RpcResults). */
+const SESSION_ANSWERS: ReadonlySet<ClientMessage['t']> = new Set([
+  'session.create',
+  'session.rename',
+  'session.archive',
+  'git.watch',
+]);
+
+/** The answer to a request of type `t` there, with the sessions in it as listed here. */
+export function localResult(t: ClientMessage['t'], data: unknown, m: MachineLink): unknown {
+  if (SESSION_ANSWERS.has(t) && isRecord(data) && typeof data['id'] === 'string') {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the SessionInfo a wandr daemon answers these with
     return asLocal(data as unknown as SessionInfo, m);
   }
-  if (Array.isArray(data)) {
-    return data.map((r) =>
+  // ResumableSession[]: those already in wandr name their session.
+  if (t === 'history.list' && Array.isArray(data)) {
+    return data.map((r: unknown) =>
       isRecord(r) && typeof r['sessionId'] === 'string'
         ? { ...r, sessionId: `${m.id}${SEP}${r['sessionId']}` }
         : r,
@@ -85,6 +101,9 @@ export interface HubEvents {
 
 /** What a client connection gets from its tunnels. */
 export interface TunnelClient {
+  /** A frame of a session there, its id as listed here. */
+  frame(msg: SessionFrame): void;
+  /** Anything else for the client (an error the other computer reported). */
   send(msg: ServerMessage): void;
   /** Sessions there it subscribes to, as listed here. */
   readonly subs: ReadonlySet<string>;
@@ -97,68 +116,100 @@ export class Tunnels {
   constructor(
     private readonly hub: Hub,
     private readonly client: TunnelClient,
+    private readonly closed: (t: Tunnels) => void,
   ) {}
 
   private tunnel(machine: string): { remote: RemoteMachine; link: MachineLink } {
     const link = this.hub.link(machine);
-    let remote = this.open.get(machine);
-    if (remote === undefined) {
-      remote = new RemoteMachine(link, {
-        changed: () => undefined,
-        frame: (f) => this.client.send({ ...f, sessionId: `${link.id}${SEP}${f.sessionId}` }),
-        reconnected: () => {
-          // A fresh snapshot of each session there this client looks at.
-          for (const id of this.client.subs) {
-            const split = splitId(id);
-            if (split?.machine === machine) this.open.get(machine)?.send({ t: 'sub', sessionId: split.id });
-          }
-        },
-      });
-      this.open.set(machine, remote);
-      remote.connect();
-    }
+    const open = this.open.get(machine);
+    if (open !== undefined) return { remote: open, link };
+    const remote = new RemoteMachine(link, {
+      changed: () => undefined,
+      frame: (f) => this.client.frame({ ...f, sessionId: `${link.id}${SEP}${f.sessionId}` }),
+      ready: () => {
+        // Each session there this client looks at, with a fresh snapshot: the
+        // first time, and after the other computer was away.
+        for (const id of this.client.subs) {
+          const split = splitId(id);
+          if (split?.machine === machine) remote.send({ t: 'sub', sessionId: split.id });
+        }
+      },
+      error: (e) => {
+        // About this tunnel's own sign-in, not the client's: an app would take it as being unpaired.
+        if (e.code !== 'unauthorized' && e.code !== 'version') this.client.send(e);
+      },
+    });
+    this.open.set(machine, remote);
+    remote.connect();
     return { remote, link };
   }
 
   /** Sends a message about a session there (sub, approvals, keystrokes …). */
   send(machine: string, msg: ClientMessage): void {
     const { remote } = this.tunnel(machine);
-    if (!remote.send(msg)) {
-      // Not connected yet: it goes once it is (sub and the like should not be lost).
-      void remote.whenReady().then(
-        () => remote.send(msg),
-        () => undefined,
-      );
+    if (remote.send(msg)) return;
+    // Not connected: subscriptions are made on `ready` from the client's subs,
+    // however long that takes; the rest goes once it is connected, if soon.
+    if (msg.t === 'sub') return;
+    void this.later(remote, msg);
+  }
+
+  private async later(remote: RemoteMachine, msg: ClientMessage): Promise<void> {
+    try {
+      await remote.whenReady();
+    } catch {
+      return;
     }
+    remote.send(msg);
   }
 
   /** Asks it something; the answer, its sessions as listed here. */
   async rpc(machine: string, msg: Extract<ClientMessage, { id: string }>): Promise<unknown> {
     const { remote, link } = this.tunnel(machine);
     await remote.whenReady();
-    return localResult(await remote.rpc(msg), link);
+    return localResult(msg.t, await remote.rpc(msg), link);
+  }
+
+  /**
+   * Closes the tunnel to a computer that was unlinked or linked again (its
+   * token changed). Linked again, it opens anew if this client looks at a
+   * session there.
+   */
+  drop(machine: string, reopen: boolean): void {
+    const remote = this.open.get(machine);
+    if (remote === undefined) return;
+    remote.close();
+    this.open.delete(machine);
+    if (reopen && [...this.client.subs].some((id) => splitId(id)?.machine === machine)) this.tunnel(machine);
   }
 
   close(): void {
     for (const r of this.open.values()) r.close();
     this.open.clear();
+    this.closed(this);
   }
 }
 
 export class Hub {
   private readonly remotes = new Map<string, RemoteMachine>();
+  /** Every client's tunnels, to close those to a computer that is unlinked or linked again. */
+  private readonly live = new Set<Tunnels>();
   /** Waiting for a snapshot of a session there (snapshot()), by `<machine>~<its id>`. */
   private readonly snapshots = new Map<string, (items: ChatItem[]) => void>();
+  /** The snapshot being fetched for each such key, shared by everyone who asks meanwhile. */
+  private readonly fetching = new Map<string, Promise<ChatItem[]>>();
   /** Status last seen per session there: a change to `waiting` or a turn ending is news. */
   private readonly statuses = new Map<string, string>();
 
   private constructor(
     private readonly store: LinkStore,
     private readonly events: HubEvents,
+    /** This daemon's instance id (/api/health), to know a link back to itself. */
+    private readonly instance: string,
   ) {}
 
-  static async load(path: string, events: HubEvents): Promise<Hub> {
-    const hub = new Hub(await LinkStore.load(path), events);
+  static async load(path: string, events: HubEvents, instance: string): Promise<Hub> {
+    const hub = new Hub(await LinkStore.load(path), events, instance);
     for (const link of hub.store.all()) hub.watch(link);
     return hub;
   }
@@ -173,7 +224,7 @@ export class Hub {
         if (f.t !== 'chat.snapshot') return;
         this.snapshots.get(`${link.id}${SEP}${f.sessionId}`)?.(f.items);
       },
-      reconnected: () => undefined,
+      ready: () => undefined,
     });
     this.remotes.set(link.id, remote);
     remote.connect();
@@ -214,9 +265,28 @@ export class Hub {
     return [...this.remotes.values()].flatMap((r) => r.sessions.map((s) => asLocal(s, r.link)));
   }
 
+  /** Is that linked computer connected now? */
+  online(machine: string): boolean {
+    return this.remotes.get(machine)?.online === true;
+  }
+
   /** A client's tunnels (closed with the client). */
   tunnels(client: TunnelClient): Tunnels {
-    return new Tunnels(this, client);
+    const t = new Tunnels(this, client, (closed) => this.live.delete(closed));
+    this.live.add(t);
+    return t;
+  }
+
+  /** The instance id a wandr at `origin` reports; undefined from one too old to say. */
+  private async instanceOf(origin: string): Promise<string | undefined> {
+    let body: unknown;
+    try {
+      const res = await fetch(new URL('/api/health', origin), { signal: AbortSignal.timeout(15_000) });
+      body = await res.json();
+    } catch {
+      throw new UserError(`Could not reach ${origin}.`);
+    }
+    return isRecord(body) && typeof body['instance'] === 'string' ? body['instance'] : undefined;
   }
 
   /**
@@ -226,6 +296,13 @@ export class Hub {
   async add(pairLink: string, ownOrigin?: string): Promise<MachineInfo> {
     const { origin, code } = parsePairLink(pairLink);
     if (ownOrigin !== undefined && origin === ownOrigin) throw new UserError('That is this computer.');
+    // A URL proves little (localhost, a tailnet name and a tunnel can all lead
+    // here): ask which wandr it is before pairing with it.
+    const instance = await this.instanceOf(origin);
+    if (instance === this.instance) throw new UserError('That is this computer.');
+    const same = instance === undefined ? undefined : this.store.all().find((l) => l.instance === instance);
+    if (same !== undefined && same.url !== origin)
+      throw new UserError(`That is ${same.name}, already linked (${same.url}).`);
     let res: Response;
     try {
       res = await fetch(new URL('/api/pair', origin), {
@@ -260,11 +337,18 @@ export class Hub {
       token: pair.token,
       deviceId: pair.deviceId,
       ...(pair.host.platform ? { platform: pair.host.platform } : {}),
+      ...(instance === undefined ? {} : { instance }),
       linkedAt: Date.now(),
     };
     await this.store.add(link);
     this.remotes.get(link.id)?.close();
     this.watch(link);
+    // Linked again: the connections made with the old token close, and the token goes.
+    for (const t of this.live) t.drop(link.id, true);
+    if (existing !== undefined) {
+      const failed = await this.signOut(existing);
+      if (failed !== undefined) log.warn(`could not sign out the old link to ${existing.name}: ${failed}`);
+    }
     this.events.changed();
     log.info(`linked ${link.name} (${origin})`);
     const info = this.machines().find((m) => m.id === link.id);
@@ -272,19 +356,44 @@ export class Hub {
     return info;
   }
 
-  /** Forgets a linked computer, and signs this one out of it when it can. */
-  async remove(id: string): Promise<void> {
+  /** Signs this computer out of a linked one (its token there); why it could not, if it could not. */
+  private async signOut(link: MachineLink): Promise<string | undefined> {
+    try {
+      const res = await fetch(new URL('/api/unpair', link.url), {
+        method: 'POST',
+        headers: { authorization: `Bearer ${link.token}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      await res.body?.cancel();
+      // 401: the token does not work there any more anyway.
+      return res.ok || res.status === 401 ? undefined : `it answered HTTP ${res.status}`;
+    } catch {
+      return 'it is not reachable';
+    }
+  }
+
+  /**
+   * Forgets a linked computer, and signs this one out of it. When that fails
+   * (it is offline), it is forgotten here all the same, and the answer says
+   * how to revoke this computer there.
+   */
+  async remove(id: string): Promise<UnlinkResult> {
     const link = await this.store.remove(id);
     if (link === undefined) throw new UserError('That computer is not linked.');
     this.remotes.get(id)?.close();
     this.remotes.delete(id);
+    for (const t of this.live) t.drop(id, false);
     for (const key of this.statuses.keys()) if (key.startsWith(`${id}${SEP}`)) this.statuses.delete(key);
     this.events.changed();
-    await fetch(new URL('/api/unpair', link.url), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${link.token}` },
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => undefined);
+    const failed = await this.signOut(link);
+    if (failed === undefined) return { signedOut: true };
+    log.warn(`unlinked ${link.name}, but could not sign out of it: ${failed}`);
+    return {
+      signedOut: false,
+      warning:
+        `Unlinked here, but this computer could not be signed out of ${link.name} (${failed}): its access there still works. ` +
+        `To end it, run \`wandr revoke ${link.deviceId}\` on ${link.name} (\`wandr devices\` there lists it as "wandr on ${hostname()}").`,
+    };
   }
 
   close(): void {
@@ -296,15 +405,24 @@ export class Hub {
     const remote = this.remotes.get(machine);
     if (remote === undefined) throw new UserError('That computer is not linked any more.');
     await remote.whenReady();
-    return localResult(await remote.rpc(msg), remote.link);
+    return localResult(msg.t, await remote.rpc(msg), remote.link);
   }
 
   /** The items of a chat there, as they are now (`id` is its own id there). */
-  async snapshot(machine: string, id: string): Promise<ChatItem[]> {
+  snapshot(machine: string, id: string): Promise<ChatItem[]> {
+    const key = `${machine}${SEP}${id}`;
+    // One subscription per chat at a time: whoever asks meanwhile gets the same answer.
+    const fetching = this.fetching.get(key);
+    if (fetching !== undefined) return fetching;
+    const p = this.fetchSnapshot(machine, id, key).finally(() => this.fetching.delete(key));
+    this.fetching.set(key, p);
+    return p;
+  }
+
+  private async fetchSnapshot(machine: string, id: string, key: string): Promise<ChatItem[]> {
     const remote = this.remotes.get(machine);
     if (remote === undefined) throw new UserError('That computer is not linked any more.');
     await remote.whenReady();
-    const key = `${machine}${SEP}${id}`;
     try {
       return await new Promise<ChatItem[]>((resolve, reject) => {
         const timer = setTimeout(
@@ -332,5 +450,3 @@ export class Hub {
     });
   }
 }
-
-export type { SessionFrame };

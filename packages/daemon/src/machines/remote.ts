@@ -24,13 +24,18 @@ const MAX_BACKOFF_MS = 60_000;
 export type SessionFrame = Extract<ServerMessage, { sessionId: string }>;
 
 export interface RemoteEvents {
-  /** Its sessions or host info changed, or it connected or went away. */
+  /** Its own sessions or host info changed, or it connected or went away. */
   changed(): void;
   /** A frame for a session there, with that computer's own session id. */
   frame(frame: SessionFrame): void;
-  /** It came back after being away: subscriptions must be made again. */
-  reconnected(): void;
+  /** It is connected and signed in (the first time and after each reconnect): subscribe now. */
+  ready(): void;
+  /** It reported an error about something asked of it. */
+  error?(frame: Extract<ServerMessage, { t: 'error' }>): void;
 }
+
+/** The close code of a daemon that no longer accepts the token. */
+const REVOKED = 4401;
 
 interface Pending {
   resolve: (data: unknown) => void;
@@ -46,8 +51,9 @@ export class RemoteMachine {
   private retry: ReturnType<typeof setTimeout> | undefined;
   private counter = 0;
   private readonly pending = new Map<string, Pending>();
-  private everReady = false;
-  private readyWaiters: Array<() => void> = [];
+  /** It refused the token: retrying would not help. */
+  private refused = false;
+  private readyWaiters: Array<{ ok(): void; fail(): void }> = [];
   host: HostInfo | undefined;
   /** Its own sessions (not the ones it shows from computers linked to it). */
   sessions: SessionInfo[] = [];
@@ -63,7 +69,7 @@ export class RemoteMachine {
   }
 
   connect(): void {
-    if (this.closed) return;
+    if (this.closed || this.refused) return;
     const url = new URL('/ws', this.link.url);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     let ws: WebSocket;
@@ -83,7 +89,14 @@ export class RemoteMachine {
     });
     ws.addEventListener('close', (e) => {
       if (this.ws !== ws) return;
-      this.lost(e.code === 4401 ? 'it no longer accepts this computer: link it again' : 'not reachable');
+      if (e.code === REVOKED) {
+        // Unlinked or revoked there: the token will not work again, so stop asking.
+        this.refused = true;
+        log.warn(`${this.link.name} no longer accepts this computer; not retrying until it is linked again`);
+        this.lost('no longer accepting this computer: link it again');
+        return;
+      }
+      this.lost('not reachable');
     });
     ws.addEventListener('error', () => {
       // `close` follows; it says what happened.
@@ -100,8 +113,11 @@ export class RemoteMachine {
       p.reject(new UserError(`${this.link.name} is ${reason}.`));
     }
     this.pending.clear();
-    if (was) this.events.changed();
-    if (this.closed) return;
+    if (was || this.refused) this.events.changed();
+    if (this.closed || this.refused) {
+      this.failWaiters();
+      return;
+    }
     this.retry = setTimeout(() => this.connect(), this.backoff);
     this.backoff = Math.min(MAX_BACKOFF_MS, this.backoff * 2);
   }
@@ -112,6 +128,12 @@ export class RemoteMachine {
     this.ws?.close();
     this.ws = undefined;
     this.ready = false;
+    this.failWaiters();
+  }
+
+  /** It will not connect again: nobody should wait for it. */
+  private failWaiters(): void {
+    for (const w of this.readyWaiters.splice(0)) w.fail();
   }
 
   private onMessage(text: string): void {
@@ -125,16 +147,20 @@ export class RemoteMachine {
         this.ready = true;
         this.error = undefined;
         this.backoff = MIN_BACKOFF_MS;
-        if (this.everReady) this.events.reconnected();
-        this.everReady = true;
-        for (const w of this.readyWaiters.splice(0)) w();
+        this.events.ready();
+        for (const w of this.readyWaiters.splice(0)) w.ok();
         this.events.changed();
         return;
-      case 'sessions':
+      case 'sessions': {
         // Only that computer's own: the ones it shows from its links are theirs to tell.
-        this.sessions = msg.sessions.filter((s) => s.machine === undefined);
+        const own = msg.sessions.filter((s) => s.machine === undefined);
+        // Two computers linked both ways send each other every list they publish:
+        // only a real change is news, or they would echo it back and forth for ever.
+        if (JSON.stringify(own) === JSON.stringify(this.sessions)) return;
+        this.sessions = own;
         this.events.changed();
         return;
+      }
       case 'res': {
         const p = this.pending.get(msg.id);
         if (p === undefined) return;
@@ -146,6 +172,7 @@ export class RemoteMachine {
       }
       case 'error':
         log.debug(`${this.link.name}: ${msg.code}: ${msg.message}`);
+        this.events.error?.(msg);
         return;
       case 'pong':
         return;
@@ -167,16 +194,24 @@ export class RemoteMachine {
   /** Resolves once connected and signed in; fails after `timeoutMs`. */
   whenReady(timeoutMs = 15_000): Promise<void> {
     if (this.ready) return Promise.resolve();
+    const failure = (): UserError => new UserError(`${this.link.name} is ${this.error ?? 'not reachable'}.`);
+    if (this.closed || this.refused) return Promise.reject(failure());
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.readyWaiters = this.readyWaiters.filter((w) => w !== done);
-        reject(new UserError(`${this.link.name} is ${this.error ?? 'not reachable'}.`));
+        this.readyWaiters = this.readyWaiters.filter((w) => w !== waiter);
+        reject(failure());
       }, timeoutMs);
-      const done = (): void => {
-        clearTimeout(timer);
-        resolve();
+      const waiter = {
+        ok: (): void => {
+          clearTimeout(timer);
+          resolve();
+        },
+        fail: (): void => {
+          clearTimeout(timer);
+          reject(failure());
+        },
       };
-      this.readyWaiters.push(done);
+      this.readyWaiters.push(waiter);
     });
   }
 

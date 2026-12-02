@@ -18,6 +18,7 @@ import { readStatus } from './git/status.ts';
 import type { HostInfoProvider } from './host-info.ts';
 import type { Delegation } from './machines/delegate.ts';
 import { splitId, type Hub, type Tunnels } from './machines/hub.ts';
+import type { SessionFrame } from './machines/remote.ts';
 import { log } from './log.ts';
 import type { PushService } from './push.ts';
 import { ChatSession } from './sessions/chat.ts';
@@ -94,7 +95,11 @@ export class Connection implements Subscriber {
     private readonly ctx: ClientContext,
   ) {
     this.connId = ws.data.connId;
-    this.tunnels = ctx.hub.tunnels({ send: (m) => this.send(m), subs: this.subs });
+    this.tunnels = ctx.hub.tunnels({
+      frame: (f) => this.remoteFrame(f),
+      send: (m) => this.send(m),
+      subs: this.subs,
+    });
     this.helloTimer = setTimeout(() => {
       if (this.device === undefined) this.fail('unauthorized', 'hello timeout', 4401);
     }, HELLO_TIMEOUT_MS);
@@ -121,15 +126,32 @@ export class Connection implements Subscriber {
     if (this.subs.has(sessionId)) this.stale.add(sessionId);
   }
 
+  /**
+   * A frame of a session on a linked computer, under the same soft limit as
+   * this computer's: when the client is backed up, the subscription there is
+   * dropped, and made again with a fresh snapshot once the socket drains.
+   */
+  private remoteFrame(f: SessionFrame): void {
+    if (!this.subs.has(f.sessionId) || this.stale.has(f.sessionId)) return;
+    if (this.sendFrame(JSON.stringify(f))) return;
+    this.markStale(f.sessionId);
+    const split = splitId(f.sessionId);
+    if (split !== undefined) this.tunnels.send(split.machine, { t: 'unsub', sessionId: split.id });
+  }
+
   /** The socket drained: resubscribe stale sessions with a fresh snapshot. */
   onDrain(): void {
     for (const id of Array.from(this.stale)) {
       if (this.ws.getBufferedAmount() > SOFT_BUFFER_LIMIT) return;
       this.stale.delete(id);
-      const s = this.ctx.manager.get(id);
-      if (s !== undefined && this.subs.has(id)) {
-        this.attach(s, id).catch((err: unknown) => log.warn('resubscribe failed', err));
+      if (!this.subs.has(id)) continue;
+      const remote = splitId(id);
+      if (remote !== undefined) {
+        this.tunnels.send(remote.machine, { t: 'sub', sessionId: remote.id });
+        continue;
       }
+      const s = this.ctx.manager.get(id);
+      if (s !== undefined) this.attach(s, id).catch((err: unknown) => log.warn('resubscribe failed', err));
     }
   }
 
@@ -307,9 +329,14 @@ export class Connection implements Subscriber {
         ? undefined
         : { machine: split.machine, msg: { ...msg, sessionId: split.id } };
     }
-    if (msg.t === 'session.create' && msg.params.machine !== undefined) {
+    if (msg.t === 'session.create') {
+      // A side chat of a chat there starts there, beside it.
+      const fork = msg.params.forkOf === undefined ? undefined : splitId(msg.params.forkOf);
       const { machine, ...params } = msg.params;
-      return { machine, msg: { ...msg, params } };
+      if (fork !== undefined)
+        return { machine: fork.machine, msg: { ...msg, params: { ...params, forkOf: fork.id } } };
+      if (machine !== undefined) return { machine, msg: { ...msg, params } };
+      return undefined;
     }
     if (
       (msg.t === 'fs.list' || msg.t === 'host.info' || msg.t === 'history.list') &&
@@ -325,6 +352,7 @@ export class Connection implements Subscriber {
   private forward(machine: string, msg: RoutedMessage, original: RoutedMessage): void {
     if (original.t === 'sub') this.subs.add(original.sessionId);
     if (original.t === 'unsub') this.subs.delete(original.sessionId);
+    if (original.t === 'sub' || original.t === 'unsub') this.stale.delete(original.sessionId);
     if ('id' in msg) {
       this.rpc(msg.id, () => this.tunnels.rpc(machine, msg));
       return;
@@ -358,8 +386,9 @@ export class Connection implements Subscriber {
         this.rpc(msg.id, async () => {
           const deleted = await manager.delete(msg.sessionId);
           if (deleted === false) throw new RpcError('session not found');
-          // Its side chats went with it.
-          for (const id of this.subs) if (manager.get(id) === undefined) this.subs.delete(id);
+          // Its side chats went with it (sessions on linked computers are not this computer's to drop).
+          for (const id of this.subs)
+            if (splitId(id) === undefined && manager.get(id) === undefined) this.subs.delete(id);
           return deleted.worktreeKept === undefined ? undefined : deleted;
         });
         return;

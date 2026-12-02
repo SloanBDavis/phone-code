@@ -137,8 +137,13 @@ async function machinesCommand(
         process.stderr.write('Usage: wandr unlink <id>  (see `wandr machines`)\n');
         return 1;
       }
-      await client.unlink(arg);
-      process.stdout.write('Unlinked.\n');
+      const r = await client.unlink(arg);
+      if (r.warning !== undefined) {
+        // Forgotten here, but its token still works there: say so, and how to end it.
+        process.stderr.write(`${r.warning}\n`);
+        return 1;
+      }
+      process.stdout.write('Unlinked, and signed out of it.\n');
       return 0;
     }
     const list = await client.machines();

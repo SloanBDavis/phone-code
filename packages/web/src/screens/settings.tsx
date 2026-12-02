@@ -261,8 +261,11 @@ async function unlinkMachine(id: string, name: string): Promise<void> {
   });
   if (!ok) return;
   try {
-    await client.rpc({ t: 'machines.unlink', machine: id });
+    const r = await client.rpc({ t: 'machines.unlink', machine: id });
     await refreshHost();
+    // It was offline: forgotten here, but still signed in there until revoked there.
+    if (r.warning !== undefined)
+      await alertDialog({ title: `Still signed in on ${name}`, message: r.warning, confirm: 'OK' });
   } catch (e) {
     toast(e instanceof Error ? e.message : 'Could not unlink it', 'warn');
   }

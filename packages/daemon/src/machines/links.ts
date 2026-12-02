@@ -16,6 +16,8 @@ export interface MachineLink {
   /** This computer's device id there (to unpair). */
   deviceId: string;
   platform?: string;
+  /** Its daemon's instance id (/api/health): the same computer under another URL is refused. */
+  instance?: string;
   linkedAt: number;
 }
 
@@ -27,7 +29,8 @@ function isLink(v: unknown): v is MachineLink {
     typeof v['url'] === 'string' &&
     typeof v['token'] === 'string' &&
     typeof v['deviceId'] === 'string' &&
-    typeof v['linkedAt'] === 'number'
+    typeof v['linkedAt'] === 'number' &&
+    (v['instance'] === undefined || typeof v['instance'] === 'string')
   );
 }
 

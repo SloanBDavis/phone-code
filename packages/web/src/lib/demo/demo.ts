@@ -820,7 +820,7 @@ export class DemoTransport implements Transport {
         this.fail(msg.id, 'Linking computers is not part of the demo.');
         return;
       case 'machines.unlink':
-        this.ok(msg.id);
+        this.ok(msg.id, { signedOut: true });
         return;
       case 'git.watch': {
         const sim = this.sims.get(msg.sessionId);

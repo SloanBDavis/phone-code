@@ -272,6 +272,17 @@ export interface HostInfo {
   machines?: MachineInfo[];
 }
 
+/**
+ * How `machines.unlink` went on the other computer. The computer is forgotten
+ * either way; when it could not be signed out (it was offline), `warning`
+ * says how to revoke this computer's access there.
+ */
+export interface UnlinkResult {
+  /** This computer's token there no longer works. */
+  signedOut: boolean;
+  warning?: string;
+}
+
 /** A computer linked to the one the app talks to. */
 export interface MachineInfo {
   /** Short id, the prefix of its sessions' ids here (`<id>~<its own session id>`). */
@@ -524,7 +535,7 @@ export type ClientMessage =
    * then on lists its chats and can start chats there. Result: MachineInfo
    */
   | { t: 'machines.link'; id: string; url: string }
-  /** Forgets a linked computer (and signs this one out of it). Result: none */
+  /** Forgets a linked computer (and signs this one out of it). Result: UnlinkResult */
   | { t: 'machines.unlink'; id: string; machine: string }
   /**
    * The git repository a chat's folder is in: branch, upstream and the files
@@ -890,6 +901,17 @@ export interface HandoffResponse {
  * websockets are closed.
  */
 
+/**
+ * GET /api/health, without a token. `instance` is a random id the daemon keeps
+ * in its state folder: a computer about to link another asks for it, to refuse
+ * a link back to itself, or to a computer it already links under another URL.
+ */
+export interface HealthResponse {
+  ok: true;
+  version: string;
+  instance?: string;
+}
+
 /** Result type helpers for rpc calls. */
 export interface RpcResults {
   'session.create': SessionInfo;
@@ -915,7 +937,7 @@ export interface RpcResults {
   'cursor.disconnect': CursorStatus;
   'host.info': HostInfo;
   'machines.link': MachineInfo;
-  'machines.unlink': undefined;
+  'machines.unlink': UnlinkResult;
 }
 
 /**
