@@ -5,7 +5,7 @@ in brackets carry state worth asserting on.
 
 Demo mode (`/?demo=1`) gives deterministic fixtures: sessions `demo-auth` (pending
 permission), `demo-billing` (running Codex), `demo-chart` (pending question),
-`demo-shell` (terminal), `demo-vite` (finished turn with sub-agent, todos, table, code),
+`demo-shell` (terminal), `demo-vite` (finished turn with sub-agent, todos, table, code, and a dev server on :5173 to preview),
 `demo-dev` (exited terminal), `demo-gemini` (finished turn of an ACP-backed agent, Gemini CLI),
 `demo-notes`, `demo-design` (images in a bubble, a tool card and a message), `demo-ci` (archived).
 The demo host also has Antigravity not installed, slash commands, and All-chats results from four harnesses. `?demo=1&demoItems=2000` adds `demo-long`.
@@ -119,6 +119,16 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `branch-actions`, `git-push`, `push-error`                                            | push the branch                                                                       |
 | `git-pr` [`data-checks`], `pr-unavailable`                                            | the branch's pull request; why there can be none                                      |
 | `pr-open-form`, `pr-form`, `pr-title`, `pr-body`, `pr-draft`, `pr-submit`, `pr-error` | open a pull request                                                                   |
+
+## Previews
+
+| id                                                                                                     | element                                                                          |
+| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `preview-strip`, `preview-chip` [`data-port`]                                                          | a chat's or terminal's servers; each chip opens one                              |
+| `menu-preview-port`, `preview-port-dialog`, `preview-port-dialog-input`, `preview-port-dialog-confirm` | chat and terminal menu: preview a port typed by number                           |
+| `preview-layer` [`data-port`], `preview-frame`, `preview-address`                                      | the full-screen preview, the app's frame, where it is (`localhost:<port><path>`) |
+| `preview-close`, `preview-reload`, `preview-more`, `preview-menu`                                      | close, reload (with a new ticket), the menu                                      |
+| `preview-open-browser`, `preview-copy`, `preview-error`                                                | open in the browser, copy the localhost address; why it did not open             |
 
 ## Chat
 

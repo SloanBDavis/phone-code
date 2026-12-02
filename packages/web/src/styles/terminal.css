@@ -12,6 +12,19 @@
   bottom: calc(var(--safe-bottom) + var(--kb-h) + 18px);
 }
 
+/* A server the terminal started: its chip under the top bar, the terminal moved down for it. */
+.term-screen .preview-strip {
+  position: absolute;
+  z-index: 20;
+  top: calc(var(--safe-top) + 56px);
+  left: calc(var(--safe-left) + 10px);
+  max-width: calc(100% - var(--safe-left) - var(--safe-right) - 20px);
+}
+
+.term-screen:has(.preview-strip) .term-wrap {
+  top: calc(var(--safe-top) + 100px);
+}
+
 .kb-open .term-wrap {
   bottom: calc(var(--kb-h) + 14px);
 }

@@ -3,7 +3,8 @@
  * - App shell (index + hashed assets) is precached, so launch is instant and
  *   works offline; navigations are served cache-first and refreshed in the
  *   background (stale-while-revalidate), hashed assets are immutable.
- * - /api and /ws are never cached or intercepted.
+ * - /api and /ws are never cached or intercepted, nor are previews (/p/<port>/,
+ *   and what their pages ask for outside it): those are a dev server's.
  * - Web Push: shows the daemon's notification; tapping it opens the session.
  *
  * The build fills in the shell file list and a build id (see vite.config.ts).
@@ -33,8 +34,19 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+/** A request from a preview's page (it says where it was asked from). */
+const fromPreview = (req) => {
+  try {
+    const from = new URL(req.referrer);
+    return from.origin === self.location.origin && from.pathname.startsWith('/p/');
+  } catch {
+    return false;
+  }
+};
+
 const bypass = (url) =>
   url.origin !== self.location.origin ||
+  url.pathname.startsWith('/p/') ||
   url.pathname.startsWith('/api') ||
   url.pathname.startsWith('/ws') ||
   url.pathname === '/manifest.webmanifest' ||
@@ -44,7 +56,7 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (bypass(url)) return;
+  if (bypass(url) || fromPreview(req)) return;
 
   if (req.mode === 'navigate') {
     // App shell: instant from cache, refreshed in the background.

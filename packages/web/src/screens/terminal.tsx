@@ -19,6 +19,7 @@ import { usePaneButtons, wide as wideScreen } from '../ui/drawer';
 import { GlassButton, GlassSurface } from '../ui/glass';
 import { Icon } from '../ui/icons';
 import { openMenu, toast } from '../ui/overlay';
+import { askPreviewPort, PreviewStrip } from './preview/strip';
 
 const DARK: ITheme = {
   background: '#0c0c0e',
@@ -291,6 +292,12 @@ export default function TerminalScreen({
           { label: 'Rename', icon: 'pencil', onSelect: () => void renameSession(s) },
           { label: 'Clear screen', icon: 'refresh', onSelect: () => termRef.current?.clear() },
           {
+            label: 'Preview a port',
+            icon: 'globe',
+            onSelect: () => void askPreviewPort(),
+            testid: 'menu-preview-port',
+          },
+          {
             label: 'Archive',
             icon: 'archive',
             onSelect: () => void archiveSession(s),
@@ -356,6 +363,7 @@ export default function TerminalScreen({
           </>
         }
       />
+      <PreviewStrip sessionId={sessionId} />
       <GlassSurface class="keybar" data-testid="term-keybar">
         <div class="keys-fixed">
           <Key label="esc" data={'\x1b'} testid="key-esc" aria="Escape" onKey={sendKey} />
