@@ -73,7 +73,8 @@ test('opening one from the chat, then the watcher: a failing check, a comment, a
   await expect
     .poll(() => chat.of('notice').map((n) => n['text']))
     .toContain('Checks failed on pull request #7: test.');
-  expect(record(chat.info()['pr'])['checks']).toBe('failing');
+  // The list comes a moment after the notice (it is debounced).
+  await expect.poll(() => record(chat.info()['pr'])['checks']).toBe('failing');
 
   // Handed to the agent from now on: a comment becomes a message it gets.
   record(await call(chat.ws, { t: 'git.watch', sessionId: chat.id, mode: 'agent' }));
