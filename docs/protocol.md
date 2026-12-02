@@ -689,6 +689,79 @@ export interface FsListResult {
   entries: Array<{ name: string; dir: boolean; hidden: boolean }>;
 }
 
+// --------------------------------------------------------------------- git
+
+/** How a file differs from HEAD (index and working tree together). */
+export type GitChangeKind =
+  | 'added'
+  | 'modified'
+  | 'deleted'
+  | 'renamed'
+  | 'copied'
+  | 'typechange'
+  | 'untracked'
+  | 'conflicted';
+
+export interface GitFileChange {
+  /** Relative to the repository's top level, `/`-separated. */
+  path: string;
+  /** For a rename or copy: where it came from. */
+  from?: string;
+  kind: GitChangeKind;
+  /** Some of the change is staged (in the index). */
+  staged: boolean;
+  /** Lines added and removed against HEAD; absent for binary files and when not counted. */
+  added?: number;
+  removed?: number;
+  binary?: boolean;
+}
+
+/** A repository's state as `git.status` answers it. */
+export interface GitStatus {
+  /** The working tree's top level (absolute). */
+  root: string;
+  /** The branch checked out; absent when detached. */
+  branch?: string;
+  detached?: boolean;
+  /** HEAD's short commit id; absent before the first commit. */
+  head?: string;
+  upstream?: string;
+  /** Commits ahead of and behind `upstream` (as of the last fetch). */
+  ahead?: number;
+  behind?: number;
+  files: GitFileChange[];
+  /** More files changed than `files` lists. */
+  truncated?: boolean;
+  /** Total lines added and removed over `files`. */
+  added: number;
+  removed: number;
+}
+
+/** One file in a `GitDiff`. */
+export interface GitDiffFile {
+  path: string;
+  from?: string;
+  kind: GitChangeKind;
+  added?: number;
+  removed?: number;
+  binary?: boolean;
+  /** Its hunks (from the first `@@`), as `DiffView` shows them. Absent for binary files and when left out. */
+  patch?: string;
+  /** Left out: this file's hunks are too long to send. */
+  tooLarge?: boolean;
+  /** Left out: the hunks of the files before it already fill what one answer carries. */
+  omitted?: boolean;
+}
+
+/** What `git.diff` answers. */
+export interface GitDiff {
+  files: GitDiffFile[];
+  added: number;
+  removed: number;
+  /** The diff was too large for hunks: files and line counts only. */
+  truncated?: boolean;
+}
+
 export interface ResumableSession {
   agent: AgentId;
   resumeId: string;

@@ -1,0 +1,305 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { diffRevs, diffWorktree, unquote } from './diff.ts';
+import { findRepo, type Repo } from './repo.ts';
+import { GitError, git, gitText, safeRev } from './run.ts';
+import { parseNumstat, parsePorcelainV2, readStatus } from './status.ts';
+
+const made: string[] = [];
+afterAll(() => {
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+
+/** A fresh repository with git's identity set, so commits work anywhere. */
+async function repo(): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), 'wandr-git-'));
+  made.push(dir);
+  await gitText(dir, ['init', '-q', '-b', 'main']);
+  await gitText(dir, ['config', 'user.email', 'test@example.com']);
+  await gitText(dir, ['config', 'user.name', 'Test']);
+  return dir;
+}
+
+const write = (dir: string, path: string, text: string | Uint8Array): void => {
+  mkdirSync(join(dir, path, '..'), { recursive: true });
+  writeFileSync(join(dir, path), text);
+};
+
+async function repoOf(dir: string): Promise<Repo> {
+  const r = await findRepo(dir);
+  if (r === undefined) throw new Error(`${dir} is not a repository`);
+  return r;
+}
+
+/** The GitError a call fails with. */
+async function failure(p: Promise<unknown>): Promise<GitError> {
+  const err = await p.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+  if (!(err instanceof GitError)) throw new Error('expected a GitError');
+  return err;
+}
+
+async function commitAll(dir: string, message = 'commit'): Promise<void> {
+  await gitText(dir, ['add', '-A']);
+  await gitText(dir, ['commit', '-q', '-m', message]);
+}
+
+describe('findRepo', () => {
+  test('a repository, from a subfolder', async () => {
+    const dir = await repo();
+    write(dir, 'a/b.txt', 'x\n');
+    await commitAll(dir);
+    const r = await findRepo(join(dir, 'a'));
+    expect(r?.hasHead).toBe(true);
+    expect(r?.gitDir).toBe(join(r?.root ?? '', '.git'));
+    expect(r?.commonDir).toBe(r?.gitDir ?? '');
+  });
+  test('no commit yet', async () => {
+    const r = await findRepo(await repo());
+    expect(r?.hasHead).toBe(false);
+  });
+  test('not a repository', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wandr-nogit-'));
+    made.push(dir);
+    expect(await findRepo(dir)).toBeUndefined();
+  });
+  test('a linked worktree shares the common dir', async () => {
+    const dir = await repo();
+    write(dir, 'f.txt', '1\n');
+    await commitAll(dir);
+    const wt = join(dir, '..', `${dir.split('/').at(-1) ?? ''}-wt`);
+    made.push(wt);
+    await gitText(dir, ['worktree', 'add', '-q', '-b', 'side', wt]);
+    const main = await findRepo(dir);
+    const linked = await findRepo(wt);
+    expect(linked?.commonDir).toBe(main?.commonDir ?? '');
+    expect(linked?.gitDir).not.toBe(main?.gitDir ?? '');
+  });
+});
+
+describe('readStatus', () => {
+  test('clean', async () => {
+    const dir = await repo();
+    write(dir, 'f.txt', '1\n');
+    await commitAll(dir);
+    const s = await readStatus(await repoOf(dir));
+    expect(s.branch).toBe('main');
+    expect(s.files).toEqual([]);
+    expect(s.head).toMatch(/^[0-9a-f]{12}$/);
+  });
+
+  test('modified, staged, added, deleted, renamed, untracked and binary', async () => {
+    const dir = await repo();
+    write(dir, 'mod.txt', 'a\nb\nc\n');
+    write(dir, 'gone.txt', 'x\ny\n');
+    write(dir, 'old name.txt', 'one\ntwo\nthree\nfour\nfive\n');
+    write(dir, 'img.bin', new Uint8Array([0, 1, 2, 3]));
+    await commitAll(dir);
+    write(dir, 'mod.txt', 'a\nB\nc\nd\n');
+    rmSync(join(dir, 'gone.txt'));
+    await gitText(dir, ['mv', 'old name.txt', 'new name.txt']);
+    write(dir, 'staged.txt', 's\n');
+    await gitText(dir, ['add', 'staged.txt']);
+    write(dir, 'dir/untracked.txt', 'u1\nu2\nu3');
+    write(dir, 'img.bin', new Uint8Array([0, 9, 9, 9, 9]));
+    const s = await readStatus(await repoOf(dir));
+    const by = new Map(s.files.map((f) => [f.path, f]));
+    expect(by.get('mod.txt')).toMatchObject({ kind: 'modified', staged: false, added: 2, removed: 1 });
+    expect(by.get('gone.txt')).toMatchObject({ kind: 'deleted', added: 0, removed: 2 });
+    expect(by.get('new name.txt')).toMatchObject({ kind: 'renamed', from: 'old name.txt', staged: true });
+    expect(by.get('staged.txt')).toMatchObject({ kind: 'added', staged: true, added: 1, removed: 0 });
+    expect(by.get('dir/untracked.txt')).toMatchObject({ kind: 'untracked', staged: false, added: 3 });
+    expect(by.get('img.bin')).toMatchObject({ kind: 'modified', binary: true });
+    expect(s.added).toBe(2 + 1 + 3);
+    expect(s.removed).toBe(1 + 2);
+  });
+
+  test('before the first commit', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n2\n');
+    await gitText(dir, ['add', 'a.txt']);
+    write(dir, 'b.txt', 'x\n');
+    const s = await readStatus(await repoOf(dir));
+    expect(s.head).toBeUndefined();
+    expect(s.branch).toBe('main');
+    expect(s.files.find((f) => f.path === 'a.txt')).toMatchObject({ kind: 'added', added: 2 });
+    expect(s.files.find((f) => f.path === 'b.txt')).toMatchObject({ kind: 'untracked', added: 1 });
+  });
+
+  test('detached, and ahead of its upstream', async () => {
+    const dir = await repo();
+    write(dir, 'f.txt', '1\n');
+    await commitAll(dir, 'one');
+    await gitText(dir, ['branch', 'base']);
+    await gitText(dir, ['branch', '--set-upstream-to=base']);
+    write(dir, 'f.txt', '2\n');
+    await commitAll(dir, 'two');
+    let s = await readStatus(await repoOf(dir));
+    expect(s).toMatchObject({ branch: 'main', upstream: 'base', ahead: 1, behind: 0 });
+    await gitText(dir, ['checkout', '-q', '--detach']);
+    s = await readStatus(await repoOf(dir));
+    expect(s.detached).toBe(true);
+    expect(s.branch).toBeUndefined();
+  });
+
+  test('a conflict', async () => {
+    const dir = await repo();
+    write(dir, 'f.txt', 'base\n');
+    await commitAll(dir);
+    await gitText(dir, ['checkout', '-q', '-b', 'other']);
+    write(dir, 'f.txt', 'other\n');
+    await commitAll(dir);
+    await gitText(dir, ['checkout', '-q', 'main']);
+    write(dir, 'f.txt', 'main\n');
+    await commitAll(dir);
+    await gitText(dir, ['merge', 'other'], { okCodes: [1] });
+    const s = await readStatus(await repoOf(dir));
+    expect(s.files).toEqual([expect.objectContaining({ path: 'f.txt', kind: 'conflicted' })]);
+  });
+
+  test('status never takes the index lock', async () => {
+    const dir = await repo();
+    write(dir, 'f.txt', '1\n');
+    await commitAll(dir);
+    // Another git (the agent's) holds the lock: status still answers, and leaves it alone.
+    writeFileSync(join(dir, '.git', 'index.lock'), '');
+    write(dir, 'f.txt', '2\n');
+    const s = await readStatus(await repoOf(dir));
+    expect(s.files).toHaveLength(1);
+  });
+});
+
+describe('diff', () => {
+  test('the working tree: edits, new untracked files, deletions and odd names; the index is left alone', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n2\n3\n');
+    write(dir, 'gone.txt', 'bye\n');
+    await commitAll(dir);
+    write(dir, 'a.txt', '1\nTWO\n3\n4\n');
+    rmSync(join(dir, 'gone.txt'));
+    write(dir, 'new file.txt', 'hi\n');
+    write(dir, 'tab\tname.txt', 't\n');
+    write(dir, 'pic.bin', new Uint8Array([0, 1, 2]));
+    const before = await gitText(dir, ['status', '--porcelain']);
+    const d = await diffWorktree(await repoOf(dir));
+    const by = new Map(d.files.map((f) => [f.path, f]));
+    expect(by.get('a.txt')).toMatchObject({ kind: 'modified', added: 2, removed: 1 });
+    expect(by.get('a.txt')?.patch).toStartWith('@@ -1,3 +1,4 @@');
+    expect(by.get('a.txt')?.patch).toContain('+TWO\n');
+    expect(by.get('gone.txt')).toMatchObject({ kind: 'deleted', added: 0, removed: 1 });
+    expect(by.get('new file.txt')).toMatchObject({
+      kind: 'added',
+      added: 1,
+      removed: 0,
+      patch: '@@ -0,0 +1 @@\n+hi\n',
+    });
+    expect(by.get('tab\tname.txt')).toMatchObject({ kind: 'added', added: 1 });
+    expect(by.get('pic.bin')).toMatchObject({ kind: 'added', binary: true });
+    expect(by.get('pic.bin')?.patch).toBeUndefined();
+    expect(d).toMatchObject({ added: 4, removed: 2 });
+    expect(await gitText(dir, ['status', '--porcelain'])).toBe(before);
+  });
+
+  test('one file, and before the first commit', async () => {
+    const dir = await repo();
+    write(dir, 'x.txt', 'x\n');
+    write(dir, 'y.txt', 'y\n');
+    const d = await diffWorktree(await repoOf(dir), 'y.txt');
+    expect(d.files.map((f) => f.path)).toEqual(['y.txt']);
+  });
+
+  test('between two commits, with a rename', async () => {
+    const dir = await repo();
+    write(dir, 'old.txt', 'a\nb\nc\nd\ne\n');
+    await commitAll(dir, 'one');
+    const one = (await gitText(dir, ['rev-parse', 'HEAD'])).trim();
+    await gitText(dir, ['mv', 'old.txt', 'new.txt']);
+    write(dir, 'new.txt', 'a\nb\nc\nd\nE\n');
+    await commitAll(dir, 'two');
+    const d = await diffRevs(await repoOf(dir), one, 'HEAD');
+    expect(d.files).toEqual([
+      expect.objectContaining({ path: 'new.txt', from: 'old.txt', kind: 'renamed', added: 1, removed: 1 }),
+    ]);
+  });
+
+  test('a file too long to send is listed without its hunks', async () => {
+    const dir = await repo();
+    write(dir, 'f.txt', '');
+    await commitAll(dir);
+    write(dir, 'f.txt', 'line\n'.repeat(40_000));
+    write(dir, 'small.txt', 's\n');
+    const d = await diffWorktree(await repoOf(dir));
+    expect(d.files.find((f) => f.path === 'f.txt')).toMatchObject({ added: 40_000, tooLarge: true });
+    expect(d.files.find((f) => f.path === 'small.txt')?.patch).toBe('@@ -0,0 +1 @@\n+s\n');
+  });
+
+  test('unquote', () => {
+    expect(unquote('plain')).toBe('plain');
+    expect(unquote('"a\\tb"')).toBe('a\tb');
+    expect(unquote('"caf\\303\\251"')).toBe('café');
+  });
+});
+
+describe('run', () => {
+  test('a command that hangs is stopped at its timeout', async () => {
+    const dir = await repo();
+    const started = Date.now();
+    const err = await failure(git(dir, ['-c', 'alias.slow=!sleep 5', 'slow'], { timeoutMs: 300 }));
+    expect(err.message).toContain('took too long');
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+  test('output over the cap fails instead of filling memory', async () => {
+    const dir = await repo();
+    write(dir, 'big.txt', 'x'.repeat(10_000));
+    await commitAll(dir);
+    const err = await failure(git(dir, ['show', 'HEAD:big.txt'], { maxBytes: 1000 }));
+    expect(err.message).toContain('output too large');
+    expect((await git(dir, ['show', 'HEAD:big.txt'])).stdout.byteLength).toBe(10_000);
+  });
+  test("git's own message, without its prefix", async () => {
+    const dir = await repo();
+    const err = await failure(git(dir, ['show', 'nope']));
+    expect(err.message).toMatch(/^ambiguous argument 'nope'/);
+  });
+});
+
+describe('parsers', () => {
+  test('porcelain v2 paths with spaces, renames and copies', () => {
+    const z = [
+      '# branch.oid 0123456789abcdef0123456789abcdef01234567',
+      '# branch.head feature/x y',
+      '1 .M N... 100644 100644 100644 aaa bbb a file.txt',
+      '2 R. N... 100644 100644 100644 aaa bbb R100 to dir/b.txt',
+      'from dir/a.txt',
+      '2 C. N... 100644 100644 100644 aaa bbb C075 copy.txt',
+      'orig.txt',
+      '? new thing.txt',
+      '',
+    ].join('\0');
+    const { branch, entries } = parsePorcelainV2(z);
+    expect(branch).toEqual({ head: '0123456789ab', branch: 'feature/x y' });
+    expect(entries).toEqual([
+      { path: 'a file.txt', xy: '.M', kind: 'modified' },
+      { path: 'to dir/b.txt', from: 'from dir/a.txt', xy: 'R.', kind: 'renamed' },
+      { path: 'copy.txt', from: 'orig.txt', xy: 'C.', kind: 'copied' },
+      { path: 'new thing.txt', xy: '??', kind: 'untracked' },
+    ]);
+  });
+  test('numstat with a rename and a binary file', () => {
+    const z = ['3\t1\ta.txt', '0\t0\t', 'old.txt', 'new.txt', '-\t-\tpic.png', ''].join('\0');
+    const m = parseNumstat(z);
+    expect(m.get('a.txt')).toEqual({ added: 3, removed: 1 });
+    expect(m.get('new.txt')).toEqual({ added: 0, removed: 0 });
+    expect(m.get('pic.png')).toEqual({ binary: true });
+  });
+  test('safeRev refuses options and odd characters', () => {
+    expect(safeRev('HEAD')).toBe('HEAD');
+    expect(safeRev('refs/wandr/checkpoints/a/1/start')).toBe('refs/wandr/checkpoints/a/1/start');
+    for (const bad of ['-x', '--output=/tmp/x', 'a b', 'a:b', 'HEAD~1', ''])
+      expect(() => safeRev(bad)).toThrow();
+  });
+});
