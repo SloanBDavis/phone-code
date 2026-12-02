@@ -3,9 +3,10 @@ import { useEffect, useState } from 'preact/hooks';
 import type { FsListResult } from '@wandr/protocol';
 import '../styles/folder.css';
 import { client } from '../lib/client';
+import { askMachine, draftHarness, folderOn, hostOf } from '../lib/harness';
 import { host } from '../lib/state';
 import { recentDirs } from '../lib/storage';
-import { basename, tildify } from '../lib/util';
+import { basename, haptic, tildify } from '../lib/util';
 import { GlassButton } from '../ui/glass';
 import { Icon, Spinner } from '../ui/icons';
 
@@ -15,21 +16,24 @@ function shortPath(p: string, max = 38): string {
 }
 
 /**
- * Where the chat runs. Recent folders first (one tap), then a browser of the
- * host's folders (`fs.list`) starting at the current one.
+ * Where a new chat runs. With computers linked, which computer first; then
+ * recent folders (one tap, this computer's), then a browser of the computer's
+ * folders (`fs.list`) starting at the current one. The choice of computer
+ * counts once a folder is chosen.
  */
 export default function FolderSheet({
   start,
+  machine: startMachine,
   onPick,
   close,
-  machine,
 }: {
   start: string;
-  onPick: (path: string) => void;
+  /** The computer `start` is on: a linked one (MachineInfo id), or null for this one. */
+  machine: string | null;
+  onPick: (path: string, machine: string | null) => void;
   close: () => void;
-  /** A linked computer's folders (MachineInfo id) instead of this one's. */
-  machine?: string;
 }): JSX.Element {
+  const [machine, setMachine] = useState(startMachine);
   const [path, setPath] = useState(start);
   const [res, setRes] = useState<FsListResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +41,7 @@ export default function FolderSheet({
   useEffect(() => {
     let alive = true;
     setError(null);
-    client.rpc({ t: 'fs.list', path, ...(machine === undefined ? {} : { machine }) }).then(
+    client.rpc({ t: 'fs.list', path, ...(machine === null ? {} : { machine }) }).then(
       (r) => alive && setRes(r),
       (e: unknown) => alive && setError(e instanceof Error ? e.message : 'Could not list this folder'),
     );
@@ -45,14 +49,24 @@ export default function FolderSheet({
       alive = false;
     };
   }, [path, machine]);
-  const home = machine === undefined ? host.value?.home : undefined;
+  const home = hostOf(machine)?.home;
   const shown = res?.path ?? path;
   const dirs = (res?.entries ?? []).filter((e) => e.dir && (hidden || !e.hidden));
   // Recent folders are this computer's.
-  const recents = machine === undefined ? recentDirs().filter((r) => r !== shown) : [];
+  const recents = machine === null ? recentDirs().filter((r) => r !== shown) : [];
+  const linked = host.value?.machines ?? [];
   const pick = (p: string): void => {
-    onPick(p);
+    onPick(p, machine);
     close();
+  };
+  /** Another computer: its folder for new chats, its listing. */
+  const switchTo = (id: string | null): void => {
+    if (id === machine) return;
+    haptic('light');
+    if (id !== null) askMachine(id);
+    setMachine(id);
+    setRes(null);
+    setPath(folderOn(id, draftHarness.peek()));
   };
   return (
     <div class="folder-pane" data-testid="folder-picker">
@@ -67,6 +81,36 @@ export default function FolderSheet({
         />
       </div>
       <div class="sheet-scroll">
+        {linked.length > 0 && (
+          <div class="section">
+            <h3 class="section-head">Computer</h3>
+            <fieldset class="segmented folder-machines" aria-label="Computer" data-testid="folder-machines">
+              <button
+                type="button"
+                aria-pressed={machine === null}
+                data-testid="folder-machine"
+                data-machine=""
+                onClick={() => switchTo(null)}
+              >
+                <span>{host.value?.name ?? 'This computer'}</span>
+              </button>
+              {linked.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={machine === m.id}
+                  disabled={!m.online}
+                  title={m.online ? m.name : `${m.name} is offline`}
+                  data-testid="folder-machine"
+                  data-machine={m.id}
+                  onClick={() => switchTo(m.id)}
+                >
+                  <span>{m.name}</span>
+                </button>
+              ))}
+            </fieldset>
+          </div>
+        )}
         {recents.length > 0 && (
           <div class="section">
             <h3 class="section-head">Recent</h3>
