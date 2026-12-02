@@ -10,10 +10,11 @@
  * thumbnail cannot be made.
  */
 import type { DeviceStore } from '../auth/devices.ts';
+import { splitId, type Hub } from '../machines/hub.ts';
 import type { SessionManager } from '../sessions/manager.ts';
 import { SECURITY_HEADERS } from './static.ts';
 
-const ROUTE = /^\/api\/sessions\/([\w-]{1,128})\/images\/([0-9a-f]{32})$/;
+const ROUTE = /^\/api\/sessions\/([\w~-]{1,128})\/images\/([0-9a-f]{32})$/;
 
 export function isImageRoute(path: string): boolean {
   return path.startsWith('/api/sessions/');
@@ -29,7 +30,7 @@ function fail(status: number, error: string): Response {
 export async function serveImage(
   req: Request,
   url: URL,
-  deps: { devices: DeviceStore; manager: SessionManager },
+  deps: { devices: DeviceStore; manager: SessionManager; hub: Hub },
 ): Promise<Response> {
   if (req.method !== 'GET' && req.method !== 'HEAD') return fail(405, 'method not allowed');
   const h = req.headers.get('authorization');
@@ -38,8 +39,10 @@ export async function serveImage(
   const m = ROUTE.exec(url.pathname);
   const sessionId = m?.[1];
   const id = m?.[2];
-  if (sessionId === undefined || id === undefined || deps.manager.get(sessionId) === undefined)
-    return fail(404, 'not found');
+  if (sessionId === undefined || id === undefined) return fail(404, 'not found');
+  const remote = splitId(sessionId);
+  if (remote !== undefined) return remoteImage(deps.hub, remote, id, url.search);
+  if (deps.manager.get(sessionId) === undefined) return fail(404, 'not found');
   const wRaw = url.searchParams.get('w');
   let width: number | undefined;
   if (wRaw !== null) {
@@ -60,4 +63,27 @@ export async function serveImage(
   return new Response(req.method === 'HEAD' ? null : file.body, {
     headers: { ...headers, 'Content-Type': file.mediaType },
   });
+}
+
+/** An image of a session on a linked computer: fetched from it with this computer's token there. */
+async function remoteImage(
+  hub: Hub,
+  remote: { machine: string; id: string },
+  image: string,
+  search: string,
+): Promise<Response> {
+  try {
+    const res = await hub.image(remote.machine, `/api/sessions/${remote.id}/images/${image}${search}`);
+    if (!res.ok) return fail(res.status === 404 ? 404 : 502, 'not found');
+    return new Response(res.body, {
+      headers: {
+        ...SECURITY_HEADERS,
+        'Content-Type': res.headers.get('content-type') ?? 'application/octet-stream',
+        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
+        'Cache-Control': 'private, max-age=31536000, immutable',
+      },
+    });
+  } catch {
+    return fail(502, 'that computer is not reachable');
+  }
 }

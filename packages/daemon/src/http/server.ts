@@ -13,6 +13,7 @@ import {
   isProxied,
   transportRefusal,
 } from '../net/transport.ts';
+import { UserError } from '../util/errors.ts';
 import { isRecord, parseJson } from '../util/guards.ts';
 import { Connection, type ClientContext, type WsData } from '../ws-client.ts';
 import { isImageRoute, serveImage } from './images.ts';
@@ -243,6 +244,21 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
     if (path === '/_control/status' && req.method === 'GET') return json(opts.control.status());
     if (path === '/_control/pair' && req.method === 'POST') return json(opts.control.newPairCode());
     if (path === '/_control/devices' && req.method === 'GET') return json({ devices: opts.devices.list() });
+    if (path === '/_control/machines' && req.method === 'GET')
+      return json({ machines: opts.client.hub.machines() });
+    if ((path === '/_control/link' || path === '/_control/unlink') && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const arg = body?.[path === '/_control/link' ? 'url' : 'id'];
+      if (typeof arg !== 'string') return json({ error: 'bad request' }, 400);
+      try {
+        if (path === '/_control/link')
+          return json({ machine: await opts.client.hub.add(arg, publicOrigin()) });
+        await opts.client.hub.remove(arg);
+        return json({ ok: true });
+      } catch (err) {
+        return json({ error: err instanceof UserError ? err.message : 'failed' });
+      }
+    }
     if (path === '/_control/revoke' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const id = body?.['id'];
@@ -314,7 +330,11 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
       if (path === '/api/unpair' && req.method === 'POST') return unpair(req);
       if (path === '/api/health' && req.method === 'GET') return json({ ok: true, version: DAEMON_VERSION });
       if (isImageRoute(path))
-        return serveImage(req, url, { devices: opts.devices, manager: opts.client.manager });
+        return serveImage(req, url, {
+          devices: opts.devices,
+          manager: opts.client.manager,
+          hub: opts.client.hub,
+        });
       return json({ error: 'not found' }, 404);
     }
     if (req.method !== 'GET' && req.method !== 'HEAD')

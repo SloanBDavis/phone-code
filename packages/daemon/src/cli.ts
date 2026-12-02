@@ -31,6 +31,10 @@ Usage
   wandr pair             show a fresh pairing QR code (daemon must be running)
   wandr devices          list paired devices
   wandr revoke <id>      revoke a paired device (id or unique prefix)
+  wandr link <link>      link another computer running wandr (its \`wandr pair\` link):
+                             its chats show here, and chats can start there
+  wandr machines         list linked computers
+  wandr unlink <id>      forget a linked computer
   wandr cursor connect   follow your Cursor app chats on your phone and reply when a turn ends
   wandr cursor disconnect
                              remove wandr's hooks from Cursor (keeps your other hooks)
@@ -101,6 +105,56 @@ async function devicesCommand(home: string): Promise<number> {
     );
   }
   return 0;
+}
+
+/** `wandr machines | link <pairing link> | unlink <id>`: computers linked to this one (machines/hub.ts). */
+async function machinesCommand(
+  home: string,
+  action: 'list' | 'link' | 'unlink',
+  arg?: string,
+): Promise<number> {
+  const client = await ControlClient.connect(home);
+  if (client === undefined) {
+    process.stderr.write('wandr is not running: start it first (run `wandr`).\n');
+    return 1;
+  }
+  try {
+    if (action === 'link') {
+      if (arg === undefined || arg === '') {
+        process.stderr.write(
+          'Usage: wandr link <pairing link>\nOn the other computer, run `wandr pair` and copy the link it shows.\n',
+        );
+        return 1;
+      }
+      const m = await client.link(arg);
+      process.stdout.write(
+        `Linked ${bold(m.name)} (${m.url}). Its chats are listed with this computer's, and new chats can start there.\n`,
+      );
+      return 0;
+    }
+    if (action === 'unlink') {
+      if (arg === undefined || arg === '') {
+        process.stderr.write('Usage: wandr unlink <id>  (see `wandr machines`)\n');
+        return 1;
+      }
+      await client.unlink(arg);
+      process.stdout.write('Unlinked.\n');
+      return 0;
+    }
+    const list = await client.machines();
+    if (list.length === 0) {
+      process.stdout.write('No computers linked. Link one with `wandr link <pairing link>`.\n');
+      return 0;
+    }
+    for (const m of list) {
+      const state = m.online ? 'online' : `offline${m.error === undefined ? '' : `: ${m.error}`}`;
+      process.stdout.write(`${bold(m.id)}  ${m.name}  ${dim(`${m.url} · ${state}`)}\n`);
+    }
+    return 0;
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
 }
 
 async function revokeCommand(home: string, id: string | undefined): Promise<number> {
@@ -317,6 +371,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     }
     case 'revoke':
       return revokeCommand(home, arg);
+    case 'machines':
+      return machinesCommand(home, 'list');
+    case 'link':
+      return machinesCommand(home, 'link', arg);
+    case 'unlink':
+      return machinesCommand(home, 'unlink', arg);
     default:
       process.stderr.write(`Unknown command "${command}".\n\n${HELP}`);
       return 1;

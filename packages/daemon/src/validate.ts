@@ -123,6 +123,8 @@ function createParams(v: unknown): CreateSessionParams {
   if (cwd !== undefined) out.cwd = cwd;
   const title = optStr(p, 'title', 200);
   if (title !== undefined) out.title = title;
+  const machine = optStr(p, 'machine', 32);
+  if (machine !== undefined) out.machine = machine;
   if (p['worktree'] !== undefined) {
     const w = obj(p['worktree'], 'worktree');
     const name = optStr(w, 'name', 2000);
@@ -165,8 +167,11 @@ function parseObject(o: Obj): ClientMessage {
       return { t, id: str(o, 'id', ID_MAX, 1), sessionId: str(o, 'sessionId', ID_MAX, 1) };
     case 'cursor.connect':
     case 'cursor.disconnect':
-    case 'host.info':
       return { t, id: str(o, 'id', ID_MAX, 1) };
+    case 'host.info': {
+      const machine = optStr(o, 'machine', 32);
+      return { t, id: str(o, 'id', ID_MAX, 1), ...(machine === undefined ? {} : { machine }) };
+    }
     case 'git.status':
     case 'git.push':
     case 'git.pr':
@@ -229,16 +234,28 @@ function parseObject(o: Obj): ClientMessage {
     }
     case 'fs.list': {
       const path = optStr(o, 'path', 4096);
-      return { t, id: str(o, 'id', ID_MAX, 1), ...(path === undefined ? {} : { path }) };
+      const machine = optStr(o, 'machine', 32);
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        ...(path === undefined ? {} : { path }),
+        ...(machine === undefined ? {} : { machine }),
+      };
     }
+    case 'machines.link':
+      return { t, id: str(o, 'id', ID_MAX, 1), url: str(o, 'url', 4096, 1) };
+    case 'machines.unlink':
+      return { t, id: str(o, 'id', ID_MAX, 1), machine: str(o, 'machine', 32, 1) };
     case 'history.list': {
       const agent = optAgent(o, 'agent');
       const query = historyQuery(o['query']);
+      const machine = optStr(o, 'machine', 32);
       return {
         t,
         id: str(o, 'id', ID_MAX, 1),
         ...(agent === undefined ? {} : { agent }),
         ...(query === undefined ? {} : { query }),
+        ...(machine === undefined ? {} : { machine }),
       };
     }
     case 'session.archive': {

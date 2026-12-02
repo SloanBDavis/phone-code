@@ -71,7 +71,9 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `session.create`    | `id: string; params: CreateSessionParams`                                               |                                                                                                                                                                                                                                                                                                        |
 | `session.rename`    | `id: string; sessionId: string; title: string`                                          |                                                                                                                                                                                                                                                                                                        |
 | `session.delete`    | `id: string; sessionId: string`                                                         | Kills the process and removes the session.                                                                                                                                                                                                                                                             |
-| `fs.list`           | `id: string; path?: string`                                                             | Directory listing for the "pick a folder" UI. Result: FsListResult                                                                                                                                                                                                                                     |
+| `fs.list`           | `id: string; path?: string; machine?: string`                                           | Directory listing for the "pick a folder" UI, here or on a linked `machine`. Result: FsListResult                                                                                                                                                                                                      |
+| `machines.link`     | `id: string; url: string`                                                               | Links another computer running wandr, from a pairing link it shows (`wandr pair` there): this one pairs with it like a phone does, and from then on lists its chats and can start chats there. Result: MachineInfo                                                                                     |
+| `machines.unlink`   | `id: string; machine: string`                                                           | Forgets a linked computer (and signs this one out of it). Result: none                                                                                                                                                                                                                                 |
 | `git.status`        | `id: string; sessionId: string`                                                         | The git repository a chat's folder is in: branch, upstream and the files changed against HEAD. Read-only. Result: GitStatus, or null when the folder is not in a repository.                                                                                                                           |
 | `git.diff`          | `id: string; sessionId: string; scope: GitDiffScope; path?: string`                     | File by file, with hunks: the working tree against HEAD, or what one turn changed (`TurnChanges.checkpoint`). `path` limits it to one file. Result: GitDiff                                                                                                                                            |
 | `git.commit`        | `id: string; sessionId: string; message: string; paths?: string[]`                      | Commits what is not committed in the chat's repository: every change, or only `paths` (relative to the top level). The user's identity, hooks and signing apply. Result: GitStatus (after the commit)                                                                                                  |
@@ -82,8 +84,8 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `git.createPr`      | `id: string; sessionId: string; title: string; body: string; draft?: boolean`           | Opens a pull request for the branch checked out, pushing it first. Result: GitPr                                                                                                                                                                                                                       |
 | `cursor.connect`    | `id: string`                                                                            | Installs (or removes) wandr's hooks in Cursor's user hooks (~/.cursor/hooks.json, keeping every other hook). Answered with the new `HostInfo.cursor`.                                                                                                                                                  |
 | `cursor.disconnect` | `id: string`                                                                            |                                                                                                                                                                                                                                                                                                        |
-| `host.info`         | `id: string`                                                                            | The host as it is now (what `ready` carried when the socket opened): looks for the agents again, at most every few seconds, so one installed or signed in to since the daemon started shows up without a restart. Result: HostInfo                                                                     |
-| `history.list`      | `id: string; agent?: AgentId; query?: HistoryQuery`                                     | Past agent sessions found on the host that can be resumed. Result: ResumableSession[] With `query` (even `{}`): "All chats", see HistoryQuery. Without it: the older resume picker (native agents only unless `agent` is given, newest 50).                                                            |
+| `host.info`         | `id: string; machine?: string`                                                          | The host as it is now (what `ready` carried when the socket opened): looks for the agents again, at most every few seconds, so one installed or signed in to since the daemon started shows up without a restart. Result: HostInfo                                                                     |
+| `history.list`      | `id: string; agent?: AgentId; query?: HistoryQuery; machine?: string`                   | Past agent sessions found on the host that can be resumed. Result: ResumableSession[] With `query` (even `{}`): "All chats", see HistoryQuery. Without it: the older resume picker (native agents only unless `agent` is given, newest 50).                                                            |
 | `session.archive`   | `id: string; sessionId: string; archived: boolean`                                      | Hide a session from the sidebar (or bring it back). Result: SessionInfo                                                                                                                                                                                                                                |
 | `session.commands`  | `id: string; sessionId: string`                                                         | Slash commands available in a session right now. Result: SlashCommand[]                                                                                                                                                                                                                                |
 | `sub`               | `sessionId: string; afterSeq?: number`                                                  |                                                                                                                                                                                                                                                                                                        |
@@ -327,6 +329,8 @@ export interface SessionInfo {
   parentId?: string;
   /** The chat's own git worktree (CreateSessionParams.worktree); its folder is in it. */
   worktree?: SessionWorktree;
+  /** The linked computer the session runs on (HostInfo.machines); absent: this one. */
+  machine?: { id: string; name: string };
   /**
    * The pull request of the chat's branch, once one was opened or looked up
    * from the chat (git.createPr, git.pr), as last seen. While it is open the
@@ -387,6 +391,27 @@ export interface HostInfo {
   shell: string;
   /** How the phone reaches the host, so the app can say what works and what does not. */
   connection?: ConnectionInfo;
+  /**
+   * Other computers linked to this one (machines.link): their chats are in
+   * this one's session list, marked with `SessionInfo.machine`, and new chats
+   * can start there (`CreateSessionParams.machine`). Absent from older daemons.
+   */
+  machines?: MachineInfo[];
+}
+
+/** A computer linked to the one the app talks to. */
+export interface MachineInfo {
+  /** Short id, the prefix of its sessions' ids here (`<id>~<its own session id>`). */
+  id: string;
+  /** Its host name. */
+  name: string;
+  /** Its wandr URL. */
+  url: string;
+  /** Connected now. */
+  online: boolean;
+  /** Why it is not connected, when it is not. */
+  error?: string;
+  platform?: string;
 }
 
 export interface ConnectionInfo {
@@ -618,8 +643,16 @@ export type ClientMessage =
   | { t: 'session.rename'; id: string; sessionId: string; title: string }
   /** Kills the process and removes the session. */
   | { t: 'session.delete'; id: string; sessionId: string }
-  /** Directory listing for the "pick a folder" UI. Result: FsListResult */
-  | { t: 'fs.list'; id: string; path?: string }
+  /** Directory listing for the "pick a folder" UI, here or on a linked `machine`. Result: FsListResult */
+  | { t: 'fs.list'; id: string; path?: string; machine?: string }
+  /**
+   * Links another computer running wandr, from a pairing link it shows
+   * (`wandr pair` there): this one pairs with it like a phone does, and from
+   * then on lists its chats and can start chats there. Result: MachineInfo
+   */
+  | { t: 'machines.link'; id: string; url: string }
+  /** Forgets a linked computer (and signs this one out of it). Result: none */
+  | { t: 'machines.unlink'; id: string; machine: string }
   /**
    * The git repository a chat's folder is in: branch, upstream and the files
    * changed against HEAD. Read-only. Result: GitStatus, or null when the
@@ -664,13 +697,13 @@ export type ClientMessage =
    * agents again, at most every few seconds, so one installed or signed in to since
    * the daemon started shows up without a restart. Result: HostInfo
    */
-  | { t: 'host.info'; id: string }
+  | { t: 'host.info'; id: string; machine?: string }
   /**
    * Past agent sessions found on the host that can be resumed. Result: ResumableSession[]
    * With `query` (even `{}`): "All chats", see HistoryQuery. Without it: the
    * older resume picker (native agents only unless `agent` is given, newest 50).
    */
-  | { t: 'history.list'; id: string; agent?: AgentId; query?: HistoryQuery }
+  | { t: 'history.list'; id: string; agent?: AgentId; query?: HistoryQuery; machine?: string }
   /** Hide a session from the sidebar (or bring it back). Result: SessionInfo */
   | { t: 'session.archive'; id: string; sessionId: string; archived: boolean }
   /** Slash commands available in a session right now. Result: SlashCommand[] */
@@ -748,6 +781,8 @@ export interface CreateSessionParams {
    * Fails when `cwd` is not in a repository.
    */
   worktree?: { name?: string };
+  /** Start it on a linked computer (a MachineInfo id) instead of this one. */
+  machine?: string;
   /** Terminal only: initial size. */
   cols?: number;
   rows?: number;
@@ -1006,6 +1041,8 @@ export interface RpcResults {
   'cursor.connect': CursorStatus;
   'cursor.disconnect': CursorStatus;
   'host.info': HostInfo;
+  'machines.link': MachineInfo;
+  'machines.unlink': undefined;
 }
 
 /**

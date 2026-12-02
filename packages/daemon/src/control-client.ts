@@ -1,4 +1,5 @@
 /** CLI side of the local control endpoint (`wandr pair|devices|revoke`). */
+import type { MachineInfo } from '@wandr/protocol';
 import type { PublicDevice } from './auth/devices.ts';
 import { statePaths } from './config.ts';
 import type { ControlFile, PairCode } from './daemon.ts';
@@ -54,12 +55,17 @@ export class ControlClient {
     }
   }
 
-  private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+  private async call(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+    timeoutMs = 3000,
+  ): Promise<unknown> {
     const res = await fetch(`http://127.0.0.1:${this.file.port}${path}`, {
       method,
       headers: { 'x-wandr-control': this.file.token, 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`daemon answered ${res.status}`);
     return res.json();
@@ -79,6 +85,28 @@ export class ControlClient {
     return Array.isArray(list) ? list.filter(isPublicDevice) : [];
   }
 
+  /** The computers linked to this one. */
+  async machines(): Promise<MachineInfo[]> {
+    const r = await this.call('GET', '/_control/machines');
+    const list: unknown = isRecord(r) ? r['machines'] : undefined;
+    return Array.isArray(list) ? list.filter(isMachine) : [];
+  }
+
+  /** Links the computer whose pairing link this is; fails with what went wrong. */
+  async link(url: string): Promise<MachineInfo> {
+    const r = await this.call('POST', '/_control/link', { url }, 30_000);
+    const machine: unknown = isRecord(r) ? r['machine'] : undefined;
+    if (isMachine(machine)) return machine;
+    throw new Error(
+      isRecord(r) && typeof r['error'] === 'string' ? r['error'] : 'the daemon did not link it',
+    );
+  }
+
+  async unlink(id: string): Promise<void> {
+    const r = await this.call('POST', '/_control/unlink', { id }, 15_000);
+    if (isRecord(r) && typeof r['error'] === 'string') throw new Error(r['error']);
+  }
+
   /** The revoked device and the devices paired through it, or null if none matches. */
   async revoke(id: string): Promise<{ revoked: PublicDevice; also: PublicDevice[] } | null> {
     const r = await this.call('POST', '/_control/revoke', { id });
@@ -87,4 +115,13 @@ export class ControlClient {
     if (!isPublicDevice(revoked)) return null;
     return { revoked, also: Array.isArray(also) ? also.filter(isPublicDevice) : [] };
   }
+}
+
+function isMachine(v: unknown): v is MachineInfo {
+  return (
+    isRecord(v) &&
+    typeof v['id'] === 'string' &&
+    typeof v['name'] === 'string' &&
+    typeof v['online'] === 'boolean'
+  );
 }

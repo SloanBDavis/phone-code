@@ -1,3 +1,4 @@
+import type { SessionInfo } from '@wandr/protocol';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -7,6 +8,7 @@ import { PairingCodes } from './auth/pairing.ts';
 import { DEFAULT_PORT, stateDir, statePaths } from './config.ts';
 import { PrWatcher } from './git/pr-watch.ts';
 import { HostInfoProvider } from './host-info.ts';
+import { Hub } from './machines/hub.ts';
 import { startServer } from './http/server.ts';
 import { WebAssets } from './http/web-assets.ts';
 import { log } from './log.ts';
@@ -114,15 +116,30 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   // fed by /_control/cursor/<event> instead of a process.
   const cursor = new CursorBridge({ hasDevices: () => devices.all().length > 0 });
   const adapters = { ...opts.adapters, [CURSOR_APP]: cursor.adapter() };
+  // Linked computers (machines/hub.ts): their chats are listed with this one's.
+  const hubRef: { current?: Hub } = {};
+  const allSessions = (local: SessionInfo[]): SessionInfo[] =>
+    hubRef.current === undefined
+      ? local
+      : [...local, ...hubRef.current.sessions()].toSorted((a, b) => b.updatedAt - a.updatedAt);
+  const publishSessions = (local: SessionInfo[]): void => {
+    serverRef.current?.publish(
+      SESSIONS_TOPIC,
+      JSON.stringify({ t: 'sessions', sessions: allSessions(local) }),
+    );
+  };
   const manager = await SessionManager.load(paths, adapters, {
-    sessions(list) {
-      serverRef.current?.publish(SESSIONS_TOPIC, JSON.stringify({ t: 'sessions', sessions: list }));
-    },
+    sessions: publishSessions,
     attention(session, reason) {
       push?.notify(session, reason);
     },
   });
   await manager.ensureDirs();
+  const hub = await Hub.load(join(paths.root, 'links.json'), {
+    changed: () => publishSessions(manager.list()),
+    attention: (session, reason) => push?.notify(session, reason),
+  });
+  hubRef.current = hub;
 
   cursor.attachManager(manager);
   // Chats' open pull requests, read every couple of minutes (git/pr-watch.ts).
@@ -139,7 +156,15 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   manager.catalogCommands = (agent) => host.commandsFor(agent);
   const pairing = new PairingCodes();
   const registry = new ConnectionRegistry();
-  const client: ClientContext = { devices, manager, host, push, registry };
+  const client: ClientContext = {
+    devices,
+    manager,
+    host,
+    push,
+    registry,
+    hub,
+    sessions: () => allSessions(manager.list()),
+  };
   const insecure = opts.insecure === true;
   const hostname = opts.hostname ?? (insecure ? '0.0.0.0' : '127.0.0.1');
   let publicUrl = '';
@@ -227,6 +252,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
       proxy.stop();
       assets.close();
       prWatcher.stop();
+      hub.close();
       await manager.shutdown();
       ScreenWorker.shared().terminate();
       await devices.flush();
