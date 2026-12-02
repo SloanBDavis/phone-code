@@ -44,6 +44,11 @@ export interface LiveSession {
   subscribe(sub: Subscriber, afterSeq?: number): Promise<void>;
   unsubscribe(sub: Subscriber): void;
   hasSubscribers(): boolean;
+  /**
+   * The processes it runs now (the agent, the shell). Their descendants count
+   * as this session's: dev servers they start are offered for previews.
+   */
+  pids(): number[];
   rename(title: string): void;
   toRecord(): PersistedSession;
   /** Flush buffers to disk (daemon shutdown). */

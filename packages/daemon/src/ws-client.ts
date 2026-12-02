@@ -4,6 +4,8 @@ import {
   type ClientMessage,
   type ErrorCode,
   type HostInfo,
+  type PreviewServer,
+  type PreviewTicket,
   type ServerMessage,
 } from '@wandr/protocol';
 import type { DeviceRecord, DeviceStore } from './auth/devices.ts';
@@ -16,6 +18,10 @@ import { findRepo, type Repo } from './git/repo.ts';
 import { readStatus } from './git/status.ts';
 import type { HostInfoProvider } from './host-info.ts';
 import { log } from './log.ts';
+import { TICKET_PARAM, type PreviewAuth } from './preview/auth.ts';
+import type { PortScanner } from './preview/ports.ts';
+import type { PreviewSocket } from './preview/proxy.ts';
+import { prefixOf } from './preview/rewrite.ts';
 import type { PushService } from './push.ts';
 import { ChatSession } from './sessions/chat.ts';
 import type { SessionManager } from './sessions/manager.ts';
@@ -34,6 +40,8 @@ export interface WsData {
   connId: number;
   ip: string;
   conn?: Connection;
+  /** A preview's WebSocket, passed through to a dev server (preview/proxy.ts). */
+  preview?: PreviewSocket;
 }
 
 export interface ClientContext {
@@ -42,6 +50,7 @@ export interface ClientContext {
   host: HostInfoProvider;
   push: PushService | undefined;
   registry: ConnectionRegistry;
+  previews: { scanner: PortScanner; auth: PreviewAuth };
 }
 
 class RpcError extends UserError {}
@@ -284,6 +293,37 @@ export class Connection implements Subscriber {
     return undefined;
   }
 
+  /** Servers the sessions' processes listen on (all sessions, or one). */
+  private async previewList(sessionId: string | undefined): Promise<PreviewServer[]> {
+    const { manager, previews } = this.ctx;
+    const roots = new Map<number, string>();
+    for (const info of manager.list()) {
+      if (sessionId !== undefined && info.id !== sessionId) continue;
+      for (const pid of manager.get(info.id)?.pids() ?? []) roots.set(pid, info.id);
+    }
+    return roots.size === 0 ? [] : previews.scanner.servers(roots);
+  }
+
+  /** A ticket for this device to open a port's preview (preview/auth.ts). */
+  private async previewOpen(port: number, path = '/'): Promise<PreviewTicket> {
+    const device = this.device;
+    if (device === undefined) throw new RpcError('not authenticated');
+    const refusal = await this.ctx.previews.scanner.refusal(port);
+    if (refusal === 'self') throw new RpcError(`localhost:${port} is wandr itself.`);
+    if (refusal === 'nothing') throw new RpcError(`Nothing listens on localhost:${port}.`);
+    if (refusal === 'foreign')
+      throw new RpcError(`localhost:${port} belongs to another user of this computer.`);
+    const { ticket, expiresAt } = this.ctx.previews.auth.mint(device.id, port);
+    const at = new URL(path, 'http://localhost');
+    const where = `${prefixOf(port)}${at.pathname}${at.search}`;
+    const join = at.search === '' ? '?' : '&';
+    return {
+      url: `${where}${join}${TICKET_PARAM}=${ticket}${at.hash}`,
+      path: `${where}${at.hash}`,
+      expiresAt,
+    };
+  }
+
   private route(msg: RoutedMessage): void {
     const { manager, devices } = this.ctx;
     switch (msg.t) {
@@ -383,6 +423,12 @@ export class Connection implements Subscriber {
           }
           return diffWorktree(await this.repoOf(msg.sessionId), msg.path);
         });
+        return;
+      case 'preview.list':
+        this.rpc(msg.id, () => this.previewList(msg.sessionId));
+        return;
+      case 'preview.open':
+        this.rpc(msg.id, () => this.previewOpen(msg.port, msg.path));
         return;
       case 'cursor.connect':
         this.rpc(msg.id, async () => {

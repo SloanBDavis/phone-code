@@ -528,6 +528,19 @@ export type ClientMessage =
   /** Opens a pull request for the branch checked out, pushing it first. Result: GitPr */
   | { t: 'git.createPr'; id: string; sessionId: string; title: string; body: string; draft?: boolean }
   /**
+   * Servers listening on this computer that a session's processes started (its
+   * agent, its shell, or anything under them), e.g. a dev server on :5173.
+   * `sessionId` limits it to that session's. Read every few seconds at most.
+   * Result: PreviewServer[]
+   */
+  | { t: 'preview.list'; id: string; sessionId?: string }
+  /**
+   * Opens `http://localhost:<port><path>` in the app, through the daemon's
+   * proxy at `/p/<port>/`. Any port a program of the user's listens on, except
+   * the daemon's own. Result: PreviewTicket
+   */
+  | { t: 'preview.open'; id: string; port: number; path?: string }
+  /**
    * Installs (or removes) wandr's hooks in Cursor's user hooks
    * (~/.cursor/hooks.json, keeping every other hook). Answered with the new
    * `HostInfo.cursor`.
@@ -762,6 +775,35 @@ export interface GitDiff {
   truncated?: boolean;
 }
 
+// ----------------------------------------------------------------- previews
+
+/** A server a session started (`preview.list`). */
+export interface PreviewServer {
+  port: number;
+  /** The listening process's name, e.g. "node". */
+  process?: string;
+  pid?: number;
+  /** The session whose process tree it is in. */
+  sessionId?: string;
+}
+
+/**
+ * Previews: the daemon proxies `/p/<port>/...` to `http://127.0.0.1:<port>/...`
+ * (HTTP and WebSocket), on the app's own origin. A frame cannot send the
+ * device token, so the proxy asks for a cookie instead: load `url` once, the
+ * daemon spends its single-use ticket (`wandr_preview`, valid for a minute)
+ * and redirects to `path` with an HttpOnly, SameSite=Strict cookie for
+ * `/p/<port>/`, bound to the device. Requests without it are refused.
+ */
+export interface PreviewTicket {
+  /** `/p/<port>/<path>?wandr_preview=<ticket>`: load this, once. */
+  url: string;
+  /** Where it lands, without the ticket: the preview's address on this origin. */
+  path: string;
+  /** When the ticket stops working (epoch ms). */
+  expiresAt: number;
+}
+
 export interface ResumableSession {
   agent: AgentId;
   resumeId: string;
@@ -881,6 +923,8 @@ export interface RpcResults {
   'cursor.connect': CursorStatus;
   'cursor.disconnect': CursorStatus;
   'host.info': HostInfo;
+  'preview.list': PreviewServer[];
+  'preview.open': PreviewTicket;
 }
 
 /**

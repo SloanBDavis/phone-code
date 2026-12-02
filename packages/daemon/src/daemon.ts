@@ -17,6 +17,9 @@ import {
   type ResolveOptions,
   type UrlSource,
 } from './net/url.ts';
+import { PreviewAuth } from './preview/auth.ts';
+import { PortScanner } from './preview/ports.ts';
+import { PreviewProxy } from './preview/proxy.ts';
 import { PushService } from './push.ts';
 import { ChatSession } from './sessions/chat.ts';
 import { SessionManager } from './sessions/manager.ts';
@@ -139,10 +142,27 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   manager.catalogCommands = (agent) => host.commandsFor(agent);
   const pairing = new PairingCodes();
   const registry = new ConnectionRegistry();
-  const client: ClientContext = { devices, manager, host, push, registry };
   const insecure = opts.insecure === true;
   const hostname = opts.hostname ?? (insecure ? '0.0.0.0' : '127.0.0.1');
   let publicUrl = '';
+  // Previews of dev servers (preview/): never of the daemon's own port.
+  const selfPorts = (): number[] => {
+    const port = serverRef.current?.port;
+    return port === undefined ? [] : [port];
+  };
+  const previewAuth = new PreviewAuth((id) => devices.get(id) !== undefined);
+  const scanner = new PortScanner(selfPorts);
+  const previewProxy = new PreviewProxy(previewAuth, scanner, selfPorts, () =>
+    publicUrl === '' ? undefined : publicUrl,
+  );
+  const client: ClientContext = {
+    devices,
+    manager,
+    host,
+    push,
+    registry,
+    previews: { scanner, auth: previewAuth },
+  };
 
   // The link carries the long form of the code (never rate limited); the banner shows the typed form.
   const pairUrlFor = (link: string): string => `${publicUrl}/#/pair?c=${encodeURIComponent(link)}`;
@@ -163,6 +183,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     client,
     insecure,
     publicUrl: () => (publicUrl === '' ? undefined : publicUrl),
+    preview: previewProxy,
     control: {
       token: controlToken,
       newPairCode,
@@ -172,13 +193,19 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
         const removed = devices.revoke(id);
         const [target, ...also] = removed;
         if (target === undefined) return undefined;
-        for (const d of removed) registry.closeDevice(d.id);
+        for (const d of removed) {
+          registry.closeDevice(d.id);
+          previewProxy.closeDevice(d.id);
+        }
         pairing.forgetDevices(new Set(removed.map((d) => d.id)));
         for (const d of removed) log.info(`revoked device "${d.name}" (${d.id})`);
         return { revoked: publicDevice(target), also: also.map(publicDevice) };
       },
       dropped(ids) {
-        for (const id of ids) registry.closeDevice(id);
+        for (const id of ids) {
+          registry.closeDevice(id);
+          previewProxy.closeDevice(id);
+        }
       },
       cursorHook: (event, input, signal) => cursor.handle(event, input, { signal }),
     },

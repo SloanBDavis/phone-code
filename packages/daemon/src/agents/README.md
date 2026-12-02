@@ -51,15 +51,19 @@ or when its own protocol gives a much better chat.
    | `external`      | its chats start outside wandr; not offered for new chats  |
    | `canFork`       | side chats fork its conversation (`forkFrom`)             |
 
-   One optional method is on the `AgentSession` that `start` returns:
+   Two optional methods are on the `AgentSession` that `start` returns:
 
    | Method           | Used for                                                              |
    | ---------------- | --------------------------------------------------------------------- |
    | `acceptsMessage` | taking a message in the middle of a turn (absent: only between turns) |
+   | `pids`           | its processes, so dev servers they start can be previewed             |
 
-   The core asks it before every `send` while a turn runs. Until the answer is
-   yes the message waits in the core's queue (`SessionInfo.queued`), where the
-   user sees it and can take it back, so `send` never has to queue or refuse.
+   The core asks `acceptsMessage` before every `send` while a turn runs. Until
+   the answer is yes the message waits in the core's queue
+   (`SessionInfo.queued`), where the user sees it and can take it back, so
+   `send` never has to queue or refuse. `pids` returns the agent's running
+   process (and any the adapter started for it, such as ACP terminals); a
+   server listening anywhere below them is offered for previews in its chat.
 
    `detect()` must be cheap and must not throw. When the agent is missing or
    logged out, return `available: false` or a `setupHint`.

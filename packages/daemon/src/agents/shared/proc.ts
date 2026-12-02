@@ -150,6 +150,13 @@ export function spawnAgent(
   };
 }
 
+/** The pid of an agent process that is still running, for `AgentSession.pids`. */
+export function pidsOf(proc: SpawnedAgent | undefined): number[] {
+  const pid = proc?.child.pid;
+  const ended = proc?.child.exitCode !== null || proc.child.signalCode !== null;
+  return pid === undefined || ended ? [] : [pid];
+}
+
 /**
  * Run `bin args` and return trimmed stdout, or undefined on any failure
  * (with `evenOnExitCode`, a non-zero exit still returns what it printed).

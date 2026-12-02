@@ -25,6 +25,7 @@ import {
   longSession,
   SESSION_COMMANDS,
 } from './data';
+import { demoPreview, demoServers } from './preview';
 import { DemoShell } from './shell';
 
 interface Sim {
@@ -845,6 +846,15 @@ export class DemoTransport implements Transport {
         const d = sim ? demoGitDiff(sim.info.cwd, msg.scope, msg.path) : 'session not found';
         if (typeof d === 'string') this.fail(msg.id, d);
         else this.ok(msg.id, d);
+        return;
+      }
+      case 'preview.list':
+        this.ok(msg.id, demoServers(msg.sessionId));
+        return;
+      case 'preview.open': {
+        const ticket = demoPreview(msg.port);
+        if (typeof ticket === 'string') this.fail(msg.id, ticket);
+        else this.ok(msg.id, ticket);
         return;
       }
       default: {

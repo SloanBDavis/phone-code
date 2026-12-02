@@ -114,6 +114,12 @@ export interface AgentSession {
   setModel(model: string): Promise<void>;
   /** Change the thinking level. Absent: the agent has no such setting. */
   setEffort?(effort: string): Promise<void>;
+  /**
+   * The processes it runs now (the agent, and any it started for the agent).
+   * Their descendants count as this chat's, so a dev server the agent starts
+   * can be previewed from it. Absent: none.
+   */
+  pids?(): number[];
   /** Kill the process and release resources. */
   dispose(): Promise<void>;
 }

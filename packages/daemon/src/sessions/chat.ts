@@ -638,6 +638,10 @@ export class ChatSession implements LiveSession {
     return this.fanout.size > 0;
   }
 
+  pids(): number[] {
+    return this.agent?.pids?.() ?? [];
+  }
+
   rename(title: string): void {
     this.info.title = title;
     this.titleLocked = true;
