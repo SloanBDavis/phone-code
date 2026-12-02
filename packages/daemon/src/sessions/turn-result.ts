@@ -15,7 +15,7 @@ export type TurnResult =
  * How the turn that `itemId` started ended, if it has: the first turn item
  * after it, and the agent's last message before that.
  */
-export function turnAfter(
+function turnAfter(
   items: readonly ChatItem[],
   itemId: string,
 ): { outcome: 'completed' | 'interrupted' | 'error'; answer: string; error?: string } | undefined {

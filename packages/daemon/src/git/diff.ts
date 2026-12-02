@@ -25,7 +25,7 @@ const MAX_OUTPUT = 16 * 1024 * 1024;
 const decoder = new TextDecoder();
 
 /** A path as git prints it: C-quoted ("a\tb") when it has odd characters. */
-export function unquote(p: string): string {
+function unquote(p: string): string {
   if (!p.startsWith('"') || !p.endsWith('"')) return p;
   const bytes: number[] = [];
   const s = p.slice(1, -1);

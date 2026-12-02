@@ -20,7 +20,7 @@ export const COOKIE_NAME = 'wandr_preview';
 const TICKET_TTL_MS = 60_000;
 const MAX_TICKETS = 64;
 /** How long a preview keeps working without being opened again from the app. */
-export const COOKIE_TTL_S = 8 * 3600;
+const COOKIE_TTL_S = 8 * 3600;
 
 interface Ticket {
   deviceId: string;
@@ -37,12 +37,11 @@ export class PreviewAuth {
   constructor(
     /** Is this device still paired? */
     private readonly paired: (deviceId: string) => boolean,
-    private readonly now: () => number = Date.now,
   ) {}
 
   /** A single-use ticket for `deviceId` to open `port`. */
   mint(deviceId: string, port: number): { ticket: string; expiresAt: number } {
-    const now = this.now();
+    const now = Date.now();
     for (const [t, v] of this.tickets) if (v.expiresAt <= now) this.tickets.delete(t);
     // A bounded few wait to be spent; asking for more drops the oldest (they live a minute anyway).
     while (this.tickets.size >= MAX_TICKETS) {
@@ -61,7 +60,7 @@ export class PreviewAuth {
     const t = this.tickets.get(ticket);
     if (t === undefined) return undefined;
     this.tickets.delete(ticket);
-    if (t.port !== port || t.expiresAt <= this.now() || !this.paired(t.deviceId)) return undefined;
+    if (t.port !== port || t.expiresAt <= Date.now() || !this.paired(t.deviceId)) return undefined;
     return t.deviceId;
   }
 
@@ -71,7 +70,7 @@ export class PreviewAuth {
 
   /** The cookie's value for a device and port: `<device>.<port>.<expiry s>.<signature>`. */
   cookieValue(deviceId: string, port: number): string {
-    const exp = Math.floor(this.now() / 1000) + COOKIE_TTL_S;
+    const exp = Math.floor(Date.now() / 1000) + COOKIE_TTL_S;
     const payload = `${deviceId}.${port}.${exp}`;
     return `${payload}.${this.sign(payload)}`;
   }
@@ -84,7 +83,7 @@ export class PreviewAuth {
     const expected = Buffer.from(this.sign(`${deviceId}.${p}.${exp}`));
     const given = Buffer.from(mac);
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return undefined;
-    if (Number(p) !== port || !(Number(exp) * 1000 > this.now())) return undefined;
+    if (Number(p) !== port || !(Number(exp) * 1000 > Date.now())) return undefined;
     return this.paired(deviceId) ? deviceId : undefined;
   }
 

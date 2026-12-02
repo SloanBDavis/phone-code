@@ -37,7 +37,7 @@ export function splitId(id: string): { machine: string; id: string } | undefined
 }
 
 /** A pairing link (https://host/#/pair?c=CODE), or an origin and a code. */
-export function parsePairLink(input: string): { origin: string; code: string } {
+function parsePairLink(input: string): { origin: string; code: string } {
   let url: URL;
   try {
     url = new URL(input.trim());
@@ -76,7 +76,7 @@ const SESSION_ANSWERS: ReadonlySet<ClientMessage['t']> = new Set([
 ]);
 
 /** The answer to a request of type `t` there, with the sessions in it as listed here. */
-export function localResult(t: ClientMessage['t'], data: unknown, m: MachineLink): unknown {
+function localResult(t: ClientMessage['t'], data: unknown, m: MachineLink): unknown {
   if (SESSION_ANSWERS.has(t) && isRecord(data) && typeof data['id'] === 'string') {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the SessionInfo a wandr daemon answers these with
     return asLocal(data as unknown as SessionInfo, m);

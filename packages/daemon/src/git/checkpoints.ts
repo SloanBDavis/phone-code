@@ -81,7 +81,7 @@ async function bigUntracked(repo: Repo, timeoutMs: number): Promise<string[]> {
 }
 
 /** A commit of the working tree as it is now (ignored files and big untracked ones left out). */
-export async function snapshot(repo: Repo, budgetMs: number): Promise<string> {
+async function snapshot(repo: Repo, budgetMs: number): Promise<string> {
   const deadline = Date.now() + budgetMs;
   // What the next step may take: the budget is for the whole snapshot, not for each step.
   const left = (): number => {

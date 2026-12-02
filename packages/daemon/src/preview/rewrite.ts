@@ -66,7 +66,7 @@ export function rewriteUrl(value: string, port: number): string {
 }
 
 /** `srcset`: each candidate's URL, keeping its width or density. */
-export function rewriteSrcset(value: string, port: number): string {
+function rewriteSrcset(value: string, port: number): string {
   return value
     .split(',')
     .map((candidate) => {

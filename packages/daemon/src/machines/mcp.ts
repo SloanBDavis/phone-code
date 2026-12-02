@@ -16,7 +16,7 @@ import { isRecord, parseJson } from '../util/guards.ts';
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 /** The version to answer `initialize` with: the client's when we speak it, else our newest. */
-export function protocolVersion(asked: unknown): string {
+function protocolVersion(asked: unknown): string {
   return typeof asked === 'string' && PROTOCOLS.includes(asked) ? asked : (PROTOCOLS[0] ?? '2025-06-18');
 }
 

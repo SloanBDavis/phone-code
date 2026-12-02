@@ -64,10 +64,8 @@ export class RemoteMachine {
   constructor(
     readonly link: MachineLink,
     private readonly events: RemoteEvents,
-    /** The first wait before connecting again (tests make it short). */
-    private readonly minBackoffMs = MIN_BACKOFF_MS,
   ) {
-    this.backoff = minBackoffMs;
+    this.backoff = MIN_BACKOFF_MS;
   }
 
   get online(): boolean {
@@ -159,7 +157,7 @@ export class RemoteMachine {
         this.host = msg.host;
         this.ready = true;
         this.error = undefined;
-        this.backoff = this.minBackoffMs;
+        this.backoff = MIN_BACKOFF_MS;
         this.events.ready();
         for (const w of this.readyWaiters.splice(0)) w.ok();
         this.events.changed();

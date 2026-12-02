@@ -177,7 +177,7 @@ const stateFile = (home: string): string => join(home, 'update.json');
  * channel otherwise follows the running version, and the stable version a beta
  * updates to would put the copy back on stable.
  */
-export async function loadState(home: string, current = DAEMON_VERSION): Promise<UpdateState> {
+async function loadState(home: string, current = DAEMON_VERSION): Promise<UpdateState> {
   const state = await readState(home);
   if (state.channel === undefined && isPrerelease(current)) {
     state.channel = 'beta';

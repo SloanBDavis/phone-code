@@ -97,7 +97,7 @@ export async function detectTailscale(): Promise<string | undefined> {
 export const PREVIEW_HTTPS_PORT = 8443;
 
 /** `tailscale serve` arguments: the local port, on 443 or on another https port. */
-export function serveArgs(port: number, httpsPort?: number): string[] {
+function serveArgs(port: number, httpsPort?: number): string[] {
   return ['serve', ...(httpsPort === undefined ? [] : [`--https=${httpsPort}`]), `http://127.0.0.1:${port}`];
 }
 
@@ -160,7 +160,7 @@ async function serve(
 }
 
 /** Who holds an https port of `tailscale serve`, from `tailscale serve status --json`. */
-export type ServePortUse = { kind: 'free' } | { kind: 'ours' } | { kind: 'taken'; what: string };
+type ServePortUse = { kind: 'free' } | { kind: 'ours' } | { kind: 'taken'; what: string };
 
 /**
  * Whether `httpsPort` is already served (by the user's own config, a
@@ -169,7 +169,7 @@ export type ServePortUse = { kind: 'free' } | { kind: 'ours' } | { kind: 'taken'
  * by port, `Web` by `host:port` with a handler per path, and `Foreground`
  * with the same per foreground `tailscale serve`.
  */
-export function servePortUse(st: unknown, httpsPort: number, localPort: number): ServePortUse {
+function servePortUse(st: unknown, httpsPort: number, localPort: number): ServePortUse {
   const configs = isRecord(st)
     ? [st, ...(isRecord(st['Foreground']) ? Object.values(st['Foreground']).filter(isRecord) : [])]
     : [];

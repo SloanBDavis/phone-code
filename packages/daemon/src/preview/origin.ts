@@ -30,7 +30,7 @@ const STABLE_MS = 60_000;
  * Where previews go for the app's address `app`, with the preview listener on
  * `port`: the answer, or 'tailscale' when a second `tailscale serve` is needed.
  */
-export function previewOriginFor(
+function previewOriginFor(
   app: Pick<PublicUrl, 'url' | 'source' | 'phoneReachable'>,
   port: number,
   env: string | undefined,

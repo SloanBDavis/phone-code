@@ -85,7 +85,7 @@ function compressV6(groups: string[]): string {
 }
 
 /** The LISTEN entries of /proc/net/tcp or /proc/net/tcp6. */
-export function parseProcNetTcp(text: string): Listener[] {
+function parseProcNetTcp(text: string): Listener[] {
   const out: Listener[] = [];
   for (const line of text.split('\n').slice(1)) {
     const f = line.trim().split(/\s+/);
@@ -102,7 +102,7 @@ export function parseProcNetTcp(text: string): Listener[] {
 }
 
 /** Parent pid and command name from /proc/<pid>/stat. The name may hold spaces and parentheses. */
-export function parseProcStat(text: string): { ppid: number; comm: string } | undefined {
+function parseProcStat(text: string): { ppid: number; comm: string } | undefined {
   const open = text.indexOf('(');
   const close = text.lastIndexOf(')');
   if (open < 0 || close < open) return undefined;
@@ -116,7 +116,7 @@ export function parseProcStat(text: string): { ppid: number; comm: string } | un
  * each socket (`n*:5173`, `n127.0.0.1:3000`, `n[::1]:8080`). A wildcard is
  * written `*` for both families: it becomes `0.0.0.0` or `::`.
  */
-export function parseLsof(text: string): Listener[] {
+function parseLsof(text: string): Listener[] {
   const out: Listener[] = [];
   let pid: number | undefined;
   let command: string | undefined;
@@ -152,7 +152,7 @@ export function parseLsof(text: string): Listener[] {
 }
 
 /** `ps -axo pid=,ppid=`: pid -> parent pid. */
-export function parsePs(text: string): Map<number, number> {
+function parsePs(text: string): Map<number, number> {
   const parents = new Map<number, number>();
   for (const line of text.split('\n')) {
     const [pid, ppid] = line.trim().split(/\s+/).map(Number);
@@ -163,7 +163,7 @@ export function parsePs(text: string): Map<number, number> {
 }
 
 /** A server bound here can be reached at 127.0.0.1 or [::1]. */
-export function reachableFromLoopback(address: string): boolean {
+function reachableFromLoopback(address: string): boolean {
   const a = address.toLowerCase();
   return (
     a === '*' ||
@@ -197,7 +197,7 @@ function loopbackHost(address: string): string | undefined {
  * one else holds the address it would use: another user's server on
  * 127.0.0.1 is never reached through our `0.0.0.0` or our `[::1]`.
  */
-export function targetFor(listeners: readonly Listener[], port: number, uid: number): PortTarget {
+function targetFor(listeners: readonly Listener[], port: number, uid: number): PortTarget {
   const here = listeners.filter((l) => l.port === port && reachableFromLoopback(l.address));
   if (here.length === 0) return { refusal: 'nothing' };
   const owned = (l: Listener): boolean => l.uid === uid || l.uid === 0;
@@ -215,7 +215,7 @@ export function targetFor(listeners: readonly Listener[], port: number, uid: num
  * The session a process belongs to: walk up from `pid` until a session's own
  * process (`roots`: pid -> session id).
  */
-export function sessionOf(
+function sessionOf(
   pid: number,
   parents: ReadonlyMap<number, number>,
   roots: ReadonlyMap<number, string>,
@@ -351,14 +351,13 @@ export class PortScanner {
   constructor(
     /** The daemon's own ports: never offered or proxied. */
     private readonly selfPorts: () => readonly number[],
-    private readonly platform: NodeJS.Platform = process.platform,
   ) {}
 
   private scan(): Promise<Scan> {
     const now = Date.now();
     if (this.cached !== undefined && now - this.cached.at < CACHE_MS) return this.cached.scan;
     const scan = (
-      this.platform === 'linux' ? scanLinux() : this.platform === 'darwin' ? scanMac() : undefined
+      process.platform === 'linux' ? scanLinux() : process.platform === 'darwin' ? scanMac() : undefined
     )?.catch((err: unknown) => {
       log.warn('could not list listening ports', err);
       return { listeners: [], parents: new Map<number, number>() };
@@ -392,7 +391,11 @@ export class PortScanner {
     const now = Date.now();
     if (this.listened !== undefined && now - this.listened.at < LISTEN_CACHE_MS) return this.listened;
     const read =
-      this.platform === 'linux' ? listenersLinux() : this.platform === 'darwin' ? listenersMac() : undefined;
+      process.platform === 'linux'
+        ? listenersLinux()
+        : process.platform === 'darwin'
+          ? listenersMac()
+          : undefined;
     this.listened = {
       at: now,
       listeners: (read ?? Promise.resolve([])).catch((err: unknown) => {

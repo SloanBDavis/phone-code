@@ -211,7 +211,7 @@ export class Delegation {
 }
 
 /** How a delegated chat is doing: from the turn its task started (`item`) and its status. */
-export function delegateResult(
+function delegateResult(
   chat: string,
   item: string,
   status: SessionInfo['status'],
