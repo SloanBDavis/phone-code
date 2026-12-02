@@ -32,7 +32,10 @@ const server = Bun.serve({
         "document.getElementById('title').dataset.module = msg;" +
         "fetch('/api/hello').then((r) => r.text()).then((t) => { document.body.dataset.api = t; });" +
         "const ws = new WebSocket('ws://' + location.host + '/hmr');" +
-        "ws.onopen = () => ws.send('ping'); ws.onmessage = (e) => { document.body.dataset.ws = e.data; };",
+        "ws.onopen = () => ws.send('ping'); ws.onmessage = (e) => { document.body.dataset.ws = e.data; };" +
+        // What it can reach of wandr's page and storage: nothing (its own origin).
+        "document.body.dataset.creds = String(localStorage.getItem('pc.creds'));" +
+        "try { document.body.dataset.parent = typeof parent.document.title; } catch { document.body.dataset.parent = 'blocked'; }",
         'text/javascript');
       case '/lib.js': return reply("export const msg = 'module loaded';", 'text/javascript');
       case '/api/hello': return reply('hello from the api ' + (req.headers.get('cookie') ?? 'no cookies'), 'text/plain');
@@ -91,12 +94,19 @@ async function waitListed(ws: WsClient, sessionId: string, port: number): Promis
   return record(found);
 }
 
+/** The previews' origin, as the daemon said in `ready`. */
+function previewOrigin(ws: WsClient): string {
+  const ready = ws.frames.find((f) => f.t === 'ready');
+  return str(record(record(ready?.['host'])['preview']), 'origin');
+}
+
 /** Spends a ticket like the app's frame does; the cookie it sets (name=value). */
-async function cookieFor(daemon: Daemon, ws: WsClient, port: number): Promise<string> {
+async function cookieFor(ws: WsClient, port: number): Promise<string> {
   const ticket = record(await call(ws, { t: 'preview.open', port }));
-  const res = await fetch(`${daemon.url}${str(ticket, 'url')}`, { redirect: 'manual' });
+  const url = str(ticket, 'url');
+  const res = await fetch(url, { redirect: 'manual' });
   expect(res.status).toBe(302);
-  expect(res.headers.get('location')).toBe(str(ticket, 'path'));
+  expect(new URL(res.headers.get('location') ?? '', url).href).toBe(str(ticket, 'path'));
   const set = res.headers.get('set-cookie') ?? '';
   expect(set).toContain(`Path=/p/${port}/`);
   expect(set).toContain('HttpOnly');
@@ -124,28 +134,38 @@ test.describe('protocol and proxy', () => {
     );
     expect(await call(ws, { t: 'preview.list', sessionId: str(other, 'id') })).toEqual([]);
 
+    // Previews have an origin of their own: the same host, another port. The app's has no /p/.
+    const origin = previewOrigin(ws);
+    expect(new URL(origin).hostname).toBe(new URL(daemon.url).hostname);
+    expect(new URL(origin).port).not.toBe(String(daemon.port));
+    expect((await fetch(`${daemon.url}/p/${port}/`)).status).toBe(404);
+    // Nor is anything of the app's on the previews' origin.
+    expect((await fetch(`${origin}/`)).status).toBe(404);
+    expect((await fetch(`${origin}/api/health`)).status).toBe(404);
+    expect(await callFails(ws, { t: 'preview.open', port: Number(new URL(origin).port) })).toContain(
+      'wandr itself',
+    );
+
     // Not the daemon itself, not a port nobody listens on.
     expect(await callFails(ws, { t: 'preview.open', port: daemon.port })).toContain('wandr itself');
     expect(await callFails(ws, { t: 'preview.open', port: await freePort() })).toContain('Nothing listens');
 
     // Without the cookie: refused, as a page for a frame and as text for a script.
-    const bare = await fetch(`${daemon.url}/p/${port}/`, { headers: { 'sec-fetch-dest': 'iframe' } });
+    const bare = await fetch(`${origin}/p/${port}/`, { headers: { 'sec-fetch-dest': 'iframe' } });
     expect(bare.status).toBe(401);
     expect(await bare.text()).toContain('Open this preview from wandr');
-    expect((await fetch(`${daemon.url}/p/${port}/style.css`)).status).toBe(401);
+    expect((await fetch(`${origin}/p/${port}/style.css`)).status).toBe(401);
     // A made-up or reused ticket opens nothing.
-    expect((await fetch(`${daemon.url}/p/${port}/?wandr_preview=nope`, { redirect: 'manual' })).status).toBe(
-      401,
-    );
+    expect((await fetch(`${origin}/p/${port}/?wandr_preview=nope`, { redirect: 'manual' })).status).toBe(401);
     const ticket = record(await call(ws, { t: 'preview.open', port, path: '/about?x=1' }));
-    expect(str(ticket, 'path')).toBe(`/p/${port}/about?x=1`);
-    expect(str(ticket, 'url')).toMatch(new RegExp(`^/p/${port}/about\\?x=1&wandr_preview=[\\w-]{43}$`));
-    expect((await fetch(`${daemon.url}${str(ticket, 'url')}`, { redirect: 'manual' })).status).toBe(302);
-    expect((await fetch(`${daemon.url}${str(ticket, 'url')}`, { redirect: 'manual' })).status).toBe(401);
+    expect(str(ticket, 'path')).toBe(`${origin}/p/${port}/about?x=1`);
+    expect(str(ticket, 'url').startsWith(`${origin}/p/${port}/about?x=1&wandr_preview=`)).toBe(true);
+    expect((await fetch(str(ticket, 'url'), { redirect: 'manual' })).status).toBe(302);
+    expect((await fetch(str(ticket, 'url'), { redirect: 'manual' })).status).toBe(401);
 
-    const cookie = await cookieFor(daemon, ws, port);
+    const cookie = await cookieFor(ws, port);
     const get = (path: string, headers: Record<string, string> = {}): Promise<Response> =>
-      fetch(`${daemon.url}${path}`, { headers: { cookie, ...headers }, redirect: 'manual' });
+      fetch(`${origin}${path}`, { headers: { cookie, ...headers }, redirect: 'manual' });
 
     // The page: root-absolute URLs moved under the prefix, the preview script first.
     const pageRes = await get(`/p/${port}/`, { 'sec-fetch-dest': 'iframe' });
@@ -155,7 +175,10 @@ test.describe('protocol and proxy', () => {
     expect(html).toContain(`src="/p/${port}/main.js"`);
     expect(html).toContain(`href="/p/${port}/about"`);
     expect(html).toContain('__wandrPreview');
-    expect(pageRes.headers.get('content-security-policy')).toBe("frame-ancestors 'self'");
+    // Only wandr's own pages may frame it.
+    expect(pageRes.headers.get('content-security-policy')).toBe(
+      `frame-ancestors ${daemon.url} http://127.0.0.1:${daemon.port}`,
+    );
     expect(pageRes.headers.get('x-frame-options')).toBeNull();
 
     // Assets and the API, with the app's own cookies passed on and wandr's kept back.
@@ -164,8 +187,8 @@ test.describe('protocol and proxy', () => {
       'hello from the api theme=dark',
     );
     // A module's root-absolute import arrives outside the prefix: sent back into it.
-    const lib = await fetch(`${daemon.url}/lib.js`, {
-      headers: { referer: `${daemon.url}/p/${port}/main.js` },
+    const lib = await fetch(`${origin}/lib.js`, {
+      headers: { referer: `${origin}/p/${port}/main.js` },
       redirect: 'manual',
     });
     expect(lib.status).toBe(307);
@@ -177,13 +200,15 @@ test.describe('protocol and proxy', () => {
     expect(go.headers.get('set-cookie')).toBe(`sid=1; Path=/p/${port}/`);
     const framed = await get(`/p/${port}/headers`);
     expect(framed.headers.get('x-frame-options')).toBeNull();
-    expect(framed.headers.get('content-security-policy')).toBe("img-src *, frame-ancestors 'self'");
+    expect(framed.headers.get('content-security-policy')).toBe(
+      `img-src *, frame-ancestors ${daemon.url} http://127.0.0.1:${daemon.port}`,
+    );
     // A page that comes compressed whatever was asked is unpacked to be rewritten.
     const packed = await get(`/p/${port}/packed`);
     expect(packed.headers.get('content-encoding')).toBeNull();
     expect(await packed.text()).toBe(`<a id="x" href="/p/${port}/x">x</a>`);
     // Another port's cookie does not open this one.
-    expect((await fetch(`${daemon.url}/p/${port + 1}/`, { headers: { cookie } })).status).not.toBe(200);
+    expect((await fetch(`${origin}/p/${port + 1}/`, { headers: { cookie } })).status).not.toBe(200);
     ws.close();
   });
 
@@ -195,8 +220,9 @@ test.describe('protocol and proxy', () => {
     const command = fixture(daemon, 'preview-ws', port);
     const term = record(await call(ws, { t: 'session.create', params: { kind: 'terminal', cwd, command } }));
     await waitListed(ws, str(term, 'id'), port);
-    const cookie = await cookieFor(daemon, ws, port);
-    const wsUrl = `${daemon.url.replace(/^http/, 'ws')}/p/${port}/hmr`;
+    const cookie = await cookieFor(ws, port);
+    const origin = previewOrigin(ws);
+    const wsUrl = `${origin.replace(/^http/, 'ws')}/p/${port}/hmr`;
 
     // Without the cookie, no socket.
     const refused = new WebSocket(wsUrl);
@@ -221,7 +247,7 @@ test.describe('protocol and proxy', () => {
     // Unpaired: the socket closes and the cookie stops working.
     await daemon.cli('revoke', deviceId);
     await expect.poll(() => closed).toBe(true);
-    expect((await fetch(`${daemon.url}/p/${port}/`, { headers: { cookie } })).status).toBe(401);
+    expect((await fetch(`${origin}/p/${port}/`, { headers: { cookie } })).status).toBe(401);
   });
 });
 
@@ -253,6 +279,10 @@ test('a terminal offers its dev server, and the preview shows the app', async ({
   await expect(app.locator('body')).toHaveAttribute('data-ws', 'echo:ping');
   await expect(app.locator('#title')).toHaveCSS('color', 'rgb(1, 2, 3)');
   await expect(phone.testId('preview-address')).toHaveText(`localhost:${port}/`);
+  // The app's page has its device token; the previewed page, on its own origin, cannot see it.
+  expect(await phone.page.evaluate(() => localStorage.getItem('pc.creds'))).not.toBeNull();
+  await expect(app.locator('body')).toHaveAttribute('data-creds', 'null');
+  await expect(app.locator('body')).toHaveAttribute('data-parent', 'blocked');
   await shot(phone, 'preview');
 
   // A link inside the app: the address follows.

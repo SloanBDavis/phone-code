@@ -336,11 +336,11 @@ list. The echo reply lists the image content blocks it got.
 Plays one state of the `tailscale` CLI, chosen with `FAKE_TAILSCALE_STATE`:
 `ready` (default), `stopped`, `needs-login`, `starting`, `no-daemon`, `hang`
 (`status` never answers), `no-magicdns`, `no-https`, `serve-disabled`. It
-implements `version`, `status --json` and `serve <target>` (stays up until
-SIGINT). With `FAKE_TAILSCALE_STATE_FILE` the state is read from that file on
+implements `version`, `status --json` and `serve [--https=<port>] <target>`
+(stays up until SIGINT). With `FAKE_TAILSCALE_STATE_FILE` the state is read from that file on
 every call, so a test can change it while the daemon runs (Tailscale that
-answers late), and `serve` leaves its pid in `<file>.serve-pid` (a serve that
-dies). Put it on PATH as `tailscale`, or point `WANDR_TAILSCALE_APP` at it
+answers late), and `serve` leaves its pid in `<file>.serve-pid` (with
+`--https=<port>`: `<file>.serve-pid-<port>`), for a serve that dies. Put it on PATH as `tailscale`, or point `WANDR_TAILSCALE_APP` at it
 to play the macOS app's bundled CLI. Shapes follow Tailscale's documentation;
 the real CLI was not available to check them.
 
