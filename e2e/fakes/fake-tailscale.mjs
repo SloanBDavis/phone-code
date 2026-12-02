@@ -9,6 +9,7 @@
 //   no-magicdns      Running, MagicDNS off
 //   no-https         Running, MagicDNS on, no CertDomains
 //   serve-disabled   ready, but `serve` prints the "Serve is not enabled" link and waits
+// `serve status --json` prints FAKE_TAILSCALE_SERVE_STATUS, or `{}` (nothing served).
 // FAKE_TAILSCALE_STATE_FILE names a file to read the state from instead, on every call, so a
 // test can change it while the daemon runs; `serve` leaves its pid in <file>.serve-pid, to be killed.
 // The shapes follow `tailscale status --json` and `tailscale serve` as documented; the real CLI
@@ -54,6 +55,10 @@ if (cmd === 'status') {
     process.stdout.write(`${JSON.stringify(status(), null, 2)}\n`);
     process.exit(0);
   }
+} else if (cmd === 'serve' && rest[0] === 'status') {
+  // `serve status --json`: the serve config, FAKE_TAILSCALE_SERVE_STATUS when a test sets one.
+  process.stdout.write(`${process.env.FAKE_TAILSCALE_SERVE_STATUS ?? '{}'}\n`);
+  process.exit(0);
 } else if (cmd === 'serve') {
   // `--https=<port>`: served on that https port (previews use 8443) instead of 443.
   const https = rest.find((a) => a.startsWith('--https='))?.slice('--https='.length);

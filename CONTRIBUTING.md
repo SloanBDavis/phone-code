@@ -47,8 +47,9 @@ bun run test    # both: what the pre-push hook runs
 bash formal/check.sh   # if you touched chat sync or pairing logic (needs Java 11+)
 ```
 
-CI runs all three on every push and pull request, plus a build and a smoke test of the compiled binary.
+CI runs these on every push and pull request, plus a build and a smoke test of the compiled binary.
 
+- **Tests:** there are no unit tests. The suite is `bun run check` and the end-to-end tests in `e2e/tests`, which start real daemons (`e2e/lib/daemon.ts`) with scripted fake agents (`e2e/fakes`), plus the screenshots. A test of something the browser never sees can drive a daemon over its websocket (`e2e/lib/ws.ts`) or run the CLI with no daemon at all (`e2e/tests/update.spec.ts`).
 - **Format:** `bun run format` (oxfmt) fixes it.
 - **Lint:** oxlint with type-aware rules, configured in `.oxlintrc.json`. Warnings fail the build. Fix the code rather than disabling a rule inline; if a rule is wrong for the codebase, change the config in its own commit and say why.
 - **Dead code:** knip (`knip.jsonc`) flags unused files and dependencies. Unused exports are not enforced yet; see them with `bunx knip --include exports,types`.

@@ -58,3 +58,12 @@
   color: var(--label-3);
   cursor: default;
 }
+
+/* "Own worktree": above Use, for the folder it would apply to. */
+.folder-worktree {
+  margin-bottom: 10px;
+}
+
+.sheet .folder-worktree .cell {
+  background: var(--cell);
+}

@@ -394,15 +394,11 @@ export class Connection implements Subscriber {
     if (refusal === 'nothing') throw new RpcError(`Nothing listens on localhost:${port}.`);
     if (refusal === 'foreign')
       throw new RpcError(`localhost:${port} belongs to another user of this computer.`);
-    const { ticket, expiresAt } = this.ctx.previews.auth.mint(device.id, port);
+    const { ticket } = this.ctx.previews.auth.mint(device.id, port);
     const at = new URL(path, 'http://localhost');
     const where = `${origin}${prefixOf(port)}${at.pathname}${at.search}`;
     const join = at.search === '' ? '?' : '&';
-    return {
-      url: `${where}${join}${TICKET_PARAM}=${ticket}${at.hash}`,
-      path: `${where}${at.hash}`,
-      expiresAt,
-    };
+    return { url: `${where}${join}${TICKET_PARAM}=${ticket}${at.hash}` };
   }
 
   private route(msg: RoutedMessage): void {

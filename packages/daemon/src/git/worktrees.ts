@@ -21,7 +21,7 @@ import { findRepo, type Repo } from './repo.ts';
 import { git, gitText } from './run.ts';
 
 /** `Fix the flaky auth test!` -> `fix-the-flaky-auth-test`, at most 40 characters. */
-export function slugify(text: string): string {
+function slugify(text: string): string {
   const slug = text
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')

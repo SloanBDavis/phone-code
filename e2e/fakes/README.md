@@ -43,6 +43,9 @@ Started for a chat, each fake first runs `boot.mjs`:
 - `FAKE_PIDS=<folder>`: the fake leaves a file named after its pid there,
   holding the folder it runs in, so a test can tell whether a chat's agent
   process still runs (`Daemon.agentsIn` in `e2e/lib/daemon.ts`).
+- `FAKE_ARGV=<folder>`: the fake leaves `<pid>.json` there, the folder it runs
+  in and its arguments, so a test can see how an agent was started
+  (`Daemon.agentArgs`).
 
 ## fake-claude.mjs
 
@@ -336,7 +339,8 @@ list. The echo reply lists the image content blocks it got.
 Plays one state of the `tailscale` CLI, chosen with `FAKE_TAILSCALE_STATE`:
 `ready` (default), `stopped`, `needs-login`, `starting`, `no-daemon`, `hang`
 (`status` never answers), `no-magicdns`, `no-https`, `serve-disabled`. It
-implements `version`, `status --json` and `serve [--https=<port>] <target>`
+implements `version`, `status --json`, `serve status --json` (prints
+`FAKE_TAILSCALE_SERVE_STATUS`, else `{}`) and `serve [--https=<port>] <target>`
 (stays up until SIGINT). With `FAKE_TAILSCALE_STATE_FILE` the state is read from that file on
 every call, so a test can change it while the daemon runs (Tailscale that
 answers late), and `serve` leaves its pid in `<file>.serve-pid` (with
@@ -346,9 +350,12 @@ the real CLI was not available to check them.
 
 ## bin/gh
 
-A stand-in for GitHub's `gh`, for pull requests (`tests/git.spec.ts`): put `e2e/fakes/bin`
+A stand-in for GitHub's `gh`, for pull requests (`tests/git-pr.spec.ts`): put `e2e/fakes/bin`
 first on the daemon's `PATH` and set `FAKE_GH_DIR`. Its one pull request is
 `$FAKE_GH_DIR/pr.json`, in the shape of `gh pr view --json`; a test edits it to make checks
 fail, comments arrive or the pull request merge. `gh pr create` writes it (#7, a check
-running); with no file, `gh pr view` says the branch has none. `gh api user` says it is
-signed in as `wandr-tester`: comments by that author are the agent's own.
+running); with no file, `gh pr view` says the branch has none. A repository whose folder is
+named `<name>` reads `$FAKE_GH_DIR/<name>.json` instead when it exists, and each `gh pr view`
+appends that name to `$FAKE_GH_DIR/views.log`, so a test can see which pull requests are still
+read. `gh api user` says it is signed in as `wandr-tester`: comments by that author are the
+agent's own.

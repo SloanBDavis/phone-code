@@ -5,6 +5,7 @@
  * sessions, and passes back what they send. It reconnects by itself.
  */
 import {
+  answerWithinMs,
   PROTOCOL_VERSION,
   type ClientMessage,
   type HostInfo,
@@ -16,6 +17,7 @@ import { UserError } from '../util/errors.ts';
 import { isRecord, parseJson } from '../util/guards.ts';
 import type { MachineLink } from './links.ts';
 
+/** How long an answer may take, unless the request is one that runs long (answerWithinMs). */
 const RPC_TIMEOUT_MS = 60_000;
 const MIN_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 60_000;
@@ -47,7 +49,7 @@ export class RemoteMachine {
   private ws: WebSocket | undefined;
   private ready = false;
   private closed = false;
-  private backoff = MIN_BACKOFF_MS;
+  private backoff: number;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private counter = 0;
   private readonly pending = new Map<string, Pending>();
@@ -62,7 +64,9 @@ export class RemoteMachine {
   constructor(
     readonly link: MachineLink,
     private readonly events: RemoteEvents,
-  ) {}
+  ) {
+    this.backoff = MIN_BACKOFF_MS;
+  }
 
   get online(): boolean {
     return this.ready;
@@ -108,11 +112,7 @@ export class RemoteMachine {
     this.ready = false;
     this.ws = undefined;
     this.error = reason;
-    for (const p of this.pending.values()) {
-      clearTimeout(p.timer);
-      p.reject(new UserError(`${this.link.name} is ${reason}.`));
-    }
-    this.pending.clear();
+    this.failPending(`${this.link.name} is ${reason}.`);
     if (was || this.refused) this.events.changed();
     if (this.closed || this.refused) {
       this.failWaiters();
@@ -128,7 +128,18 @@ export class RemoteMachine {
     this.ws?.close();
     this.ws = undefined;
     this.ready = false;
+    // Its `close` event is ignored now: what was asked would wait for its whole time.
+    this.failPending(`${this.link.name} is not linked this way any more.`);
     this.failWaiters();
+  }
+
+  /** No answer will come to what was asked. */
+  private failPending(message: string): void {
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new UserError(message));
+    }
+    this.pending.clear();
   }
 
   /** It will not connect again: nobody should wait for it. */
@@ -223,7 +234,10 @@ export class RemoteMachine {
   }
 
   /** Asks it something and resolves with its answer. `msg` gets an id of this connection. */
-  rpc(msg: Extract<ClientMessage, { id: string }>, timeoutMs = RPC_TIMEOUT_MS): Promise<unknown> {
+  rpc(
+    msg: Extract<ClientMessage, { id: string }>,
+    timeoutMs = answerWithinMs(msg) ?? RPC_TIMEOUT_MS,
+  ): Promise<unknown> {
     if (!this.ready || this.ws === undefined) {
       return Promise.reject(new UserError(`${this.link.name} is ${this.error ?? 'not connected'}.`));
     }

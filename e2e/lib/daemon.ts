@@ -48,6 +48,8 @@ export interface DaemonOptions {
 export interface LaunchOptions {
   local?: boolean;
   env?: Record<string, string>;
+  /** More command-line options (e.g. `--url`). */
+  args?: string[];
 }
 
 export class Daemon {
@@ -75,6 +77,7 @@ export class Daemon {
     mkdirSync(join(this.project, 'src'), { recursive: true });
     mkdirSync(join(this.userHome, 'other'), { recursive: true });
     mkdirSync(join(this.root, 'fake-pids'));
+    mkdirSync(join(this.root, 'fake-argv'));
     writeFileSync(join(this.project, 'README.md'), '# project\n');
     writeFileSync(join(this.userHome, '.bashrc'), "PS1='$ '\n");
     writeFileSync(join(this.userHome, '.bash_profile'), '. ~/.bashrc\n');
@@ -108,6 +111,7 @@ export class Daemon {
       FAKE_SPEED: '2',
       FAKE_ACP_HOME: join(this.root, 'fake-acp'),
       FAKE_PIDS: join(this.root, 'fake-pids'),
+      FAKE_ARGV: join(this.root, 'fake-argv'),
       ...(process.env['E2E_WEB_DIR'] === undefined ? {} : { WANDR_WEB_DIR: process.env['E2E_WEB_DIR'] }),
       ...this.opts.env,
     };
@@ -116,7 +120,7 @@ export class Daemon {
   private async launch(opts: LaunchOptions = {}): Promise<void> {
     const mode =
       this.opts.insecure === true ? ['--insecure', '--no-qr'] : opts.local === false ? [] : ['--local'];
-    const proc = spawn('bun', [CLI, ...mode, '--port', String(this.port)], {
+    const proc = spawn('bun', [CLI, ...mode, '--port', String(this.port), ...(opts.args ?? [])], {
       cwd: this.userHome,
       env: { ...this.env(), ...opts.env },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -271,6 +275,25 @@ export class Daemon {
           return false;
         }
       });
+  }
+
+  /** The arguments of every fake agent process started in `HOME/<name>` (fakes/boot.mjs). */
+  agentArgs(name: string): string[][] {
+    const folder = realpathSync(join(this.userHome, name));
+    const dir = join(this.root, 'fake-argv');
+    return readdirSync(dir).flatMap((file) => {
+      const started = record(parse(readFileSync(join(dir, file), 'utf8')));
+      const argv = started['argv'];
+      // A folder removed since (a chat's worktree) is not this one.
+      const cwd = ((): string => {
+        try {
+          return realpathSync(str(started, 'cwd'));
+        } catch {
+          return '';
+        }
+      })();
+      return cwd === folder && Array.isArray(argv) ? [argv.map(String)] : [];
+    });
   }
 
   /** Is the daemon process still alive? */

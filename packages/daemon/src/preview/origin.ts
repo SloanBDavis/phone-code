@@ -4,7 +4,9 @@
  * a previewed app runs whatever scripts it loads. The daemon gives previews a
  * second listener; how a phone reaches it follows how it reaches the app:
  *
- * - Tailscale: a second `tailscale serve`, on https port 8443 of the same name.
+ * - Tailscale: a second `tailscale serve`, on https port 8443 of the same name
+ *   (one already there is used if it points at the preview listener, and
+ *   otherwise left alone: previews then say why they are off).
  * - --insecure (plain http on the LAN) and this computer only: the same host,
  *   the preview listener's port.
  * - --url (your own proxy) and --tunnel: only with WANDR_PREVIEW_URL, the
@@ -12,19 +14,23 @@
  */
 import type { PreviewInfo } from '@wandr/protocol';
 import { log } from '../log.ts';
-import { PREVIEW_HTTPS_PORT, startTailscaleServe } from '../net/tailscale.ts';
+import { PREVIEW_HTTPS_PORT, type PreviewServe, startPreviewServe } from '../net/tailscale.ts';
 import { isSecureUrl } from '../net/transport.ts';
 import type { Tunnel } from '../net/tunnel.ts';
 import type { PublicUrl } from '../net/url.ts';
 
 const RETRY_MIN_MS = 5000;
 const RETRY_MAX_MS = 60_000;
+/** Attempts in a row that may fail before previews stay off (until the app's address changes). */
+const MAX_FAILURES = 4;
+/** A serve that stayed up this long was working: its exit starts the count again. */
+const STABLE_MS = 60_000;
 
 /**
  * Where previews go for the app's address `app`, with the preview listener on
  * `port`: the answer, or 'tailscale' when a second `tailscale serve` is needed.
  */
-export function previewOriginFor(
+function previewOriginFor(
   app: Pick<PublicUrl, 'url' | 'source' | 'phoneReachable'>,
   port: number,
   env: string | undefined,
@@ -69,36 +75,58 @@ export class PreviewOrigin {
       return;
     }
     this.set({ unavailable: 'Previews are starting (tailscale serve).' });
-    void this.serve(gen, RETRY_MIN_MS);
+    void this.serve(gen, RETRY_MIN_MS, 0);
   }
 
   /** A second `tailscale serve`, kept up (and started again) for as long as this generation lasts. */
-  private async serve(gen: number, delay: number): Promise<void> {
-    let helper: Tunnel | undefined;
+  private async serve(gen: number, delay: number, failures: number): Promise<void> {
+    let outcome: PreviewServe | undefined;
+    let error = 'Tailscale is not running, or HTTPS is off for the tailnet';
     try {
-      helper = await startTailscaleServe(this.port, 10_000, 15_000, PREVIEW_HTTPS_PORT);
+      outcome = await startPreviewServe(this.port);
     } catch (err) {
-      log.warn('tailscale serve for previews failed', err);
+      error = err instanceof Error ? err.message : String(err);
     }
     if (gen !== this.generation) {
-      helper?.stop();
+      if (outcome?.kind === 'serving') outcome.tunnel.stop();
       return;
     }
-    if (helper === undefined) {
-      this.set({
-        unavailable: `Previews could not get their address (tailscale serve on ${PREVIEW_HTTPS_PORT}).`,
-      });
-      this.timer = setTimeout(() => void this.serve(gen, Math.min(delay * 2, RETRY_MAX_MS)), delay);
+    if (outcome?.kind === 'taken') {
+      log.warn(outcome.why);
+      this.set({ unavailable: outcome.why });
       return;
     }
+    if (outcome?.kind === 'reused') {
+      log.info(`previews use the tailscale serve already on ${outcome.url}`);
+      this.set({ origin: outcome.url });
+      return;
+    }
+    if (outcome === undefined) {
+      this.retry(gen, delay, failures + 1, error);
+      return;
+    }
+    const helper = outcome.tunnel;
+    const started = Date.now();
     this.helper = helper;
     this.set({ origin: helper.url });
     await helper.exited;
     if (gen !== this.generation) return;
-    log.warn(`tailscale serve for previews exited: ${helper.url} does not work until it is back`);
     this.helper = undefined;
-    this.set({ unavailable: 'Previews lost their address; wandr is starting it again.' });
-    this.timer = setTimeout(() => void this.serve(gen, RETRY_MIN_MS), RETRY_MIN_MS);
+    const stable = Date.now() - started >= STABLE_MS;
+    this.retry(gen, RETRY_MIN_MS, stable ? 1 : failures + 1, `tailscale serve for ${helper.url} exited`);
+  }
+
+  /** Tries again in `delay`, unless `failures` attempts in a row failed: then previews stay off, saying why. */
+  private retry(gen: number, delay: number, failures: number, why: string): void {
+    const prefix = `Previews could not get their address (tailscale serve on ${PREVIEW_HTTPS_PORT})`;
+    if (failures >= MAX_FAILURES) {
+      log.warn(`${prefix}, ${failures} times; previews are off until wandr's address changes: ${why}`);
+      this.set({ unavailable: `${prefix}: ${why}. Restart wandr to try again.` });
+      return;
+    }
+    if (failures === 1) log.warn(`${prefix}; trying again: ${why}`);
+    this.set({ unavailable: `${prefix}; wandr is trying again.` });
+    this.timer = setTimeout(() => void this.serve(gen, Math.min(delay * 2, RETRY_MAX_MS), failures), delay);
   }
 
   private set(info: PreviewInfo): void {

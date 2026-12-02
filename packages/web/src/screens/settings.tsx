@@ -233,9 +233,8 @@ function DevicesSection(): JSX.Element | null {
 async function linkMachine(): Promise<void> {
   const url = await alertDialog({
     title: 'Link a computer',
-    message:
-      'On the other computer, run `wandr pair` (or open Pair a phone in its app) and paste the link it shows. ' +
-      'Its chats will be listed here, and chats can start there.',
+    // Plain text: the dialog does not render Markdown.
+    message: 'Paste the pairing link from the other computer (run wandr pair there).',
     confirm: 'Link',
     input: { value: '', placeholder: 'https://…/#/pair?c=…' },
     testid: 'link-dialog',
@@ -322,10 +321,6 @@ function MachinesSection(): JSX.Element | null {
           <span class="cell-main cell-title">Link a computer</span>
         </button>
       </div>
-      <p class="footnote">
-        Chats on a linked computer run there, with its agents and folders; this one shows them and passes on
-        what you do.
-      </p>
     </section>
   );
 }
@@ -418,9 +413,7 @@ function UpdatesSection(): JSX.Element | null {
       </div>
       {u.channel !== undefined && (
         <p class="footnote" data-testid="update-channel-note">
-          {beta
-            ? 'You get new features first, as betas, and each stable version too. Betas can have rough edges.'
-            : 'Turn on to get new features first, as betas, before they are in a stable version.'}
+          New features early. Betas can have rough edges.
         </p>
       )}
     </section>
@@ -531,7 +524,7 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
           <section class="section">
             <h2 class="section-head">What you can use</h2>
             <div class="list">
-              {harnessList().map((a) => (
+              {harnessList(h).map((a) => (
                 <div
                   class={`cell static ${a.available ? '' : 'off'}`}
                   key={a.id}

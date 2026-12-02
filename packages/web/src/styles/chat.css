@@ -1543,6 +1543,54 @@
   text-align: center;
 }
 
+/* A message wandr wrote for the agent (items.tsx WandrNote): one quiet line, opens to the text. */
+.wandr-note {
+  min-width: 0;
+  color: var(--label-3);
+}
+
+.wandr-note-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 10px 0 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: 400 13px/1.3 var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wandr-note-head:active {
+  background: var(--fill-3);
+}
+
+.wandr-note-head > svg {
+  flex: none;
+}
+
+.wandr-note-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wandr-note-body {
+  padding: 2px 0 4px;
+}
+
+.wandr-note-body .md {
+  color: var(--label-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
 .notice.lvl-warn {
   background: var(--attention-soft);
   color: var(--attention);
@@ -1579,7 +1627,7 @@
 
 /* Error footers can wrap: keep them centered and readable between the rules. */
 .turn-text {
-  max-width: 80%;
+  max-width: 88%;
   line-height: 1.35;
   text-align: center;
   overflow-wrap: anywhere;
@@ -1873,8 +1921,8 @@
 .preview-chip {
   display: inline-flex;
   flex: none;
-  align-items: baseline;
-  gap: 6px;
+  align-items: center;
+  gap: 5px;
   padding: 6px 11px;
   border: 0;
   border-radius: 999px;
@@ -1886,15 +1934,6 @@
 
 .preview-chip:hover {
   background: var(--fill);
-}
-
-.preview-chip-host {
-  font: 500 12.5px/1.2 var(--mono);
-}
-
-.preview-chip-proc {
-  color: var(--label-3);
-  font-size: 12px;
 }
 
 /* Messages that wait for the agent, at the top of the composer and set off from the
@@ -1959,6 +1998,11 @@
   padding: 2px 2px 2px 12px;
   border-radius: 14px;
   background: var(--fill-3);
+}
+
+/* Written by wandr for the agent, not by the user. */
+.queue-from {
+  color: var(--label-3);
 }
 
 .queue-text {
@@ -2451,31 +2495,36 @@
 
 /* ------------------------------------------------------------ git: changes */
 
-/* Under a turn that changed files. */
+/* In a turn's footer: what the turn changed, a link-like part of the line. The
+   padding and the negative margin give it a 44 px tap area without moving the line. */
 .turn-changes {
   display: inline-flex;
   align-items: center;
-  align-self: flex-start;
-  gap: 7px;
-  max-width: 100%;
-  min-height: 30px;
-  margin: 2px 0 2px -8px;
-  padding: 0 10px 0 8px;
+  gap: 5px;
+  min-height: 44px;
+  margin: -16px -6px;
+  padding: 0 6px;
   border: 0;
   border-radius: 999px;
   background: none;
   color: var(--label-2);
-  font: 500 13px/1 var(--font);
-  font-variant-numeric: tabular-nums;
+  font: inherit;
+  vertical-align: baseline;
   cursor: pointer;
 }
 
-.turn-changes:hover {
-  background: var(--fill-3);
+.turn-changes .git-counts {
+  font-size: 11.5px;
+}
+
+@media (hover: hover) {
+  .turn-changes:hover {
+    color: var(--label);
+  }
 }
 
 .turn-changes:active {
-  background: var(--fill-2);
+  color: var(--label);
 }
 
 .git-counts {
@@ -2505,30 +2554,36 @@
   padding-right: var(--gutter);
 }
 
-.git-branch {
+/* Under the tabs: the branch and how much changed, one quiet line. */
+.git-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  font: 500 14px/1.2 var(--font);
+  margin-top: -2px;
+  font: 400 13px/1.2 var(--font);
   color: var(--label-2);
+  white-space: nowrap;
+}
+
+.git-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.git-branch > svg {
+  flex: none;
 }
 
 .git-branch-name {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--label);
-}
-
-.git-ab {
-  font: 500 12px/1 var(--mono);
-  color: var(--label-3);
 }
 
 .git-summary {
-  font: 500 13px/1.2 var(--font);
-  color: var(--label-2);
+  flex: none;
 }
 
 .git-files {
@@ -2661,32 +2716,49 @@
   resize: vertical;
 }
 
+/* A text field with "Write it for me" in its corner. */
+.git-field {
+  position: relative;
+}
+
+.git-field .git-input {
+  padding-right: 48px;
+  /* A resize grip would sit under the pencil. */
+  resize: none;
+}
+
+.git-write {
+  position: absolute;
+  right: 6px;
+  bottom: 8px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--chip);
+  color: var(--label);
+  cursor: pointer;
+}
+
+.git-write:active:not(:disabled) {
+  background: var(--chip-pressed);
+}
+
+.git-write:disabled {
+  color: var(--label-3);
+  cursor: default;
+}
+
 .git-input:focus {
   outline: 2px solid var(--focus-ring, var(--label-3));
   outline-offset: -1px;
 }
 
-.git-row {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-}
-
-.git-row .btn,
-.git-actions .btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-
-.git-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: 400 14px/1.2 var(--font);
-  color: var(--label-2);
+/* The Changes sheet's lists sit on the sheet's glass: give their cells the card's ground. */
+.sheet .git-list .cell {
+  background: var(--cell);
 }
 
 .git-error {
@@ -2695,13 +2767,18 @@
   color: var(--danger);
 }
 
+/* A pull request: its row (a link to it), and while it is open how it is watched. */
+.git-pr-card {
+  border-radius: var(--r-row);
+  background: var(--cell);
+  overflow: hidden;
+}
+
 .git-pr {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: var(--r-row);
-  background: var(--cell);
   color: var(--label);
   text-decoration: none;
 }
@@ -2739,16 +2816,6 @@
   color: var(--danger);
 }
 
-/* A new chat with a worktree of its own. */
-.chip.worktree-chip.on {
-  background: var(--ink);
-  color: var(--on-ink);
-}
-
-.chip.worktree-chip.on > svg {
-  color: inherit;
-}
-
 /* The parts of a chat's subtitle that can be long: each shortens with an ellipsis. */
 .title-part {
   min-width: 0;
@@ -2775,11 +2842,29 @@
 
 .git-watch {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 12px;
+  border: 0;
+  border-top: 0.5px solid var(--sep);
+  background: none;
+  color: var(--label);
+  font: 400 14px/1.3 var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.git-watch:active {
+  background: var(--cell-pressed);
 }
 
 .git-watch-label {
-  font: 400 12.5px/1.3 var(--font);
-  color: var(--label-3);
+  flex: 1;
+  min-width: 0;
+}
+
+.git-watch-value {
+  color: var(--label-2);
 }

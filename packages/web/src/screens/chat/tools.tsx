@@ -1,7 +1,7 @@
 import type { JSX } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import type { Signal } from '@preact/signals';
-import type { ChatItem, ToolDetail, ToolItem } from '@wandr/protocol';
+import type { ChatItem, PreviewServer, ToolDetail, ToolItem } from '@wandr/protocol';
 import { ansiToHtml } from '../../lib/ansi';
 import { childrenOf, type ChatState } from '../../lib/state';
 import { picsOf } from '../../lib/images';
@@ -11,6 +11,7 @@ import { Icon, Spinner, type IconName } from '../../ui/icons';
 import { openSheet } from '../../ui/overlay';
 import { openDocument } from './documents';
 import { Markdown } from './md';
+import { PreviewChips, PreviewStrip } from '../preview/strip';
 
 // ------------------------------------------------------------ naming
 
@@ -394,7 +395,14 @@ function watch(chat: ChatState, id: string): void {
  * what it is doing now), and commands started in the background (those
  * outlive the turn). A click shows one live. Nothing running, nothing shown.
  */
-export function RunningStrip({ chat }: { chat: ChatState }): JSX.Element | null {
+export function RunningStrip({
+  chat,
+  servers,
+}: {
+  chat: ChatState;
+  /** The chat's servers to preview: chips at the end, or a strip of their own when nothing runs. */
+  servers: PreviewServer[];
+}): JSX.Element | null {
   // Reading the list of rows re-runs this when one is added.
   void chat.ids.value;
   const running: ToolItem[] = [];
@@ -403,7 +411,7 @@ export function RunningStrip({ chat }: { chat: ChatState }): JSX.Element | null 
     if (t.kind === 'tool' && t.status === 'running' && (t.name === 'Task' || isBackground(t)))
       running.push(t);
   }
-  if (running.length === 0) return null;
+  if (running.length === 0) return <PreviewStrip servers={servers} />;
   return (
     <GlassSurface class="running-strip" data-testid="running-strip" aria-label="Running now">
       <Spinner size={12} />
@@ -411,6 +419,7 @@ export function RunningStrip({ chat }: { chat: ChatState }): JSX.Element | null 
       {running.map((t) => (
         <RunningChip key={t.id} chat={chat} t={t} />
       ))}
+      <PreviewChips servers={servers} />
     </GlassSurface>
   );
 }

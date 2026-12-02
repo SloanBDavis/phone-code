@@ -131,6 +131,56 @@ test('with Tailscale ready the daemon serves through tailscale serve', async ({ 
   ws.close();
 });
 
+test("previews leave the user's own tailscale serve config on https port 8443 alone, and say so", async ({
+  daemon,
+}) => {
+  const theirs = {
+    TCP: { '8443': { HTTPS: true } },
+    Web: { 'box.tail-e2e.ts.net:8443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:3000' } } } },
+  };
+  const { ready } = await daemon.relaunch({
+    local: false,
+    env: { PATH: pathFor(daemon, true), FAKE_TAILSCALE_SERVE_STATUS: JSON.stringify(theirs) },
+  });
+  await ready;
+  daemon.url = `http://127.0.0.1:${daemon.port}`;
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  await expect
+    .poll(async () => record((await ws.rpc({ t: 'host.info', id: `h${Date.now()}` }))['data'])['preview'])
+    .toEqual({
+      unavailable: expect.stringContaining(
+        'your tailscale serve config already uses it (http://127.0.0.1:3000). Remove that (tailscale serve --https=8443 off)',
+      ),
+    });
+  ws.close();
+});
+
+test('behind a proxy of your own, previews need an origin of their own: WANDR_PREVIEW_URL, over https', async ({
+  daemon,
+}) => {
+  /** The previews' origin, or why there is none, with the app behind https://wandr.example.com and WANDR_PREVIEW_URL set to `previews`. */
+  const previewsWith = async (previews?: string): Promise<unknown> => {
+    const { ready } = await daemon.relaunch({
+      args: ['--url', 'https://wandr.example.com'],
+      env: previews === undefined ? {} : { WANDR_PREVIEW_URL: previews },
+    });
+    await ready;
+    daemon.url = `http://127.0.0.1:${daemon.port}`;
+    const ws = await WsClient.connect(daemon, await daemon.pairToken());
+    const info = record((await ws.rpc({ t: 'host.info', id: `h${Date.now()}` }))['data'])['preview'];
+    ws.close();
+    return info;
+  };
+  // Never the app's own origin, where a previewed page could read the device's token.
+  expect(await previewsWith()).toEqual({ unavailable: expect.stringContaining('WANDR_PREVIEW_URL') });
+  expect(await previewsWith('http://previews.example.com')).toEqual({
+    unavailable: expect.stringContaining('https'),
+  });
+  expect(await previewsWith('https://previews.example.com/')).toEqual({
+    origin: 'https://previews.example.com',
+  });
+});
+
 test('Tailscale that answers late, and a serve that dies, heal without a restart', async ({ daemon }) => {
   const stateFile = join(daemon.root, 'tailscale-state');
   const servePid = (): number => Number(readFileSync(`${stateFile}.serve-pid`, 'utf8'));

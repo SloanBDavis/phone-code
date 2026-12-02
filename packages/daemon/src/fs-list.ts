@@ -73,7 +73,7 @@ export async function listDirectory(input: string | undefined): Promise<FsListRe
 }
 
 /** Is `path` in a git repository: a `.git` in it or a folder above (no git run needed). */
-async function inRepo(path: string): Promise<boolean> {
+export async function inRepo(path: string): Promise<boolean> {
   const dirs: string[] = [];
   for (let dir = path; ; dir = dirname(dir)) {
     dirs.push(dir);

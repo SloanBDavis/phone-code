@@ -1,7 +1,8 @@
 /**
- * Dev servers a chat or terminal started: a strip of chips ("localhost:5173 ·
- * node") that open the preview, a full-screen layer with the app (layer.tsx,
- * loaded when first opened: the first screen stays small).
+ * Dev servers a chat or terminal started: chips ("Preview :5173") that open the
+ * preview, a full-screen layer with the app (layer.tsx, loaded when first
+ * opened: the first screen stays small). In a chat they join the running strip
+ * when something runs (RunningStrip), else they have a strip of their own.
  */
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
@@ -46,8 +47,8 @@ export async function askPreviewPort(): Promise<void> {
   openPreview(port, m?.[2]);
 }
 
-/** The servers a session's processes listen on, asked for while it is on screen. */
-function useServers(sessionId: string | undefined): PreviewServer[] {
+/** The servers a session's processes listen on, asked for while it is on screen (none for undefined). */
+export function useServers(sessionId: string | undefined): PreviewServer[] {
   const [servers, setServers] = useState<PreviewServer[]>([]);
   const online = conn.value.status === 'open';
   useEffect(() => {
@@ -75,13 +76,10 @@ function useServers(sessionId: string | undefined): PreviewServer[] {
   return servers;
 }
 
-/** The servers of a session, each a chip that opens its preview; nothing when there are none. */
-export function PreviewStrip({ sessionId }: { sessionId: string | undefined }): JSX.Element | null {
-  const servers = useServers(sessionId);
-  if (servers.length === 0) return null;
+/** One chip per server, each opening its preview. */
+export function PreviewChips({ servers }: { servers: PreviewServer[] }): JSX.Element {
   return (
-    <GlassSurface class="preview-strip" data-testid="preview-strip" aria-label="Servers to preview">
-      <Icon name="globe" size={14} stroke={2.2} />
+    <>
       {servers.map((s) => (
         <button
           key={s.port}
@@ -89,13 +87,23 @@ export function PreviewStrip({ sessionId }: { sessionId: string | undefined }): 
           class="preview-chip"
           data-testid="preview-chip"
           data-port={s.port}
-          aria-label={`Preview localhost:${s.port}${s.process ? `, ${s.process}` : ''}`}
+          aria-label={`Preview localhost:${s.port}`}
           onClick={() => openPreview(s.port)}
         >
-          <span class="preview-chip-host">localhost:{s.port}</span>
-          {s.process && <span class="preview-chip-proc">{s.process}</span>}
+          <Icon name="globe" size={12} stroke={2.2} />
+          <span>Preview :{s.port}</span>
         </button>
       ))}
+    </>
+  );
+}
+
+/** A session's servers on a strip of their own; nothing when there are none. */
+export function PreviewStrip({ servers }: { servers: PreviewServer[] }): JSX.Element | null {
+  if (servers.length === 0) return null;
+  return (
+    <GlassSurface class="preview-strip" data-testid="preview-strip" aria-label="Servers to preview">
+      <PreviewChips servers={servers} />
     </GlassSurface>
   );
 }

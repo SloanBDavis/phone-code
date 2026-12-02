@@ -37,9 +37,5 @@ export function demoServers(sessionId: string | undefined): PreviewServer[] {
 /** A preview of the site's dev server, or why there is none. */
 export function demoPreview(port: number): PreviewTicket | string {
   if (port !== SITE_PORT) return `Nothing listens on localhost:${port} in the demo. Try ${SITE_PORT}.`;
-  return {
-    url: `data:text/html;charset=utf-8,${encodeURIComponent(PAGE)}`,
-    path: `/p/${port}/`,
-    expiresAt: Date.now() + 60_000,
-  };
+  return { url: `data:text/html;charset=utf-8,${encodeURIComponent(PAGE)}` };
 }

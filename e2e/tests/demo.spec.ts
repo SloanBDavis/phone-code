@@ -176,13 +176,14 @@ test('demo mode: a linked computer, chosen with the folder; unlinked, its chats 
   await expect(picker.locator('.crumb')).toHaveText('~/code/app');
   await picker.getByTestId('folder-choose').click();
   await expect(folder).toHaveAttribute('data-machine', 'bx1');
-  await expect(folder).toContainText('build-box · app');
+  // The laptop icon and the folder: the empty state names the computer.
+  await expect(folder).toHaveText('app');
+  await expect(phone.testId('new-chat-empty')).toContainText('on build-box');
   // The whole bar fits a phone: the folder chip is not pushed out of sight.
   const width = phone.page.viewportSize()?.width ?? 0;
   expect((await folder.boundingBox())?.x ?? width).toBeLessThan(width - 40);
   // Not a repository there: no worktree.
   await expect(phone.testId('composer-pickers')).toHaveAttribute('data-repo', 'no');
-  await expect(phone.testId('composer-worktree')).toHaveCount(0);
 
   // A chat there says so.
   await send(phone, 'Is the build green?');
@@ -216,7 +217,9 @@ test('the new chat bar and the folder sheet with a linked computer, light and da
     await expect(picker.getByTestId('folder-entry').first()).toBeVisible();
     await shot(phone, `linked-folder-sheet-${scheme}`);
     await picker.getByTestId('folder-choose').click();
-    await expect(folder).toContainText('build-box');
+    // The chip shows the laptop and the folder; the empty state names the computer.
+    await expect(folder).toHaveAttribute('data-machine', 'bx1');
+    await expect(phone.testId('new-chat-empty')).toContainText('on build-box');
     await shot(phone, `linked-new-chat-${scheme}`);
   }
 });

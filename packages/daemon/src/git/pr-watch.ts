@@ -15,7 +15,7 @@ const POLL_MS = 2 * 60_000;
 /** A pull request that cannot be read is tried less often, up to this. */
 const MAX_BACKOFF_MS = 30 * 60_000;
 
-export interface PrSnapshot {
+interface PrSnapshot {
   pr: GitPr;
   /** Comments and reviews so far, but for the user's own (the agent's `gh pr comment` among them). */
   activity: number;
@@ -34,7 +34,7 @@ const list = (names: readonly string[] | undefined): string =>
     : '';
 
 /** What changed between two reads of a pull request that is worth telling. */
-export function prEvents(prev: PrSnapshot, next: PrSnapshot): PrEvent[] {
+function prEvents(prev: PrSnapshot, next: PrSnapshot): PrEvent[] {
   const n = next.pr.number;
   const a = prev.pr;
   const b = next.pr;
@@ -110,8 +110,6 @@ export class PrWatcher {
   constructor(
     private readonly chats: () => WatchedChat[],
     private readonly intervalMs = Number(process.env['WANDR_PR_POLL_MS']) || POLL_MS,
-    /** How a pull request is read: GitHub's gh, in the chat's repository. */
-    private readonly read: (cwd: string, n: number) => Promise<PrSnapshot | undefined> = readWithGh,
   ) {}
 
   start(): void {
@@ -150,7 +148,7 @@ export class PrWatcher {
     const before = chat.info.pr;
     if (before === undefined) return;
     try {
-      const next = await this.read(chat.info.cwd, before.number);
+      const next = await readWithGh(chat.info.cwd, before.number);
       if (next === undefined) return;
       // While it was read, the chat got another pull request (one just opened): this read is stale.
       if (chat.info.pr?.number !== before.number) return;

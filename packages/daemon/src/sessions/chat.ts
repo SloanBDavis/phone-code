@@ -18,7 +18,6 @@ import {
   type SessionInfo,
   type SessionStatus,
   type SlashCommand,
-  type TurnItem,
 } from '@wandr/protocol';
 import {
   agentDisplayName,
@@ -28,6 +27,7 @@ import {
   type AgentSession,
   type McpServer,
 } from '../agents/types.ts';
+import { inRepo } from '../fs-list.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
 import type { PrEvent } from '../git/pr-watch.ts';
 import { imagePathsIn } from '../images/markdown.ts';
@@ -40,6 +40,7 @@ import { EventLog } from './event-log.ts';
 import { Fanout } from './fanout.ts';
 import { asForkStart, contextSeed, type ForkStart } from './fork.ts';
 import { TranscriptFile } from './transcript-file.ts';
+import { turnResult, type TurnResult } from './turn-result.ts';
 import type { LiveSession, PersistedSession, SessionHost, Subscriber } from './types.ts';
 
 const DELTA_COALESCE_MS = 30;
@@ -142,8 +143,8 @@ export class ChatSession implements LiveSession {
   private alerted = false;
   /** Snapshots of the chat's repository around each turn: what the turn changed (git/checkpoints.ts). */
   private readonly checkpoints: Checkpoints | undefined;
-  /** Waiting for the next turn to end (nextAnswer). */
-  private readonly turnWaiters = new Set<(turn: TurnItem) => void>();
+  /** Waiting for a turn to end (ask): told of each turn item and each change of status. */
+  private readonly turnWaiters = new Set<() => void>();
 
   private constructor(
     private readonly deps: ChatDeps,
@@ -207,6 +208,7 @@ export class ChatSession implements LiveSession {
     if (params.resumeId !== undefined) s.autoTitle = false;
     s.loaded = Promise.resolve();
     void s.ensureAgent();
+    void s.checkRepo();
     return s;
   }
 
@@ -235,6 +237,7 @@ export class ChatSession implements LiveSession {
     for (const [id, paths] of Object.entries(rec.queuedFiles ?? {})) s.queuedFiles.set(id, paths);
     // Nothing runs after a restart: what was queued waits for the user.
     s.held = true;
+    void s.checkRepo();
     return s;
   }
 
@@ -453,7 +456,9 @@ export class ChatSession implements LiveSession {
       this.info.context = { tokens: item.contextTokens, window: item.contextWindow };
       this.deps.host.changed('structure');
     }
-    if (item.kind === 'turn') for (const w of this.turnWaiters) w(item);
+    if (item.kind === 'turn') for (const w of this.turnWaiters) w();
+    // The agent may have run `git init` (or removed the repository) in the turn.
+    if (item.kind === 'turn') void this.checkRepo();
     // What the turn changed in the repository; the turn is sent again with it (amend).
     if (item.kind === 'turn' && item.changes === undefined) void this.recordChanges(item.id);
     if (item.kind === 'turn' && this.fork !== undefined && 'from' in this.fork) {
@@ -466,30 +471,46 @@ export class ChatSession implements LiveSession {
 
   /**
    * Sends `text` and resolves with the agent's answer once the turn ends (its
-   * last message of the turn). Fails if the turn does not complete in time.
+   * last message of the turn). Fails when the turn does not complete in time,
+   * when the agent cannot start or take the message, and when it waits for
+   * an answer: this is a chat no one sees.
    */
   async ask(text: string, timeoutMs: number): Promise<string> {
-    const ended = new Promise<TurnItem>((resolve, reject) => {
+    const asked = await this.send(text, undefined);
+    const result = await new Promise<TurnResult>((resolve, reject) => {
+      const settle = (): void => {
+        clearTimeout(timer);
+        this.turnWaiters.delete(look);
+      };
+      const look = (): void => {
+        const r = turnResult(asked, this.info.status, this.items);
+        if (r.state === 'running') return;
+        settle();
+        resolve(r);
+      };
       const timer = setTimeout(() => {
-        this.turnWaiters.delete(done);
+        settle();
         reject(new UserError('The agent took too long to answer.'));
       }, timeoutMs);
-      const done = (turn: TurnItem): void => {
-        clearTimeout(timer);
-        this.turnWaiters.delete(done);
-        resolve(turn);
-      };
-      this.turnWaiters.add(done);
+      this.turnWaiters.add(look);
+      look();
     });
-    const asked = await this.send(text, undefined);
-    const turn = await ended;
-    if (turn.outcome !== 'completed') throw new UserError(turn.error ?? 'The agent did not answer.');
-    const at = this.index.get(asked) ?? 0;
-    const answer = this.items
-      .slice(at + 1)
-      .findLast((i) => i.kind === 'text' && i.parentId === undefined && i.text.trim() !== '');
-    if (answer?.kind !== 'text') throw new UserError('The agent did not answer.');
-    return answer.text.trim();
+    if (result.state === 'failed') throw new UserError(result.error);
+    if (result.state === 'needs-you')
+      throw new UserError('The agent asked for something it may not do here.');
+    if (result.state !== 'done' || result.answer === '') throw new UserError('The agent did not answer.');
+    return result.answer;
+  }
+
+  /**
+   * Whether the chat's folder is in a git repository (SessionInfo.repo): a walk up
+   * the folders for `.git`, no git run, so it is cheap enough for every turn's end.
+   */
+  private async checkRepo(): Promise<void> {
+    const repo = await inRepo(this.info.cwd);
+    if (this.disposed || this.info.repo === repo) return;
+    this.info.repo = repo;
+    this.deps.host.changed('structure');
   }
 
   /** A turn's changes, once its end snapshot is taken: the turn item again, with them. */
@@ -536,14 +557,21 @@ export class ChatSession implements LiveSession {
    * gets as soon as it can take one.
    */
   prEvent(event: PrEvent): void {
-    this.notice('info', event.text);
+    // News that asks for something (failed checks, changes requested, comments, conflicts) is a
+    // warning: it stays in view, also when it comes in the middle of a turn.
+    const level = event.agent === undefined ? 'info' : 'warn';
     if (this.info.prWatch !== 'agent' || event.agent === undefined) {
+      this.notice(level, event.text);
       this.deps.host.attention(this.info, 'pr');
       return;
     }
-    // Queued, but a queue the user held (after a stop or a restart) stays held: they are told instead.
+    // One notice that says where the news went; the message itself is marked as wandr's, so
+    // the app does not show it as the user's. Queued, but a queue the user held (after a stop
+    // or a restart) stays held: they are told instead.
+    const what = event.text.replace(/\.$/, '');
+    this.notice(level, `${what} · ${this.held ? 'queued for the agent' : 'sent to the agent'}`);
     if (this.held) this.deps.host.attention(this.info, 'pr');
-    void this.enqueue(event.agent, undefined, undefined, false);
+    void this.enqueue(event.agent, undefined, undefined, false, 'wandr');
   }
 
   /** What a turn changed, file by file (`TurnChanges.checkpoint`). */
@@ -607,6 +635,7 @@ export class ChatSession implements LiveSession {
     this.alerted = false;
     this.deps.host.changed('structure');
     this.alert();
+    for (const w of this.turnWaiters) w();
   }
 
   /** Call the user, once, to a chat that waits for an answer with nobody looking at it. */
@@ -769,10 +798,11 @@ export class ChatSession implements LiveSession {
     attachments: Attachment[] | undefined,
     key: string | undefined,
     release: boolean,
+    from?: 'wandr',
   ): Promise<string> {
     const sent = key === undefined ? undefined : this.sentKeys.get(key);
     if (sent !== undefined) return sent;
-    const message: QueuedMessage = { id: `u_${randomId()}`, text };
+    const message: QueuedMessage = { id: `u_${randomId()}`, text, ...(from === undefined ? {} : { from }) };
     if (key !== undefined) {
       this.sentKeys.set(key, message.id);
       for (const old of this.sentKeys.keys()) {
@@ -860,6 +890,7 @@ export class ChatSession implements LiveSession {
           ts: Date.now(),
           kind: 'user',
           text: next.text,
+          ...(next.from === undefined ? {} : { from: next.from }),
           ...(next.images === undefined ? {} : { images: next.images }),
           // Transcripts carry no inline bytes: only what the other files were.
           ...(next.files === undefined ? {} : { attachments: next.files }),

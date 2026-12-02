@@ -21,7 +21,7 @@ import { sessions } from '../../lib/state';
 import { haptic } from '../../lib/util';
 import { GlassButton } from '../../ui/glass';
 import { Icon, Spinner } from '../../ui/icons';
-import { openSheet, toast } from '../../ui/overlay';
+import { openMenu, openSheet, toast } from '../../ui/overlay';
 import { Counts, plural } from './changes';
 import { DiffView } from './tools';
 
@@ -113,6 +113,40 @@ function FileRow({
 
 const errorText = (err: unknown, fallback: string): string => (err instanceof Error ? err.message : fallback);
 
+/** The daemon's answer for a folder that is not in a repository (git/repo.ts). */
+const NOT_A_REPO = /not in a git repository/i;
+
+/**
+ * "Write it for me": a small pencil in the corner of the text field it fills, a
+ * spinner while the agent writes.
+ */
+function WriteButton({
+  busy,
+  disabled,
+  testid,
+  onClick,
+}: {
+  busy: boolean;
+  disabled: boolean;
+  testid: string;
+  onClick: () => void;
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      class="git-write"
+      aria-label="Write it for me"
+      title="Write it for me"
+      aria-busy={busy}
+      disabled={disabled}
+      data-testid={testid}
+      onClick={onClick}
+    >
+      {busy ? <Spinner size={14} /> : <Icon name="pencil" size={15} stroke={2.2} />}
+    </button>
+  );
+}
+
 /** Under what is not committed: a message (typed, or written by the agent) and Commit. */
 function CommitBox({
   sessionId,
@@ -155,42 +189,39 @@ function CommitBox({
   };
   return (
     <section class="git-box" data-testid="commit-box">
-      <textarea
-        class="git-input"
-        rows={3}
-        placeholder="Commit message"
-        value={message}
-        disabled={busy !== null}
-        data-testid="commit-message"
-        onInput={(e) => setMessage(e.currentTarget.value)}
-      />
+      <div class="git-field">
+        <textarea
+          class="git-input"
+          rows={3}
+          placeholder="Commit message"
+          aria-label="Commit message"
+          value={message}
+          disabled={busy !== null}
+          data-testid="commit-message"
+          onInput={(e) => setMessage(e.currentTarget.value)}
+        />
+        <WriteButton
+          busy={busy === 'draft'}
+          disabled={busy !== null}
+          testid="commit-draft"
+          onClick={() => void draft()}
+        />
+      </div>
       {error && (
         <p class="git-error" role="alert" data-testid="commit-error">
           {error}
         </p>
       )}
-      <div class="git-row">
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
-          disabled={busy !== null}
-          data-testid="commit-draft"
-          onClick={() => void draft()}
-        >
-          {busy === 'draft' ? <Spinner size={14} /> : <Icon name="pencil" size={14} stroke={2.2} />}
-          {busy === 'draft' ? 'Writing…' : 'Write it for me'}
-        </button>
-        <button
-          type="button"
-          class="btn btn-primary btn-sm"
-          disabled={busy !== null || message.trim() === ''}
-          data-testid="commit-submit"
-          onClick={() => void commit()}
-        >
-          {busy === 'commit' ? <Spinner size={14} /> : null}
-          Commit {plural(files, 'file')}
-        </button>
-      </div>
+      <button
+        type="button"
+        class="btn btn-primary btn-block"
+        disabled={busy !== null || message.trim() === ''}
+        data-testid="commit-submit"
+        onClick={() => void commit()}
+      >
+        {busy === 'commit' ? <Spinner size={14} /> : null}
+        Commit {plural(files, 'file')}
+      </button>
     </section>
   );
 }
@@ -236,8 +267,12 @@ const WATCH: Array<{ mode: PrWatch; label: string }> = [
   { mode: 'off', label: 'Off' },
 ];
 
-/** What happens when the pull request needs attention (SessionInfo.prWatch). */
-function WatchControl({ sessionId }: { sessionId: string }): JSX.Element {
+/**
+ * What happens when the pull request needs attention (SessionInfo.prWatch):
+ * failed checks, a review asking for changes, new comments. A row of the PR's
+ * card whose value opens a menu.
+ */
+function WatchRow({ sessionId }: { sessionId: string }): JSX.Element {
   const mode = sessions.value.find((x) => x.id === sessionId)?.prWatch ?? 'notify';
   const set = async (m: PrWatch): Promise<void> => {
     haptic('light');
@@ -248,27 +283,47 @@ function WatchControl({ sessionId }: { sessionId: string }): JSX.Element {
     }
   };
   return (
-    <div class="git-watch" data-testid="pr-watch" data-mode={mode}>
-      <span class="git-watch-label">When checks fail, a review asks for changes or comments come in</span>
-      <fieldset class="segmented" aria-label="When the pull request needs attention">
-        {WATCH.map((w) => (
-          <button
-            key={w.mode}
-            type="button"
-            aria-pressed={mode === w.mode}
-            data-testid={`pr-watch-${w.mode}`}
-            onClick={() => void set(w.mode)}
-          >
-            {w.label}
-          </button>
-        ))}
-      </fieldset>
-    </div>
+    <button
+      type="button"
+      class="git-watch"
+      aria-haspopup="menu"
+      data-testid="pr-watch"
+      data-mode={mode}
+      onClick={(e) =>
+        openMenu(
+          e.currentTarget,
+          [
+            {
+              title: 'When checks fail, changes are requested or comments come in',
+              items: WATCH.map((w) => ({
+                label: w.label,
+                checked: mode === w.mode,
+                testid: `pr-watch-${w.mode}`,
+                onSelect: () => void set(w.mode),
+              })),
+            },
+          ],
+          { testid: 'pr-watch-menu' },
+        )
+      }
+    >
+      <span class="git-watch-label">When it needs you</span>
+      <span class="git-watch-value">{WATCH.find((w) => w.mode === mode)?.label}</span>
+      <Icon name="down" size={13} stroke={2.4} class="git-chev" />
+    </button>
   );
 }
 
-/** A title and a description (typed, or written by the agent), then Create. */
-function PrForm({ sessionId, created }: { sessionId: string; created: (pr: GitPr) => void }): JSX.Element {
+/** A title and a description (typed, or written by the agent), Draft, then Open. A sheet of its own. */
+function PrForm({
+  sessionId,
+  created,
+  close,
+}: {
+  sessionId: string;
+  created: (pr: GitPr) => void;
+  close: () => void;
+}): JSX.Element {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [asDraft, setAsDraft] = useState(false);
@@ -303,6 +358,7 @@ function PrForm({ sessionId, created }: { sessionId: string; created: (pr: GitPr
       });
       toast(`Opened #${pr.number}`, 'check');
       created(pr);
+      close();
     } catch (err) {
       setError(errorText(err, 'Could not open the pull request'));
     } finally {
@@ -310,47 +366,64 @@ function PrForm({ sessionId, created }: { sessionId: string; created: (pr: GitPr
     }
   };
   return (
-    <section class="git-box" data-testid="pr-form">
-      <input
-        class="git-input"
-        placeholder="Title"
-        value={title}
-        disabled={busy !== null}
-        data-testid="pr-title"
-        onInput={(e) => setTitle(e.currentTarget.value)}
-      />
-      <textarea
-        class="git-input"
-        rows={5}
-        placeholder="What it changes, and why"
-        value={body}
-        disabled={busy !== null}
-        data-testid="pr-body"
-        onInput={(e) => setBody(e.currentTarget.value)}
-      />
-      <label class="git-check">
-        <input type="checkbox" checked={asDraft} onChange={(e) => setAsDraft(e.currentTarget.checked)} />
-        Open as a draft
-      </label>
-      {error && (
-        <p class="git-error" role="alert" data-testid="pr-error">
-          {error}
-        </p>
-      )}
-      <div class="git-row">
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
+    <>
+      <div class="sheet-head">
+        <span class="glass-btn ghost" aria-hidden="true" />
+        <h2>New pull request</h2>
+        <GlassButton icon="close" label="Close" iconSize={18} onClick={close} testid="pr-close" />
+      </div>
+      <div class="sheet-scroll git-sheet" data-testid="pr-form">
+        <input
+          class="git-input"
+          placeholder="Title"
+          aria-label="Title"
+          value={title}
           disabled={busy !== null}
-          data-testid="pr-draft"
-          onClick={() => void write()}
-        >
-          {busy === 'draft' ? <Spinner size={14} /> : <Icon name="pencil" size={14} stroke={2.2} />}
-          {busy === 'draft' ? 'Writing…' : 'Write it for me'}
-        </button>
+          data-testid="pr-title"
+          onInput={(e) => setTitle(e.currentTarget.value)}
+        />
+        <div class="git-field">
+          <textarea
+            class="git-input"
+            rows={6}
+            placeholder="What it changes, and why"
+            aria-label="Description"
+            value={body}
+            disabled={busy !== null}
+            data-testid="pr-body"
+            onInput={(e) => setBody(e.currentTarget.value)}
+          />
+          <WriteButton
+            busy={busy === 'draft'}
+            disabled={busy !== null}
+            testid="pr-draft"
+            onClick={() => void write()}
+          />
+        </div>
+        <div class="list git-list">
+          <label class="cell">
+            <span class="cell-icon">
+              <Icon name="doc" size={17} stroke={2} />
+            </span>
+            <span class="cell-main cell-title">Draft</span>
+            <input
+              type="checkbox"
+              class="switch"
+              checked={asDraft}
+              disabled={busy !== null}
+              data-testid="pr-as-draft"
+              onChange={(e) => setAsDraft(e.currentTarget.checked)}
+            />
+          </label>
+        </div>
+        {error && (
+          <p class="git-error" role="alert" data-testid="pr-error">
+            {error}
+          </p>
+        )}
         <button
           type="button"
-          class="btn btn-primary btn-sm"
+          class="btn btn-primary btn-block"
           disabled={busy !== null || title.trim() === ''}
           data-testid="pr-submit"
           onClick={() => void create()}
@@ -359,24 +432,30 @@ function PrForm({ sessionId, created }: { sessionId: string; created: (pr: GitPr
           Open pull request
         </button>
       </div>
-    </section>
+    </>
   );
 }
 
-/** The branch: push it, its pull request (or open one). */
+/**
+ * The branch once nothing is left to commit: one primary button for the next
+ * step (Push, else Create pull request). Its open pull request, when it has one,
+ * shows whatever the step.
+ */
 function BranchActions({
   sessionId,
   status,
+  committed,
   changed,
 }: {
   sessionId: string;
   status: GitStatus;
+  /** Nothing is left to commit: the next step is the branch's. */
+  committed: boolean;
   changed: (status: GitStatus) => void;
 }): JSX.Element | null {
   const [info, setInfo] = useState<GitPrInfo | null>(null);
   const [pushing, setPushing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState(false);
   const head = status.head;
   useEffect(() => {
     let live = true;
@@ -404,18 +483,40 @@ function BranchActions({
       setPushing(false);
     }
   };
+  const openForm = (): void => {
+    haptic('light');
+    openSheet(
+      (close) => (
+        <PrForm
+          sessionId={sessionId}
+          close={close}
+          created={(p) => {
+            setInfo({ pr: p });
+            // Opening it pushed the branch.
+            client
+              .rpc({ t: 'git.status', sessionId })
+              .then((s) => s && changed(s))
+              .catch(() => undefined);
+          }}
+        />
+      ),
+      { testid: 'pr-sheet', label: 'New pull request' },
+    );
+  };
   const pr = info?.pr;
+  const open = pr?.state === 'open';
+  const next = !committed ? null : canPush ? 'push' : info !== null && !open ? 'pr' : null;
   return (
     <section class="git-actions" data-testid="branch-actions">
-      {canPush && (
+      {next === 'push' && (
         <button
           type="button"
-          class="btn btn-secondary btn-block"
+          class="btn btn-primary btn-block"
           disabled={pushing}
           data-testid="git-push"
           onClick={() => void push()}
         >
-          {pushing ? <Spinner size={14} /> : <Icon name="arrowUp" size={15} stroke={2.2} />}
+          {pushing ? <Spinner size={14} /> : <Icon name="arrowUp" size={15} stroke={2.4} />}
           {status.upstream === undefined ? `Push ${status.branch}` : `Push ${plural(ahead, 'commit')}`}
         </button>
       )}
@@ -424,44 +525,33 @@ function BranchActions({
           {error}
         </p>
       )}
-      {info === null ? null : pr !== undefined && pr.state === 'open' ? (
-        <>
-          <PrRow pr={pr} />
-          <WatchControl sessionId={sessionId} />
-        </>
-      ) : info.unavailable !== undefined ? (
-        <p class="git-note" data-testid="pr-unavailable">
-          {info.unavailable}
-        </p>
-      ) : form ? (
-        <PrForm
-          sessionId={sessionId}
-          created={(p) => {
-            setInfo({ pr: p });
-            setForm(false);
-            // Opening it pushed the branch.
-            client
-              .rpc({ t: 'git.status', sessionId })
-              .then((s) => s && changed(s))
-              .catch(() => undefined);
-          }}
-        />
-      ) : (
-        <>
-          {pr !== undefined && <PrRow pr={pr} />}
+      {next === 'pr' &&
+        (info?.unavailable !== undefined ? (
+          <p class="git-note" data-testid="pr-unavailable">
+            {info.unavailable}
+          </p>
+        ) : (
           <button
             type="button"
-            class="btn btn-secondary btn-block"
+            class="btn btn-primary btn-block"
             data-testid="pr-open-form"
-            onClick={() => {
-              haptic('light');
-              setForm(true);
-            }}
+            onClick={openForm}
           >
-            <Icon name="branch" size={15} stroke={2.2} />
+            <Icon name="branch" size={15} stroke={2.4} />
             Create pull request
           </button>
-        </>
+        ))}
+      {pr !== undefined && open ? (
+        <div class="git-pr-card">
+          <PrRow pr={pr} />
+          <WatchRow sessionId={sessionId} />
+        </div>
+      ) : (
+        pr !== undefined && (
+          <div class="git-pr-card">
+            <PrRow pr={pr} />
+          </div>
+        )
       )}
     </section>
   );
@@ -516,6 +606,7 @@ function Changes({
   }, [sessionId]);
 
   const files = diff?.files ?? [];
+  const notRepo = error !== null && NOT_A_REPO.test(error);
   return (
     <>
       <div class="sheet-head">
@@ -524,14 +615,6 @@ function Changes({
         <GlassButton icon="close" label="Close" iconSize={18} onClick={close} testid="changes-close" />
       </div>
       <div class="sheet-scroll git-sheet" data-testid="changes-view" data-view={view}>
-        {status && (
-          <div class="git-branch" data-testid="git-branch">
-            <Icon name="branch" size={15} stroke={2} />
-            <span class="git-branch-name">{status.branch ?? `detached at ${status.head ?? '?'}`}</span>
-            {(status.ahead ?? 0) > 0 && <span class="git-ab">↑{status.ahead}</span>}
-            {(status.behind ?? 0) > 0 && <span class="git-ab">↓{status.behind}</span>}
-          </div>
-        )}
         {turn && (
           <fieldset class="segmented git-seg" aria-label="Which changes">
             <button
@@ -552,7 +635,29 @@ function Changes({
             </button>
           </fieldset>
         )}
-        {error ? (
+        {/* One quiet line: the branch, then how much changed ("vite-6 · 3 files +4 −8"). */}
+        {(status || (diff && files.length > 0)) && (
+          <div class="git-meta">
+            {status && (
+              <span class="git-branch" data-testid="git-branch">
+                <Icon name="branch" size={13} stroke={2.2} />
+                <span class="git-branch-name">{status.branch ?? `detached at ${status.head ?? '?'}`}</span>
+              </span>
+            )}
+            {status && (status.behind ?? 0) > 0 && <span>· {status.behind} behind</span>}
+            {diff && files.length > 0 && (
+              <span class="git-summary" data-testid="changes-summary">
+                {status && '· '}
+                {plural(files.length, 'file')} <Counts added={diff.added} removed={diff.removed} />
+              </span>
+            )}
+          </div>
+        )}
+        {notRepo ? (
+          <p class="git-empty" data-testid="changes-no-repo">
+            This folder isn't a git repository.
+          </p>
+        ) : error ? (
           <p class="git-empty error" role="alert">
             {error}
           </p>
@@ -562,15 +667,10 @@ function Changes({
           </div>
         ) : files.length === 0 ? (
           <p class="git-empty" data-testid="changes-empty">
-            {view === 'turn'
-              ? 'This turn changed no files.'
-              : 'Nothing to commit: the working tree is clean.'}
+            {view === 'turn' ? 'This turn changed no files.' : 'Nothing to commit.'}
           </p>
         ) : (
           <>
-            <div class="git-summary" data-testid="changes-summary">
-              {plural(files.length, 'file')} · <Counts added={diff.added} removed={diff.removed} />
-            </div>
             <ul class="git-files">
               {files.map((f) => (
                 <FileRow key={`${view}:${f.path}`} file={f} sessionId={sessionId} scope={scope} />
@@ -587,16 +687,15 @@ function Changes({
                 }}
               />
             )}
-            {view === 'turn' && (
-              <p class="git-note">
-                What the folder looked like when the turn started and when it ended: edits made outside the
-                chat during the turn are counted too.
-              </p>
-            )}
           </>
         )}
-        {view === 'worktree' && status && (
-          <BranchActions sessionId={sessionId} status={status} changed={setStatus} />
+        {view === 'worktree' && status && diff !== null && (
+          <BranchActions
+            sessionId={sessionId}
+            status={status}
+            committed={files.length === 0}
+            changed={setStatus}
+          />
         )}
       </div>
     </>

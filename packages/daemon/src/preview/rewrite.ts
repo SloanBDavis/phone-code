@@ -6,16 +6,30 @@
  *
  * - HTML: root-absolute `src`, `href`, `action` (and the like) are rewritten,
  *   and a small script goes first in the page that does the same for `fetch`,
- *   `XMLHttpRequest`, `WebSocket`, `EventSource` and `history`.
+ *   `XMLHttpRequest`, `WebSocket`, `EventSource` and `history`. It is a file
+ *   of the preview's own (`/p/<port>/__wandr/preview.js`), not inline, so a
+ *   page whose policy allows only its own scripts still runs it.
  * - Headers: `Location`, `Link` and `Set-Cookie` paths.
  * - What neither reaches (a module importing `/src/main.ts`, a stylesheet's
  *   `url(/font.woff)`) arrives at the daemon outside the prefix, with the
  *   page that asked in `Referer`; proxy.ts sends it back under the prefix.
  */
-import { COOKIE_NAME } from './auth.ts';
+import { COOKIE_NAME, withoutCookie } from './auth.ts';
 
 /** The path a port's preview is served under, without the trailing slash. */
 export const prefixOf = (port: number): string => `/p/${port}`;
+
+/** Where the preview script is served inside a port's prefix (the app's own file there is out of reach). */
+export const SCRIPT_PATH = '/__wandr/preview.js';
+
+/**
+ * What an app's `__Host-` cookies are called on the previews' origin. Browsers
+ * keep a `__Host-` cookie only with `Path=/`, and the app's path is its
+ * prefix; under another name the browser keeps it, and the app gets it back
+ * under its own (upstreamCookie).
+ */
+const HOST_ALIAS = '__wandr-Host-';
+const HOST_PREFIX = /^__Host-/i;
 
 const LOOPBACK = /^(?:localhost|127\.0\.0\.1|\[::1\])$/i;
 
@@ -33,26 +47,26 @@ export function rewriteUrl(value: string, port: number): string {
   const lead = /^\s*/.exec(value)?.[0] ?? '';
   const v = value.slice(lead.length);
   const prefix = prefixOf(port);
-  if (v.startsWith('/') && !v.startsWith('//') && !v.startsWith('/\\'))
-    return underPrefix(v, prefix) ? value : `${lead}${prefix}${v}`;
-  const m = /^(?:https?:|wss?:)\/\/([^/?#]+)(.*)$/i.exec(v);
+  if (/^\/(?![/\\])/.test(v)) return underPrefix(v, prefix) ? value : `${lead}${prefix}${v}`;
+  // An absolute URL, or a scheme-relative one (`//localhost:5173/x`, the page's scheme).
+  const m = /^(https?:|wss?:)?[/\\]{2}([^/\\?#]+)(.*)$/i.exec(v);
   if (m === null) return value;
   let host: URL;
   try {
-    host = new URL(`http://${m[1] ?? ''}`);
+    host = new URL(`http://${m[2] ?? ''}`);
   } catch {
     return value;
   }
   if (!LOOPBACK.test(host.hostname) || host.username !== '' || host.password !== '') return value;
-  const secure = /^(?:https|wss):/i.test(v);
+  const secure = /^(?:https|wss):/i.test(m[1] ?? '');
   const p = host.port === '' ? (secure ? 443 : 80) : Number(host.port);
-  const rest = m[2] ?? '';
+  const rest = m[3] ?? '';
   const path = rest.startsWith('/') ? rest : `/${rest}`;
   return `${lead}${prefixOf(p)}${path}`;
 }
 
 /** `srcset`: each candidate's URL, keeping its width or density. */
-export function rewriteSrcset(value: string, port: number): string {
+function rewriteSrcset(value: string, port: number): string {
   return value
     .split(',')
     .map((candidate) => {
@@ -70,18 +84,24 @@ export function rewriteLink(value: string, port: number): string {
 /**
  * An upstream `Set-Cookie`, for the app's own prefix: its Path moves under it
  * and Domain goes (the browser would refuse `localhost` anyway). A cookie
- * named like the preview's own is dropped.
+ * named like the preview's own is dropped; a `__Host-` one is renamed
+ * (HOST_ALIAS).
  */
 export function rewriteSetCookie(value: string, port: number): string | undefined {
-  const [pair = '', ...attrs] = value.split(';');
-  if (pair.slice(0, Math.max(0, pair.indexOf('='))).trim() === COOKIE_NAME) return undefined;
+  const [first = '', ...attrs] = value.split(';');
+  const name = first.slice(0, Math.max(0, first.indexOf('='))).trim();
+  if (name === COOKIE_NAME) return undefined;
+  const pair = HOST_PREFIX.test(name) ? `${HOST_ALIAS}${first.trimStart().slice('__Host-'.length)}` : first;
+  const prefix = prefixOf(port);
   const kept = attrs.flatMap((attr) => {
     const eq = attr.indexOf('=');
-    const name = (eq < 0 ? attr : attr.slice(0, eq)).trim().toLowerCase();
-    if (name === 'domain') return [];
-    if (name === 'path') {
+    const key = (eq < 0 ? attr : attr.slice(0, eq)).trim().toLowerCase();
+    if (key === 'domain') return [];
+    if (key === 'path') {
+      // A path, not a URL: `//x` is a path too.
       const path = attr.slice(eq + 1).trim();
-      return [` Path=${path.startsWith('/') ? rewriteUrl(path, port) : `${prefixOf(port)}/`}`];
+      if (!path.startsWith('/')) return [` Path=${prefix}/`];
+      return [` Path=${underPrefix(path, prefix) ? path : `${prefix}${path}`}`];
     }
     return [attr];
   });
@@ -89,15 +109,51 @@ export function rewriteSetCookie(value: string, port: number): string | undefine
 }
 
 /**
- * An upstream Content-Security-Policy without `frame-ancestors`: the app is
- * shown in a frame of wandr's own page. The proxy sets its own (`'self'`).
+ * The Cookie header the app's server gets: without the preview's cookie, and
+ * with its `__Host-` cookies under their own names again.
+ */
+export function upstreamCookie(header: string | null): string | undefined {
+  const rest = withoutCookie(header, COOKIE_NAME);
+  if (rest === undefined) return undefined;
+  return rest
+    .split('; ')
+    .map((c) => (c.startsWith(HOST_ALIAS) ? `__Host-${c.slice(HOST_ALIAS.length)}` : c))
+    .join('; ');
+}
+
+/** The policies in a Content-Security-Policy value (several headers arrive joined with commas). */
+const policies = (value: string): string[][] =>
+  value.split(',').map((policy) =>
+    policy
+      .split(';')
+      .map((d) => d.trim())
+      .filter((d) => d !== ''),
+  );
+
+/**
+ * An upstream Content-Security-Policy without `frame-ancestors`, in each of
+ * its policies: the app is shown in a frame of wandr's own page, and the
+ * proxy adds a policy naming who may frame it.
  */
 export function withoutFrameAncestors(value: string): string | undefined {
-  const kept = value
-    .split(';')
-    .map((d) => d.trim())
-    .filter((d) => d !== '' && !/^frame-ancestors(?:\s|$)/i.test(d));
-  return kept.length === 0 ? undefined : kept.join('; ');
+  const kept = policies(value)
+    .map((directives) => directives.filter((d) => !/^frame-ancestors(?:\s|$)/i.test(d)).join('; '))
+    .filter((policy) => policy !== '');
+  return kept.length === 0 ? undefined : kept.join(', ');
+}
+
+/**
+ * A nonce the page's policy accepts for scripts, to give the preview script:
+ * with nonces (and 'strict-dynamic') a policy may not allow it by its address.
+ */
+export function scriptNonce(value: string): string | undefined {
+  for (const directives of policies(value)) {
+    const byName = new Map(directives.map((d) => [d.split(/\s+/)[0]?.toLowerCase() ?? '', d]));
+    const rule = byName.get('script-src-elem') ?? byName.get('script-src') ?? byName.get('default-src');
+    const nonce = /'nonce-([A-Za-z0-9+/_=-]+)'/.exec(rule ?? '')?.[1];
+    if (nonce !== undefined) return nonce;
+  }
+  return undefined;
 }
 
 const URL_ATTRS = ['src', 'href', 'action', 'formaction', 'poster', 'data', 'background', 'manifest'];
@@ -140,11 +196,11 @@ if(window.addEventListener){addEventListener('load',tell);addEventListener('pops
  * Rewrites a page's root-absolute URLs into the prefix, and with `inject`
  * (a page loaded as a document, not a fragment fetched by a script) puts the
  * preview script first: at the start of <html> or <head>, else before the
- * first element.
+ * first element. `nonce`: one the page's policy wants on its scripts.
  */
-export function rewriteHtml(res: Response, port: number, inject: boolean): Response {
+export function rewriteHtml(res: Response, port: number, inject: boolean, nonce?: string): Response {
   let injected = !inject;
-  const tag = `<script>${previewScript(port)}</script>`;
+  const tag = `<script src="${prefixOf(port)}${SCRIPT_PATH}"${nonce === undefined ? '' : ` nonce="${nonce}"`}></script>`;
   return new HTMLRewriter()
     .on('*', {
       element(el) {

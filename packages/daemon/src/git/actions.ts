@@ -10,6 +10,7 @@ import type { GitPr, GitPrState } from '@wandr/protocol';
 import { log } from '../log.ts';
 import { UserError } from '../util/errors.ts';
 import { isRecord } from '../util/guards.ts';
+import { Serial } from '../util/serial.ts';
 import type { Repo } from './repo.ts';
 import { git, GitError, gitText } from './run.ts';
 
@@ -18,18 +19,17 @@ const COMMIT_TIMEOUT_MS = 5 * 60_000;
 const PUSH_TIMEOUT_MS = 2 * 60_000;
 const GH_TIMEOUT_MS = 30_000;
 
-const queues = new Map<string, Promise<unknown>>();
+/** One per repository ever written to: a handful. */
+const queues = new Map<string, Serial>();
 
 /** Writes to one repository (by its common dir), in order. */
 function serial<T>(repo: Repo, op: () => Promise<T>): Promise<T> {
-  const prev = queues.get(repo.commonDir) ?? Promise.resolve();
-  const next = prev.then(op, op);
-  // One entry per repository ever written to: a handful.
-  queues.set(
-    repo.commonDir,
-    next.catch(() => undefined),
-  );
-  return next;
+  let queue = queues.get(repo.commonDir);
+  if (queue === undefined) {
+    queue = new Serial();
+    queues.set(repo.commonDir, queue);
+  }
+  return queue.run(op);
 }
 
 /**
@@ -215,7 +215,7 @@ const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_RE
 const failed = (c: RawCheck): boolean => FAILED.has((c.conclusion ?? c.state ?? '').toUpperCase());
 
 /** The checks of a PR, rolled up: what someone glancing at it needs. */
-export function rollUp(checks: readonly RawCheck[]): GitPr['checks'] {
+function rollUp(checks: readonly RawCheck[]): GitPr['checks'] {
   if (checks.length === 0) return 'none';
   let pending = false;
   for (const c of checks) {
@@ -280,7 +280,7 @@ function asPr(v: unknown): GitPr | undefined {
  * Comments and reviews on a pull request (gh's `comments` and `reviews`), but
  * for those by `me`: the user's own, and the agent's, which comments as them.
  */
-export function activityOf(raw: Record<string, unknown>, me: string | undefined): number {
+function activityOf(raw: Record<string, unknown>, me: string | undefined): number {
   const byOthers = (v: unknown): number =>
     Array.isArray(v)
       ? v.filter(

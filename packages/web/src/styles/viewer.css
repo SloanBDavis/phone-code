@@ -1,7 +1,8 @@
 .viewer {
   position: absolute;
   inset: 0;
-  z-index: 150;
+  /* The level of every overlay layer (overlay.css): the one opened last is on top. */
+  z-index: 100;
   width: auto;
   height: auto;
   max-width: none;

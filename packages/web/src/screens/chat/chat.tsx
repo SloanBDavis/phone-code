@@ -16,6 +16,8 @@ import { awayLabel, connectionOf } from '../../lib/connection';
 import {
   draft,
   draftHost,
+  draftRepo,
+  draftWorktree,
   harnessList,
   openTerminal,
   refreshHost,
@@ -34,7 +36,7 @@ import { openChanges } from './changes';
 import { Glyph } from '../../ui/glyph';
 import { Icon, Spinner } from '../../ui/icons';
 import { openMenu, toast } from '../../ui/overlay';
-import { askPreviewPort, PreviewStrip } from '../preview/strip';
+import { askPreviewPort, useServers } from '../preview/strip';
 import { openComputer } from '../sidebar';
 import { AskBar } from './asks';
 import { Composer } from './composer';
@@ -178,6 +180,7 @@ function NewChatEmpty({ onStarter }: { onStarter: (t: string) => void }): JSX.El
       <h2>{d.info?.name ?? 'New chat'}</h2>
       <p>
         in <code class="cmd">{tildify(d.cwd, h?.home)}</code> on {name}
+        {draftWorktree.value && draftRepo.value === true && ', in a new worktree'}
       </p>
       {d.info && (!d.info.available || d.info.setupHint) && (
         <p class="harness-hint" data-testid="harness-hint">
@@ -237,7 +240,7 @@ function SideChatBar({ s, parentId }: { s: SessionInfo; parentId: string }): JSX
   );
 }
 
-function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
+function TitleCapsule({ s, serving }: { s?: SessionInfo; serving: boolean }): JSX.Element {
   const link = conn.value.status === 'open';
   if (!s)
     return (
@@ -269,20 +272,29 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
                   },
                 ]
               : []),
-            {
-              label: 'Changes',
-              icon: 'diff',
-              hint: 'not committed',
-              onSelect: () => openChanges(s.id),
-              testid: 'menu-changes',
-            },
-            {
-              label: 'Preview a port',
-              icon: 'globe',
-              hint: 'a server on your computer',
-              onSelect: () => void askPreviewPort(),
-              testid: 'menu-preview-port',
-            },
+            // Only in a git repository (absent from older daemons: offered, and the sheet says).
+            ...(s.repo === false
+              ? []
+              : [
+                  {
+                    label: 'Changes',
+                    icon: 'diff' as const,
+                    onSelect: () => openChanges(s.id),
+                    testid: 'menu-changes',
+                  },
+                ]),
+            // Previews are of this computer's servers only: a chat on a linked one has none. With
+            // a server chip showing, the chip is the way in.
+            ...(s.machine || serving
+              ? []
+              : [
+                  {
+                    label: 'Preview a port',
+                    icon: 'globe' as const,
+                    onSelect: () => void askPreviewPort(),
+                    testid: 'menu-preview-port',
+                  },
+                ]),
             {
               label: 'Copy last response',
               icon: 'copy',
@@ -343,7 +355,8 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
         {s.worktree ? (
           <span class="title-branch" data-testid="chat-branch">
             <Icon name="branch" size={11} stroke={2.4} />
-            <span class="title-part">{s.worktree.branch}</span>
+            {/* wandr names every such branch wandr/…: the rest is the part that says something. */}
+            <span class="title-part">{s.worktree.branch.replace(/^wandr\//, '')}</span>
           </span>
         ) : (
           <span class="title-part">{s.cwd === host.value?.home ? '~' : basename(s.cwd) || s.cwd}</span>
@@ -368,6 +381,8 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
   const jump = useSignal(false);
   const [text, setText] = useState(() => loadDraft(sessionId ?? 'new'));
   const { left, right } = usePaneButtons();
+  // Previews are of this computer's servers only: a chat on a linked one has none.
+  const servers = useServers(s && !s.machine ? s.id : undefined);
 
   useEffect(() => (sessionId ? client.subscribe(sessionId) : undefined), [sessionId]);
   // A new chat: its agents are the ones on the computer now, not when wandr started.
@@ -473,7 +488,12 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
           />
         )}
       </div>
-      <TopBar fade left={left} titleSlot={<TitleCapsule s={s} />} right={right} />
+      <TopBar
+        fade
+        left={left}
+        titleSlot={<TitleCapsule s={s} serving={servers.length > 0} />}
+        right={right}
+      />
       <button
         type="button"
         class={`jump glass glass-regular ${jump.value ? 'show' : ''}`}
@@ -488,8 +508,7 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
       <div class="dock" ref={dockRef}>
         {s?.parentId !== undefined && <SideChatBar s={s} parentId={s.parentId} />}
         {s && <AskBar sessionId={s.id} agent={agent} />}
-        {chat && <RunningStrip chat={chat} />}
-        {s && <PreviewStrip sessionId={s.id} />}
+        {chat && <RunningStrip chat={chat} servers={servers} />}
         <Composer
           session={s}
           text={text}

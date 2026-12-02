@@ -39,7 +39,7 @@ function kindOf(xy: string): GitChangeKind {
 }
 
 /** `git status --porcelain=v2 --branch -z`, parsed. */
-export function parsePorcelainV2(text: string): { branch: Branch; entries: Entry[] } {
+function parsePorcelainV2(text: string): { branch: Branch; entries: Entry[] } {
   const branch: Branch = {};
   const entries: Entry[] = [];
   const records = splitZ(text);

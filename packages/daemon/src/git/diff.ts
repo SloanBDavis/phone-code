@@ -25,7 +25,7 @@ const MAX_OUTPUT = 16 * 1024 * 1024;
 const decoder = new TextDecoder();
 
 /** A path as git prints it: C-quoted ("a\tb") when it has odd characters. */
-export function unquote(p: string): string {
+function unquote(p: string): string {
   if (!p.startsWith('"') || !p.endsWith('"')) return p;
   const bytes: number[] = [];
   const s = p.slice(1, -1);
@@ -68,8 +68,8 @@ function pathFromGitLine(rest: string): string {
   return Number.isInteger(len) ? rest.slice(2, 2 + len) : rest.slice(2);
 }
 
-/** Splits `git diff` output into files. Exported for tests. */
-export function parsePatch(text: string): GitDiffFile[] {
+/** Splits `git diff` output into files. */
+function parsePatch(text: string): GitDiffFile[] {
   const files: GitDiffFile[] = [];
   let total = 0;
   const chunks = text.split(/^(?=diff --git )/m).filter((c) => c.startsWith('diff --git '));

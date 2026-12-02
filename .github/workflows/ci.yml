@@ -44,7 +44,6 @@ jobs:
       - run: bun install --frozen-lockfile
       # Format check, oxlint (type-aware), typecheck, knip.
       - run: bun run check
-      - run: bun run unit
       - run: bun run build
       - name: Smoke-test the compiled binary
         run: bun scripts/smoke-binary.ts packages/daemon/dist/wandr

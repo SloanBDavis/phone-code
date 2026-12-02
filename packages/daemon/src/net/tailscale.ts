@@ -34,13 +34,12 @@ interface TailscaleInfo {
 }
 
 /**
- * Ask the Tailscale CLI for its status. The whole call is raced against a
- * hard deadline and the child is SIGKILLed: the macOS app binary can ignore
- * SIGTERM or keep its stdout open, and startup must never wait on it.
+ * Runs the Tailscale CLI and returns what it printed, when it exits 0. The
+ * whole call is raced against a hard deadline and the child is SIGKILLed:
+ * the macOS app binary can ignore SIGTERM or keep its stdout open, and
+ * startup must never wait on it.
  */
-async function status(timeoutMs = 1500): Promise<TailscaleInfo | undefined> {
-  const bin = tailscaleBin();
-  if (bin === undefined) return undefined;
+async function cli(bin: string, args: string[], timeoutMs: number): Promise<string | undefined> {
   let proc: Bun.Subprocess<'ignore', 'pipe', 'ignore'> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<undefined>((resolve) => {
@@ -49,11 +48,10 @@ async function status(timeoutMs = 1500): Promise<TailscaleInfo | undefined> {
       resolve(undefined);
     }, timeoutMs);
   });
-  const query = async (): Promise<TailscaleInfo | undefined> => {
-    proc = Bun.spawn([bin, 'status', '--json'], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' });
+  const query = async (): Promise<string | undefined> => {
+    proc = Bun.spawn([bin, ...args], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' });
     const text = await new Response(proc.stdout).text();
-    if ((await proc.exited) !== 0) return undefined;
-    return parseStatus(bin, text);
+    return (await proc.exited) === 0 ? text : undefined;
   };
   try {
     return await Promise.race([query(), deadline]);
@@ -62,6 +60,14 @@ async function status(timeoutMs = 1500): Promise<TailscaleInfo | undefined> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The Tailscale CLI's status (`tailscale status --json`). */
+async function status(timeoutMs = 1500): Promise<TailscaleInfo | undefined> {
+  const bin = tailscaleBin();
+  if (bin === undefined) return undefined;
+  const text = await cli(bin, ['status', '--json'], timeoutMs);
+  return text === undefined ? undefined : parseStatus(bin, text);
 }
 
 function parseStatus(bin: string, text: string): TailscaleInfo | undefined {
@@ -91,7 +97,7 @@ export async function detectTailscale(): Promise<string | undefined> {
 export const PREVIEW_HTTPS_PORT = 8443;
 
 /** `tailscale serve` arguments: the local port, on 443 or on another https port. */
-export function serveArgs(port: number, httpsPort?: number): string[] {
+function serveArgs(port: number, httpsPort?: number): string[] {
   return ['serve', ...(httpsPort === undefined ? [] : [`--https=${httpsPort}`]), `http://127.0.0.1:${port}`];
 }
 
@@ -108,6 +114,16 @@ export async function startTailscaleServe(
 ): Promise<Tunnel | undefined> {
   const info = await status(statusTimeoutMs);
   if (info?.certDomain === undefined) return undefined; // not running, or HTTPS not enabled for the tailnet
+  return serve(info, info.certDomain, port, timeoutMs, httpsPort);
+}
+
+async function serve(
+  info: TailscaleInfo,
+  certDomain: string,
+  port: number,
+  timeoutMs: number,
+  httpsPort: number | undefined,
+): Promise<Tunnel> {
   // What `wandr setup` explains is the app's own serve, not the previews'.
   const record = (error: string | undefined): void => {
     if (httpsPort === undefined) lastServeError = error;
@@ -117,7 +133,7 @@ export async function startTailscaleServe(
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  const domain = info.certDomain.replaceAll('.', '\\.');
+  const domain = certDomain.replaceAll('.', '\\.');
   // Foreground serve removes its config on interrupt, like pressing Ctrl+C. When
   // Serve is not enabled for the tailnet it prints a login.tailscale.com link and waits.
   let tunnel;
@@ -140,5 +156,81 @@ export async function startTailscaleServe(
     throw new Error(why);
   }
   record(undefined);
-  return { ...tunnel, url: `https://${info.certDomain}${httpsPort === undefined ? '' : `:${httpsPort}`}` };
+  return { ...tunnel, url: `https://${certDomain}${httpsPort === undefined ? '' : `:${httpsPort}`}` };
+}
+
+/** Who holds an https port of `tailscale serve`, from `tailscale serve status --json`. */
+type ServePortUse = { kind: 'free' } | { kind: 'ours' } | { kind: 'taken'; what: string };
+
+/**
+ * Whether `httpsPort` is already served (by the user's own config, a
+ * background serve, or another foreground one) and whether that is the proxy
+ * to `localPort` that wandr would set up. The status is a ServeConfig: `TCP`
+ * by port, `Web` by `host:port` with a handler per path, and `Foreground`
+ * with the same per foreground `tailscale serve`.
+ */
+function servePortUse(st: unknown, httpsPort: number, localPort: number): ServePortUse {
+  const configs = isRecord(st)
+    ? [st, ...(isRecord(st['Foreground']) ? Object.values(st['Foreground']).filter(isRecord) : [])]
+    : [];
+  const targets: string[] = [];
+  let found = false;
+  for (const config of configs) {
+    const tcp = isRecord(config['TCP']) ? config['TCP'][String(httpsPort)] : undefined;
+    if (isRecord(tcp)) {
+      found = true;
+      if (typeof tcp['TCPForward'] === 'string') targets.push(`a TCP forward to ${tcp['TCPForward']}`);
+    }
+    const web = isRecord(config['Web']) ? config['Web'] : {};
+    for (const [hostPort, site] of Object.entries(web)) {
+      if (!hostPort.endsWith(`:${httpsPort}`)) continue;
+      found = true;
+      const handlers = isRecord(site) && isRecord(site['Handlers']) ? site['Handlers'] : {};
+      for (const [path, h] of Object.entries(handlers)) {
+        const proxy = isRecord(h) && typeof h['Proxy'] === 'string' ? h['Proxy'] : undefined;
+        targets.push(
+          proxy === undefined ? `something on ${path}` : path === '/' ? proxy : `${path} -> ${proxy}`,
+        );
+      }
+    }
+  }
+  if (!found) return { kind: 'free' };
+  const ours = new RegExp(`^http://(?:127\\.0\\.0\\.1|localhost):${localPort}/?$`);
+  if (targets.length > 0 && targets.every((t) => ours.test(t))) return { kind: 'ours' };
+  return { kind: 'taken', what: targets.length === 0 ? 'another config' : [...new Set(targets)].join(', ') };
+}
+
+/** How previews got their address on this machine's https port 8443. */
+export type PreviewServe =
+  /** wandr started `tailscale serve` for them; stopping it removes only that. */
+  | { kind: 'serving'; tunnel: Tunnel }
+  /** The port already proxies to the preview listener (a serve wandr did not start): used, never removed. */
+  | { kind: 'reused'; url: string }
+  /** Someone else's serve config holds the port: left alone. */
+  | { kind: 'taken'; why: string };
+
+/**
+ * Serve the preview listener on https port 8443, unless that port is already
+ * served: then it is used when it already points at the preview listener,
+ * and otherwise left alone. Undefined when Tailscale is not ready.
+ */
+export async function startPreviewServe(
+  port: number,
+  statusTimeoutMs = 10_000,
+  timeoutMs = 15_000,
+): Promise<PreviewServe | undefined> {
+  const info = await status(statusTimeoutMs);
+  if (info?.certDomain === undefined) return undefined;
+  const url = `https://${info.certDomain}:${PREVIEW_HTTPS_PORT}`;
+  // An older CLI without `serve status --json` says nothing: then serve as before.
+  const text = await cli(info.bin, ['serve', 'status', '--json'], statusTimeoutMs);
+  const use = servePortUse(text === undefined ? undefined : parseJson(text), PREVIEW_HTTPS_PORT, port);
+  if (use.kind === 'ours') return { kind: 'reused', url };
+  if (use.kind === 'taken') {
+    return {
+      kind: 'taken',
+      why: `Previews need https port ${PREVIEW_HTTPS_PORT} of this machine, and your tailscale serve config already uses it (${use.what}). Remove that (tailscale serve --https=${PREVIEW_HTTPS_PORT} off) and start wandr again.`,
+    };
+  }
+  return { kind: 'serving', tunnel: await serve(info, info.certDomain, port, timeoutMs, PREVIEW_HTTPS_PORT) };
 }

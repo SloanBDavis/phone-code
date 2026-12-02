@@ -202,6 +202,12 @@ export interface SessionInfo {
   parentId?: string;
   /** The chat's own git worktree (CreateSessionParams.worktree); its folder is in it. */
   worktree?: SessionWorktree;
+  /**
+   * The chat's folder is in a git repository (so it has changes to show), as of
+   * when the session was created or restored or its last turn ended. Absent from
+   * older daemons.
+   */
+  repo?: boolean;
   /** The linked computer the session runs on (HostInfo.machines); absent: this one. */
   machine?: { id: string; name: string };
   /**
@@ -231,6 +237,8 @@ export interface QueuedMessage {
   images?: ImageRef[];
   /** Other files sent with it. */
   files?: Array<Pick<Attachment, 'mediaType' | 'name'>>;
+  /** Written by wandr for the agent, not typed by the user (e.g. a pull request's failed checks). */
+  from?: 'wandr';
 }
 
 /** Cursor's desktop app on the computer (see `HostInfo.cursor`). */
@@ -366,6 +374,11 @@ export interface UserItem extends ItemBase {
   attachments?: Array<Pick<Attachment, 'mediaType' | 'name'> & { data?: string }>;
   /** Images the user sent with this message. */
   images?: ImageRef[];
+  /**
+   * Written by wandr for the agent, not typed by the user (QueuedMessage.from):
+   * clients show it as a note, not as the user's message.
+   */
+  from?: 'wandr';
 }
 
 export interface TextItem extends ItemBase {
@@ -848,19 +861,16 @@ export interface PreviewInfo {
 
 /**
  * Previews: on the previews' origin, the daemon proxies `/p/<port>/...` to
- * `http://127.0.0.1:<port>/...` (HTTP and WebSocket). A frame cannot send the
- * device token, so the proxy asks for a cookie instead: load `url` once, the
- * daemon spends its single-use ticket (`wandr_preview`, valid for a minute)
- * and redirects to `path` with an HttpOnly, SameSite=Strict cookie for
- * `/p/<port>/`, bound to the device. Requests without it are refused.
+ * the user's own server on `127.0.0.1:<port>` or `[::1]:<port>` (HTTP and
+ * WebSocket). A frame cannot send the device token, so the proxy asks for a
+ * cookie instead: load `url` once, the daemon spends its single-use ticket
+ * (`wandr_preview`, valid for a minute) and redirects to the same address
+ * without it, with an HttpOnly, SameSite=Strict cookie for `/p/<port>/`,
+ * bound to the device. Requests without it are refused.
  */
 export interface PreviewTicket {
   /** `<preview origin>/p/<port>/<path>?wandr_preview=<ticket>`: load this, once. */
   url: string;
-  /** Where it lands, without the ticket (absolute, on the previews' origin). */
-  path: string;
-  /** When the ticket stops working (epoch ms). */
-  expiresAt: number;
 }
 
 export interface ResumableSession {
@@ -968,6 +978,36 @@ export interface HealthResponse {
   version: string;
   instance?: string;
 }
+
+/**
+ * How long a daemon may take to answer the requests that can run long: its own
+ * limits for them and a little more. The others are answered within seconds.
+ * Whoever asks waits at least this long: giving up sooner says "failed" while
+ * the work goes on, and a second tap commits twice.
+ */
+export function answerWithinMs(req: {
+  t: ClientMessage['t'];
+  params?: { worktree?: unknown };
+}): number | undefined {
+  // Only a chat with a worktree of its own runs git first.
+  if (req.t === 'session.create' && req.params?.worktree === undefined) return undefined;
+  return LONG_ANSWERS[req.t];
+}
+
+const LONG_ANSWERS: Partial<Record<ClientMessage['t'], number>> = {
+  // Staging (1 min), then the commit and its hooks (5 min).
+  'git.commit': 6.5 * 60_000,
+  // The push (2 min).
+  'git.push': 2.5 * 60_000,
+  // The push (2 min), then gh opens the pull request and reads it back (30 s each).
+  'git.createPr': 3.5 * 60_000,
+  // The diff, then the agent's answer (3 min).
+  'git.draft': 3.5 * 60_000,
+  // `git worktree add` (2 min).
+  'session.create': 2.5 * 60_000,
+  // Asking the other computer which wandr it is, pairing, signing out an old link (40 s).
+  'machines.link': 50_000,
+};
 
 /** Result type helpers for rpc calls. */
 export interface RpcResults {

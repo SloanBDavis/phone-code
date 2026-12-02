@@ -1,5 +1,9 @@
 /* ------------------------------------------------------------ sheets */
 
+/*
+ * Every overlay layer (these, the preview and the image viewer) is at one level,
+ * so the one opened last is on top: a menu opened from a preview shows above it.
+ */
 .sheet-layer,
 .menu-layer,
 .alert-layer {

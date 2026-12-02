@@ -13,7 +13,16 @@ import { Daemon, REPO } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { record } from '../lib/json.ts';
 import { call, callFails, list, newChat as newChatOver } from '../lib/protocol.ts';
-import { closeSidebar, currentId, newChat, openComputer, send, waitTurn } from '../lib/ui.ts';
+import {
+  closeSidebar,
+  currentId,
+  newChat,
+  openComputer,
+  pickHarness,
+  send,
+  startNewChat,
+  waitTurn,
+} from '../lib/ui.ts';
 import { tokenWorks, WsClient } from '../lib/ws.ts';
 
 const ACP = join(REPO, 'e2e/fakes/fake-acp.mjs');
@@ -54,6 +63,10 @@ test('link a computer, see its chats, start one there and talk to it through the
     id,
     name: machine['name'],
   });
+
+  // What can be resumed there names its chats as they are listed here.
+  const resumable = list(await call(ws, { t: 'history.list', agent: 'claude', machine: id }));
+  expect(resumable.map((r) => r['sessionId'])).toContain(`${id}~${there.id}`);
 
   // A chat started there from the hub: it runs on the other computer.
   const folder = box.folder('from-the-hub');
@@ -96,6 +109,16 @@ test('a bad link is refused with a reason', async ({ daemon }) => {
     (e: unknown) => e,
   );
   expect(String(wrong)).toContain('invalid or expired code');
+  // Plain http only to this same computer: anywhere else the token would cross the network in the clear.
+  for (const url of ['http://192.168.1.20:7777/#/pair?c=X', 'http://box.local/#/pair?c=X']) {
+    expect(await callFails(ws, { t: 'machines.link', url })).toContain('only an https link');
+  }
+  expect(await callFails(ws, { t: 'machines.link', url: 'ftp://box.example/#/pair?c=X' })).toContain(
+    'Only http(s)',
+  );
+  expect(await callFails(ws, { t: 'machines.link', url: 'https://box.example/#/pair' })).toContain(
+    'no pairing code',
+  );
   ws.close();
 });
 
@@ -120,7 +143,8 @@ test('in the app: link a computer from Settings, its chats in the sidebar, a cha
   // Its chat, in the sidebar, with the computer's name.
   const row = phone.page.locator(`[data-testid="session-row"][data-session-id$="~${there.id}"]`);
   await expect(row).toHaveCount(1);
-  await expect(row.getByTestId('session-machine')).toHaveText(/.+/);
+  // The computer's name starts its subtitle.
+  await expect(row.locator('.sb-sub').getByTestId('session-machine')).toHaveText(/.+/);
 
   // A new chat there: pick the computer in the folder sheet (its home folder), send.
   await newChat(phone, 'claude', {});
@@ -135,6 +159,22 @@ test('in the app: link a computer from Settings, its chats in the sidebar, a cha
   const id = await currentId(phone);
   expect(id).toContain('~');
   await waitTurn(phone, 1);
+  // Its computer says whether its folder is a repository (it is not): no Changes, and no
+  // previews, which are of this computer's servers.
+  await phone.testId('chat-title').click();
+  await expect(phone.testId('menu-rename')).toBeVisible();
+  await expect(phone.testId('menu-changes')).toHaveCount(0);
+  await expect(phone.testId('menu-preview-port')).toHaveCount(0);
+  await phone.page.keyboard.press('Escape');
+
+  // A terminal there offers no previews either.
+  await startNewChat(phone);
+  await expect(phone.testId('composer-folder')).toHaveAttribute('data-machine', /.+/);
+  await pickHarness(phone, 'terminal');
+  await expect(phone.testId('screen-terminal')).toBeVisible();
+  await phone.testId('term-title').click();
+  await expect(phone.page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
+  await expect(phone.testId('menu-preview-port')).toHaveCount(0);
 });
 
 /** `wandr mcp` for chat `chat` of `d`: wandr's tools for agents, spoken to as an agent would. */
@@ -186,6 +226,13 @@ test('an agent delegates through wandr mcp: to a chat here, and to one on a link
   const tools = mcp(daemon, caller.id);
   const init = record((await tools.ask('initialize', { protocolVersion: '2025-06-18' }))['result']);
   expect(record(init['serverInfo'])['name']).toBe('wandr');
+  // The client's protocol version when wandr speaks it, else wandr's newest.
+  const version = async (asked: string): Promise<unknown> =>
+    record((await tools.ask('initialize', { protocolVersion: asked }))['result'])['protocolVersion'];
+  expect(init['protocolVersion']).toBe('2025-06-18');
+  expect(await version('2024-11-05')).toBe('2024-11-05');
+  expect(await version('2025-03-26')).toBe('2025-03-26');
+  expect(await version('2099-01-01')).toBe('2025-06-18');
   const names = list(record((await tools.ask('tools/list'))['result'])['tools']).map((t) => t['name']);
   expect(names).toEqual(['computers', 'delegate', 'wait']);
   expect(await tools.tool('computers', {})).toContain(`${String(linked['id'])}: ${String(linked['name'])}`);
@@ -303,6 +350,32 @@ test('linking again signs out the old token; unlinking an offline computer says 
   const token = String(linksOf(daemon).find((l) => l['id'] === again)?.['token']);
   expect(record(await call(ws, { t: 'machines.unlink', machine: again }))).toEqual({ signedOut: true });
   expect(await tokenWorks(box, token)).toBe(false);
+  ws.close();
+});
+
+test('a computer that stops accepting this one is not asked again until it is linked again', async ({
+  daemon,
+}) => {
+  const box = await otherComputer();
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const id = await linkFrom(ws, box);
+  const machine = async (): Promise<Record<string, unknown>> =>
+    list(record(await call(ws, { t: 'host.info' }))['machines']).find((m) => m['id'] === id) ?? {};
+  await expect.poll(async () => (await machine())['online']).toBe(true);
+
+  // Revoked there: the socket closes with 4401, which says the token will never work again.
+  const device = String(linksOf(daemon).find((l) => l['id'] === id)?.['deviceId']);
+  expect((await box.cli('revoke', device)).code).toBe(0);
+  await expect
+    .poll(async () => (await machine())['error'])
+    .toBe('no longer accepting this computer: link it again');
+  expect((await machine())['online']).toBe(false);
+  expect(daemon.output).toContain('no longer accepts this computer; not retrying until it is linked again');
+
+  // Linked again: the same computer, connected.
+  expect(await linkFrom(ws, box)).toBe(id);
+  await expect.poll(async () => (await machine())['online']).toBe(true);
+  await call(ws, { t: 'machines.unlink', machine: id });
   ws.close();
 });
 

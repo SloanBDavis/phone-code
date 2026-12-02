@@ -17,7 +17,6 @@ import {
   draftHost,
   draftMachine,
   draftPlace,
-  draftRepo,
   draftWorktree,
   harnessList,
   openTerminal,
@@ -32,7 +31,7 @@ import {
 import { openNew } from '../../lib/nav';
 import { host } from '../../lib/state';
 import { setHarnessPrefs } from '../../lib/storage';
-import { basename, copyText, haptic } from '../../lib/util';
+import { basename, copyText } from '../../lib/util';
 import { Glyph, agentGlyph } from '../../ui/glyph';
 import { Icon, type IconName } from '../../ui/icons';
 import { lazy } from '../../ui/lazy';
@@ -372,7 +371,8 @@ function openFolderPicker(): void {
       <FolderSheet
         start={draft.peek().cwd}
         machine={draftMachine.peek()}
-        onPick={(path, machine) => pickPlace(machine, path)}
+        worktree={draftWorktree.peek()}
+        onPick={(path, machine, worktree) => pickPlace(machine, path, worktree)}
         close={close}
       />
     ),
@@ -381,39 +381,17 @@ function openFolderPicker(): void {
 }
 
 /**
- * A new chat in a git repository can have a worktree of its own: its own
- * branch and checkout. Shown only when the folder is known to be in one.
+ * Where a new chat runs: the last folder used with this harness, else home. On a
+ * linked computer the laptop icon says so; the empty state names the computer.
  */
-export function WorktreeChip(): JSX.Element | null {
-  const place = draftPlace.value;
-  // Asked once per folder and computer (fs.list says whether it is a repository).
-  useEffect(() => {
-    void checkDraftRepo(place);
-  }, [place]);
-  if (draftRepo.value !== true) return null;
-  const on = draftWorktree.value;
-  return (
-    <button
-      type="button"
-      class={`chip worktree-chip ${on ? 'on' : ''}`}
-      aria-pressed={on}
-      data-testid="composer-worktree"
-      title={on ? 'This chat gets its own branch and checkout' : 'Work in this checkout'}
-      onClick={() => {
-        haptic('light');
-        draftWorktree.value = !on;
-      }}
-    >
-      <Icon name="branch" size={13} stroke={2.2} />
-      <span class="chip-text">{on ? 'New worktree' : 'Worktree'}</span>
-    </button>
-  );
-}
-
-/** Where a new chat runs: the last folder used with this harness, else home; on a linked computer, which. */
 export function FolderChip(): JSX.Element {
   const d = draft.value;
   const machine = draftMachine.value;
+  const place = draftPlace.value;
+  // Asked once per folder and computer: the folder sheet offers a worktree only in a repository.
+  useEffect(() => {
+    void checkDraftRepo(place);
+  }, [place]);
   const folder = d.cwd === draftHost.value?.home ? '~' : basename(d.cwd) || d.cwd;
   const on =
     machine === null ? undefined : (host.value?.machines?.find((m) => m.id === machine)?.name ?? 'Computer');
@@ -427,7 +405,6 @@ export function FolderChip(): JSX.Element {
       onClick={openFolderPicker}
     >
       <Icon name={on === undefined ? 'folder' : 'laptop'} size={13} stroke={2.2} />
-      {on !== undefined && <span class="chip-text folder-chip-machine">{`${on} · `}</span>}
       <span class="chip-text">{folder}</span>
     </button>
   );
