@@ -62,20 +62,29 @@
     /// The channel chosen in Settings; when nobody chose one, the one this copy came from.
     private(set) var channel: Channel = Updater.savedChannel()
 
+    /// Read at launch (the first use of `shared`). A beta with no channel saved
+    /// saves beta: otherwise the stable version it updates to would be on stable.
     private nonisolated static func savedChannel() -> Channel {
-      if let raw = UserDefaults.standard.string(forKey: channelKey), let c = Channel(rawValue: raw) { return c }
-      return isPrerelease(currentVersion) ? .beta : .stable
+      let defaults = UserDefaults.standard
+      if let raw = defaults.string(forKey: channelKey), let c = Channel(rawValue: raw) { return c }
+      guard isPrerelease(currentVersion) else { return .stable }
+      defaults.set(Channel.beta.rawValue, forKey: channelKey)
+      return .beta
     }
 
-    /// Switches channel; what was found on the other one no longer holds.
-    func setChannel(_ c: Channel) {
+    /// Counts checks: the answer of one that a newer check replaced is dropped.
+    private var generation = 0
+
+    /// Switches channel and checks what the new one offers (always: `userAsked`).
+    /// A check still running for the old channel is dropped, so its answer never
+    /// shows for this one.
+    func setChannel(_ c: Channel) async {
       guard c != channel else { return }
       channel = c
       UserDefaults.standard.set(c.rawValue, forKey: Self.channelKey)
-      switch state {
-      case .installing, .checking: break
-      default: state = .idle
-      }
+      if case .installing = state { return }
+      state = .idle
+      await check(userAsked: true)
     }
 
     /// Installed from a release: in /Applications or ~/Applications.
@@ -118,7 +127,7 @@
       let halves = text.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
       guard let coreText = halves.first else { return nil }
       let parts = coreText.split(separator: ".", omittingEmptySubsequences: false)
-      let core = parts.compactMap { p in !p.isEmpty && p.allSatisfy({ $0.isASCII && $0.isNumber }) ? Int(p) : nil }
+      let core = parts.compactMap { p in isNumber(p) ? Int(p) : nil }
       guard parts.count == 3, core.count == 3 else { return nil }
       var pre: [Version.Ident] = []
       if halves.count == 2 {
@@ -126,7 +135,8 @@
           guard !part.isEmpty, part.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else {
             return nil
           }
-          if part.allSatisfy(\.isNumber), let n = Int(part) {
+          if part.allSatisfy(\.isNumber) {
+            guard isNumber(part), let n = Int(part) else { return nil }
             pre.append(.number(n))
           } else {
             pre.append(.word(String(part)))
@@ -136,6 +146,11 @@
       return Version(core: core, pre: pre)
     }
 
+    /// Digits without leading zeros (Semantic Versioning, items 2 and 9): `01` is not a version.
+    private nonisolated static func isNumber(_ s: Substring) -> Bool {
+      !s.isEmpty && s.allSatisfy { $0.isASCII && $0.isNumber } && (s == "0" || s.first != "0")
+    }
+
     nonisolated static func isPrerelease(_ v: String) -> Bool { !(parse(v)?.pre.isEmpty ?? true) }
 
     nonisolated static func isNewer(_ candidate: String, than current: String) -> Bool {
@@ -143,8 +158,21 @@
       return a > b
     }
 
+    /// What a look for the newest version found.
+    private enum Lookup {
+      case found(String)
+      /// GitHub answers 403 or 429 to a network that asked too often (60 times an hour without a token).
+      case rateLimited
+      case unreachable
+    }
+
+    private static func failure(_ response: URLResponse) -> Lookup {
+      let status = (response as? HTTPURLResponse)?.statusCode
+      return status == 403 || status == 429 ? .rateLimited : .unreachable
+    }
+
     /// The newest version `channel` is offered, without the `v`.
-    private func latest() async -> String? {
+    private func latest(_ channel: Channel) async -> Lookup {
       switch channel {
       case .beta: return await latestBeta()
       case .stable: return await latestStable()
@@ -152,14 +180,14 @@
     }
 
     /// The latest stable release, from where GitHub sends `/releases/latest`.
-    private func latestStable() async -> String? {
+    private func latestStable() async -> Lookup {
       var req = URLRequest(url: Self.latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
       req.httpMethod = "HEAD"
-      guard let (_, response) = try? await URLSession.shared.data(for: req) else { return nil }
+      guard let (_, response) = try? await URLSession.shared.data(for: req) else { return .unreachable }
       // URLSession follows the redirect: the final address ends in /releases/tag/vX.Y.Z.
-      guard let url = response.url, url.pathComponents.suffix(2).first == "tag" else { return nil }
+      guard let url = response.url, url.pathComponents.suffix(2).first == "tag" else { return Self.failure(response) }
       let version = String(url.lastPathComponent.drop { $0 == "v" })
-      return Self.parse(version)?.pre.isEmpty == true ? version : nil
+      return Self.parse(version)?.pre.isEmpty == true ? .found(version) : .unreachable
     }
 
     private struct Release: Decodable {
@@ -173,18 +201,19 @@
     }
 
     /// The newest of the recent releases, betas included.
-    private func latestBeta() async -> String? {
+    private func latestBeta() async -> Lookup {
       var req = URLRequest(url: Self.releasesURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
       req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-      guard let (data, response) = try? await URLSession.shared.data(for: req),
-        (response as? HTTPURLResponse)?.statusCode == 200,
+      guard let (data, response) = try? await URLSession.shared.data(for: req) else { return .unreachable }
+      guard (response as? HTTPURLResponse)?.statusCode == 200,
         let list = try? JSONDecoder().decode([Release].self, from: data)
-      else { return nil }
+      else { return Self.failure(response) }
       let versions = list.filter { $0.draft != true }.compactMap { r -> (String, Version)? in
         guard let v = Self.parse(r.tagName) else { return nil }
         return (String(r.tagName.drop { $0 == "v" }), v)
       }
-      return versions.max { $0.1 < $1.1 }?.0
+      guard let newest = versions.max(by: { $0.1 < $1.1 }) else { return .unreachable }
+      return .found(newest.0)
     }
 
     /// At launch (quiet unless there is something newer) and from the menu (always answers).
@@ -193,10 +222,22 @@
       if case .checking = state { return }
       // A build from Xcode is not replaced under the developer, so it does not ask at launch either.
       if !userAsked, !selfUpdating || ProcessInfo.processInfo.environment["PC_NO_AUTOSTART"] != nil { return }
+      generation += 1
+      let mine = generation
       state = .checking
-      guard let version = await latest() else {
-        state = .failed("Could not reach GitHub to look for a newer version.")
-        if userAsked { alert = .failed("Could not reach GitHub to look for a newer version.") }
+      let found = await latest(channel)
+      // setChannel started a newer check meanwhile: this answer is the old channel's.
+      guard mine == generation else { return }
+      let version: String
+      switch found {
+      case .found(let v): version = v
+      case .rateLimited:
+        fail(
+          "GitHub is limiting how often this network can ask for new versions. Try again later (within the hour).",
+          showAlert: userAsked)
+        return
+      case .unreachable:
+        fail("Could not reach GitHub to look for a newer version.", showAlert: userAsked)
         return
       }
       if Self.isNewer(version, than: current) {
@@ -206,6 +247,11 @@
         state = .upToDate
         if userAsked { alert = .upToDate }
       }
+    }
+
+    private func fail(_ message: String, showAlert: Bool) {
+      state = .failed(message)
+      if showAlert { alert = .failed(message) }
     }
 
     /// Downloads `version`, then quits so the installer can swap the app and open the new one.

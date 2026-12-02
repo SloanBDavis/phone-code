@@ -542,8 +542,7 @@
         Toggle(
           "Beta Versions",
           isOn: Binding(get: { Updater.shared.channel == .beta }) { on in
-            Updater.shared.setChannel(on ? .beta : .stable)
-            Task { await Updater.shared.check(userAsked: true) }
+            Task { await Updater.shared.setChannel(on ? .beta : .stable) }
           })
         Toggle(
           "Open at Login",

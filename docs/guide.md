@@ -42,7 +42,7 @@ On a Mac with the app, the `wandr` command is the app's own `wandr` (`~/.local/b
 New features land in betas first: versions like `0.7.0-beta.3`, built from the `beta` branch and published as pre-releases on GitHub. They have had less use than a stable version, so expect the odd rough edge, and say what you find.
 
 - **The Mac app:** turn on **Beta versions** in Settings (or **Wandr > Beta Versions** in the menu). The app looks for the newest beta straight away and offers it.
-- **The command:** `wandr update --beta`. From then on `wandr update` and the question at startup offer betas.
+- **The command:** `wandr update --beta`. From then on `wandr update` and the question at startup offer betas. (A command installed with the Mac app follows the app's setting; one installed with npm has stable versions only.)
 - **A fresh install:** add `--beta`: `curl -fsSL https://raw.githubusercontent.com/SloanBDavis/wandr/main/install.sh | sh -s -- --beta`.
 
 On beta you get every new beta and every stable version, whichever is newest. A beta stays on beta until you switch it back: turn the setting off, or run `wandr update --stable`. Switching back does not install an older version: you stay on the beta you have until the next stable version, which is newer than it, comes out.

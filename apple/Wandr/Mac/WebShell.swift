@@ -328,9 +328,8 @@
           guard let raw = body["channel"] as? String, let channel = Updater.Channel(rawValue: raw) else {
             return (nil, "no such channel")
           }
-          updater.setChannel(channel)
-          // What the new channel offers, answered on the page: no alert over it as well.
-          await updater.check(userAsked: true)
+          // What the new channel offers (setChannel checks), answered on the page: no alert over it as well.
+          await updater.setChannel(channel)
           updater.alert = nil
           return (Self.update(updater), nil)
         case "openAtLogin":
