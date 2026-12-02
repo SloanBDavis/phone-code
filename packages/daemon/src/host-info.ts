@@ -2,7 +2,15 @@ import { rememberedOptions } from './agents/acp/memory.ts';
 import { cursorStatus } from './cursor/hooks.ts';
 import { execFileSync } from 'node:child_process';
 import { homedir, hostname, userInfo } from 'node:os';
-import type { AgentId, AgentInfo, AgentKind, ConnectionInfo, HostInfo, SlashCommand } from '@wandr/protocol';
+import type {
+  AgentId,
+  AgentInfo,
+  AgentKind,
+  ConnectionInfo,
+  HostInfo,
+  PreviewInfo,
+  SlashCommand,
+} from '@wandr/protocol';
 import { agentDisplayName, listAdapters, type AdapterRegistry, type AgentAdapter } from './agents/types.ts';
 import { DAEMON_VERSION } from './config.ts';
 import { log } from './log.ts';
@@ -119,6 +127,7 @@ export class HostInfoProvider {
   private detectedAt = Date.now();
   private redetecting: Promise<void> | undefined;
   private connection: ConnectionInfo | undefined;
+  private preview: PreviewInfo | undefined;
 
   constructor(private readonly adapters: AdapterRegistry) {
     this.base = {
@@ -139,6 +148,11 @@ export class HostInfoProvider {
   /** How phones reach this daemon (set when the public URL is known, and when it changes). */
   setConnection(c: ConnectionInfo): void {
     this.connection = c;
+  }
+
+  /** Where previews are served, or why they cannot be (preview/origin.ts). */
+  setPreview(p: PreviewInfo): void {
+    this.preview = p;
   }
 
   /** Slash commands an agent offers before a session exists (an ACP agent's: from its last session). */
@@ -199,6 +213,7 @@ export class HostInfoProvider {
       agentCatalog: catalog,
       cursor: await cursorStatus(),
       ...(this.connection === undefined ? {} : { connection: this.connection }),
+      ...(this.preview === undefined ? {} : { preview: this.preview }),
     };
   }
 }

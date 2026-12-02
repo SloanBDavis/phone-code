@@ -107,7 +107,9 @@ const SRCSET_ATTRS = ['srcset', 'imagesrcset'];
  * The script that goes first in every page: root-absolute URLs given to
  * fetch, XMLHttpRequest, WebSocket, EventSource, sendBeacon, history and
  * service worker registration move under the prefix, as rewriteUrl does.
- * Plain JavaScript, idempotent.
+ * It also tells wandr's page framing it where the app is now (the frame is
+ * another origin, whose address that page cannot read). Plain JavaScript,
+ * idempotent.
  */
 export function previewScript(port: number): string {
   const prefix = JSON.stringify(prefixOf(port));
@@ -128,7 +130,9 @@ const wrap=(C)=>C&&new Proxy(C,{construct(t,a){if(a.length)a[0]=fix(a[0]);return
 window.WebSocket=wrap(window.WebSocket);if(window.EventSource)window.EventSource=wrap(window.EventSource);
 if(navigator.sendBeacon){const B=navigator.sendBeacon.bind(navigator);navigator.sendBeacon=(u,d)=>B(fix(u),d)}
 const S=navigator.serviceWorker;if(S&&S.register){const G=S.register.bind(S);S.register=(u,o)=>G(fix(u),o&&o.scope!=null?{...o,scope:fix(o.scope)}:o)}
-for(const k of['pushState','replaceState']){const h=history[k];history[k]=function(s,t,u){return u===undefined||u===null?h.call(this,s,t):h.call(this,s,t,fix(u))}}
+const tell=()=>{try{if(window.parent!==window)window.parent.postMessage({wandrPreview:location.pathname+location.search+location.hash},'*')}catch{}};
+for(const k of['pushState','replaceState']){const h=history[k];history[k]=function(s,t,u){const r=u===undefined||u===null?h.call(this,s,t):h.call(this,s,t,fix(u));tell();return r}}
+if(window.addEventListener){addEventListener('load',tell);addEventListener('popstate',tell);addEventListener('hashchange',tell)}
 })();`;
 }
 

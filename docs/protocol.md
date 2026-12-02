@@ -16,13 +16,14 @@ The daemon listens on `127.0.0.1` (port 7777 by default) and is reached through 
 | `POST /api/handoff`         | `Authorization: Bearer <token>` | none                               | `HandoffResponse` `{code, expiresAt}`                                                          |
 | `POST /api/unpair`          | `Authorization: Bearer <token>` | none                               | `{ok: true}`; the token stops working and its sockets close                                    |
 | `GET /api/health`           | none                            | none                               | `{ok: true, version}`                                                                          |
-| `* /p/<port>/*`             | preview cookie (`preview.open`) | any                                | `http://localhost:<port>/*` through the daemon, WebSockets too; see `PreviewTicket`            |
 | `GET /manifest.webmanifest` | none                            | none                               | the PWA manifest (its `start_url` can carry a handoff code)                                    |
 | `GET /*`                    | none                            | none                               | the web app                                                                                    |
 
 Request bodies are limited to 4 KB. Pairing codes are case-insensitive and ignore separators, so `k7qm-3xpa-9d` matches `K7QM3XPA9D`. The QR code encodes `<url>/#/pair?c=<code>`; the app redeems the code itself.
 
-`/_control/*` is a separate local API for the `wandr pair | devices | revoke` commands. It only accepts direct loopback requests without proxy headers that carry the secret from `control.json` in the state directory. It is not part of the client protocol.
+Previews are not served here: `/p/*` answers 404. They have a listener and an origin of their own (`HostInfo.preview.origin`), which serves only `/p/<port>/*` (any method, WebSockets too) as `http://localhost:<port>/*`, with the preview cookie that `preview.open`'s ticket sets (see `PreviewTicket`).
+
+\1 for the `wandr pair | devices | revoke` commands. It only accepts direct loopback requests without proxy headers that carry the secret from `control.json` in the state directory. It is not part of the client protocol.
 
 ## WebSocket session
 
@@ -82,7 +83,7 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `git.watch`         | `id: string; sessionId: string; mode: PrWatch`                                          | How the chat's pull request is watched (SessionInfo.prWatch). Result: SessionInfo                                                                                                                                                                                                                      |
 | `git.createPr`      | `id: string; sessionId: string; title: string; body: string; draft?: boolean`           | Opens a pull request for the branch checked out, pushing it first. Result: GitPr                                                                                                                                                                                                                       |
 | `preview.list`      | `id: string; sessionId?: string`                                                        | Servers listening on this computer that a session's processes started (its agent, its shell, or anything under them), e.g. a dev server on :5173. `sessionId` limits it to that session's. Read every few seconds at most. Result: PreviewServer[]                                                     |
-| `preview.open`      | `id: string; port: number; path?: string`                                               | Opens `http://localhost:<port><path>` in the app, through the daemon's proxy at `/p/<port>/`. Any port a program of the user's listens on, except the daemon's own. Result: PreviewTicket                                                                                                              |
+| `preview.open`      | `id: string; port: number; path?: string`                                               | Opens `http://localhost:<port><path>` through the daemon's preview proxy, on the previews' own origin (`HostInfo.preview`). Any port a program of the user's listens on, except the daemon's own. Fails with the reason when previews have no address. Result: PreviewTicket                           |
 | `cursor.connect`    | `id: string`                                                                            | Installs (or removes) wandr's hooks in Cursor's user hooks (~/.cursor/hooks.json, keeping every other hook). Answered with the new `HostInfo.cursor`.                                                                                                                                                  |
 | `cursor.disconnect` | `id: string`                                                                            |                                                                                                                                                                                                                                                                                                        |
 | `host.info`         | `id: string`                                                                            | The host as it is now (what `ready` carried when the socket opened): looks for the agents again, at most every few seconds, so one installed or signed in to since the daemon started shows up without a restart. Result: HostInfo                                                                     |
@@ -390,6 +391,8 @@ export interface HostInfo {
   shell: string;
   /** How the phone reaches the host, so the app can say what works and what does not. */
   connection?: ConnectionInfo;
+  /** Where previews of dev servers are served (`preview.open`). Absent from older daemons. */
+  preview?: PreviewInfo;
 }
 
 export interface ConnectionInfo {
@@ -663,9 +666,10 @@ export type ClientMessage =
    */
   | { t: 'preview.list'; id: string; sessionId?: string }
   /**
-   * Opens `http://localhost:<port><path>` in the app, through the daemon's
-   * proxy at `/p/<port>/`. Any port a program of the user's listens on, except
-   * the daemon's own. Result: PreviewTicket
+   * Opens `http://localhost:<port><path>` through the daemon's preview proxy,
+   * on the previews' own origin (`HostInfo.preview`). Any port a program of the
+   * user's listens on, except the daemon's own. Fails with the reason when
+   * previews have no address. Result: PreviewTicket
    */
   | { t: 'preview.open'; id: string; port: number; path?: string }
   /**
@@ -916,17 +920,29 @@ export interface PreviewServer {
 }
 
 /**
- * Previews: the daemon proxies `/p/<port>/...` to `http://127.0.0.1:<port>/...`
- * (HTTP and WebSocket), on the app's own origin. A frame cannot send the
+ * Where previews are served: an origin of their own (a second listener of the
+ * daemon, e.g. `https://<machine>.<tailnet>.ts.net:8443`), never the app's, so
+ * a previewed page cannot read what the app keeps in the browser.
+ */
+export interface PreviewInfo {
+  /** The previews' origin; absent when there is none. */
+  origin?: string;
+  /** Why previews cannot be opened (an own proxy or a tunnel without `WANDR_PREVIEW_URL`). */
+  unavailable?: string;
+}
+
+/**
+ * Previews: on the previews' origin, the daemon proxies `/p/<port>/...` to
+ * `http://127.0.0.1:<port>/...` (HTTP and WebSocket). A frame cannot send the
  * device token, so the proxy asks for a cookie instead: load `url` once, the
  * daemon spends its single-use ticket (`wandr_preview`, valid for a minute)
  * and redirects to `path` with an HttpOnly, SameSite=Strict cookie for
  * `/p/<port>/`, bound to the device. Requests without it are refused.
  */
 export interface PreviewTicket {
-  /** `/p/<port>/<path>?wandr_preview=<ticket>`: load this, once. */
+  /** `<preview origin>/p/<port>/<path>?wandr_preview=<ticket>`: load this, once. */
   url: string;
-  /** Where it lands, without the ticket: the preview's address on this origin. */
+  /** Where it lands, without the ticket (absolute, on the previews' origin). */
   path: string;
   /** When the ticket stops working (epoch ms). */
   expiresAt: number;

@@ -13,7 +13,6 @@ import {
   isProxied,
   transportRefusal,
 } from '../net/transport.ts';
-import type { PreviewProxy } from '../preview/proxy.ts';
 import { isRecord, parseJson } from '../util/guards.ts';
 import { Connection, type ClientContext, type WsData } from '../ws-client.ts';
 import { isImageRoute, serveImage } from './images.ts';
@@ -54,8 +53,6 @@ export interface ServerOptions {
   insecure: boolean;
   /** The advertised URL; its origin may open the websocket. */
   publicUrl: () => string | undefined;
-  /** `/p/<port>/`: dev servers, shown in the app (preview/proxy.ts). */
-  preview: PreviewProxy;
 }
 
 function json(data: unknown, status = 200): Response {
@@ -275,8 +272,7 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
     ip: string,
   ): Promise<Response | undefined> => {
     const path = url.pathname;
-    const preview = path === '/p' || path.startsWith('/p/');
-    const sensitive = path === '/ws' || path.startsWith('/api/') || path.startsWith('/_control/') || preview;
+    const sensitive = path === '/ws' || path.startsWith('/api/') || path.startsWith('/_control/');
     if (sensitive && !hostAllowed(req.headers.get('host'), publicHost())) {
       log.info(`refused ${path} for host ${req.headers.get('host') ?? ''} (not this daemon's address)`);
       return json(
@@ -286,7 +282,7 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
         421,
       );
     }
-    if (!opts.insecure && (path === '/ws' || path.startsWith('/api/') || preview)) {
+    if (!opts.insecure && (path === '/ws' || path.startsWith('/api/'))) {
       const refusal = transportRefusal(req, ip);
       if (refusal !== undefined) {
         log.info(`refused ${path} from ${ip}: not encrypted`);
@@ -306,24 +302,6 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
       if (!controlAllowed(req, ip)) return json({ error: 'forbidden' }, 403);
       return control(req, path, server);
     }
-    if (preview) {
-      return opts.preview.handle(
-        req,
-        url,
-        ip,
-        (r, socket, protocol) => {
-          connCounter += 1;
-          return server.upgrade(r, {
-            data: { connId: connCounter, ip, preview: socket },
-            ...(protocol === null ? {} : { headers: { 'Sec-WebSocket-Protocol': protocol } }),
-          });
-        },
-        () => server.timeout(req, 0),
-      );
-    }
-    // A preview page's request that left its prefix goes back into it.
-    const back = opts.preview.fallback(req, url, ip);
-    if (back !== undefined) return back;
     if (path.startsWith('/api/')) {
       // CSRF: a foreign page can POST a simple request here (and burn the
       // pairing rate limit or a leaked code) even though it cannot read the answer.
@@ -342,6 +320,8 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
     if (req.method !== 'GET' && req.method !== 'HEAD')
       return new Response('Method not allowed', { status: 405 });
     if (path === '/manifest.webmanifest') return serveManifest(url, opts.assets);
+    // Previews have an origin of their own (preview/server.ts); here /p/ is nothing, not the app.
+    if (path === '/p' || path.startsWith('/p/')) return json({ error: 'not found' }, 404);
     return serveStatic(req, path, opts.assets);
   };
 
@@ -371,19 +351,16 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
       idleTimeout: 60,
       sendPings: true,
       open(ws) {
-        if (ws.data.preview === undefined) ws.data.conn = new Connection(ws, opts.client);
-        else opts.preview.opened(ws);
+        ws.data.conn = new Connection(ws, opts.client);
       },
       message(ws, message) {
-        if (ws.data.preview === undefined) ws.data.conn?.onMessage(message);
-        else opts.preview.message(ws, message);
+        ws.data.conn?.onMessage(message);
       },
       drain(ws) {
         ws.data.conn?.onDrain();
       },
-      close(ws, code, reason) {
-        if (ws.data.preview === undefined) ws.data.conn?.onClose();
-        else opts.preview.closed(ws, code, reason);
+      close(ws) {
+        ws.data.conn?.onClose();
       },
       error(err) {
         log.warn('websocket handler failed', err);

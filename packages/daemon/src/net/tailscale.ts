@@ -85,17 +85,34 @@ export async function detectTailscale(): Promise<string | undefined> {
 }
 
 /**
- * Serve the local port at https://<machine>.<tailnet>.ts.net via `tailscale serve`.
+ * The https port previews are served on, beside the app's 443: their own origin
+ * on the same machine name. `tailscale serve` takes only 443, 8443 and 10000.
+ */
+export const PREVIEW_HTTPS_PORT = 8443;
+
+/** `tailscale serve` arguments: the local port, on 443 or on another https port. */
+export function serveArgs(port: number, httpsPort?: number): string[] {
+  return ['serve', ...(httpsPort === undefined ? [] : [`--https=${httpsPort}`]), `http://127.0.0.1:${port}`];
+}
+
+/**
+ * Serve the local port at https://<machine>.<tailnet>.ts.net via `tailscale serve`
+ * (with `httpsPort`, at https://<machine>.<tailnet>.ts.net:<httpsPort>).
  * `statusTimeoutMs`: how long `tailscale status` may take to answer.
  */
 export async function startTailscaleServe(
   port: number,
   statusTimeoutMs?: number,
   timeoutMs = 15_000,
+  httpsPort?: number,
 ): Promise<Tunnel | undefined> {
   const info = await status(statusTimeoutMs);
   if (info?.certDomain === undefined) return undefined; // not running, or HTTPS not enabled for the tailnet
-  const proc = Bun.spawn([info.bin, 'serve', `http://127.0.0.1:${port}`], {
+  // What `wandr setup` explains is the app's own serve, not the previews'.
+  const record = (error: string | undefined): void => {
+    if (httpsPort === undefined) lastServeError = error;
+  };
+  const proc = Bun.spawn([info.bin, ...serveArgs(port, httpsPort)], {
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -113,14 +130,15 @@ export async function startTailscaleServe(
       'SIGINT',
     );
   } catch (err) {
-    lastServeError = err instanceof Error ? err.message : String(err);
+    record(err instanceof Error ? err.message : String(err));
     throw err;
   }
   if (tunnel.url.startsWith('https://login.tailscale.com/')) {
     tunnel.stop();
-    lastServeError = `Serve is not enabled on your tailnet. Enable it here: ${tunnel.url}`;
-    throw new Error(lastServeError);
+    const why = `Serve is not enabled on your tailnet. Enable it here: ${tunnel.url}`;
+    record(why);
+    throw new Error(why);
   }
-  lastServeError = undefined;
-  return { ...tunnel, url: `https://${info.certDomain}` };
+  record(undefined);
+  return { ...tunnel, url: `https://${info.certDomain}${httpsPort === undefined ? '' : `:${httpsPort}`}` };
 }

@@ -129,6 +129,7 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `preview-layer` [`data-port`], `preview-frame`, `preview-address`                                      | the full-screen preview, the app's frame, where it is (`localhost:<port><path>`) |
 | `preview-close`, `preview-reload`, `preview-more`, `preview-menu`                                      | close, reload (with a new ticket), the menu                                      |
 | `preview-open-browser`, `preview-copy`, `preview-error`                                                | open in the browser, copy the localhost address; why it did not open             |
+| `preview-outside`, `preview-outside-open`                                                              | a preview on another site than the app: it opens in the browser                  |
 
 ## Chat
 

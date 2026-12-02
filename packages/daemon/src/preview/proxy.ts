@@ -1,5 +1,5 @@
 /**
- * The preview proxy: `/p/<port>/...` on the daemon's own origin is
+ * The preview proxy: `/p/<port>/...` on the previews' origin (server.ts) is
  * `http://localhost:<port>/...` on this computer, for any method, with
  * streamed bodies and WebSocket upgrades (dev servers reload pages over one).
  *
@@ -7,7 +7,8 @@
  * - Every request needs the preview cookie (auth.ts); the ticket that sets it
  *   is spent with a redirect that takes it out of the address.
  * - Responses may be framed by wandr's page: X-Frame-Options and CSP
- *   frame-ancestors from the app are replaced by `frame-ancestors 'self'`.
+ *   frame-ancestors from the app are replaced by `frame-ancestors` naming
+ *   wandr's own origins.
  *   Headers that would reach beyond the prefix are dropped (HSTS,
  *   Clear-Site-Data, Service-Worker-Allowed) or moved into it (rewrite.ts).
  * - Pages are rewritten (rewrite.ts); every other body streams through as it
@@ -109,8 +110,8 @@ export function matchPreview(path: string): { port: number; rest: string } | und
 
 const esc = (s: string): string => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-/** A small page for a refused or failed preview, framable by wandr's own page. */
-function page(status: number, title: string, text: string): Response {
+/** A small page for a refused or failed preview, framable by wandr's own pages (`ancestors`). */
+function page(ancestors: string, status: number, title: string, text: string): Response {
   const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>${esc(title)}</title><body style="font:16px/1.45 system-ui,sans-serif;margin:0;padding:32px 24px;color:#3f3f46;background:#fafafa">
 <h1 style="font-size:19px;margin:0 0 8px;color:#18181b">${esc(title)}</h1><p style="margin:0">${esc(text)}</p></body>`;
@@ -121,7 +122,7 @@ function page(status: number, title: string, text: string): Response {
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+      'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors ${ancestors}`,
     },
   });
 }
@@ -133,8 +134,8 @@ function isDocument(req: Request): boolean {
   return req.method === 'GET' && (req.headers.get('accept') ?? '').includes('text/html');
 }
 
-function refuse(req: Request, status: number, title: string, text: string): Response {
-  if (isDocument(req)) return page(status, title, text);
+function refuse(ancestors: string, req: Request, status: number, title: string, text: string): Response {
+  if (isDocument(req)) return page(ancestors, status, title, text);
   return new Response(text, {
     status,
     headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -159,7 +160,10 @@ export class PreviewProxy {
     readonly auth: PreviewAuth,
     private readonly scanner: PortScanner,
     private readonly selfPorts: () => readonly number[],
-    private readonly publicUrl: () => string | undefined,
+    /** The previews' origin (its scheme says whether cookies are Secure). */
+    private readonly previewOrigin: () => string | undefined,
+    /** Who may frame a preview: wandr's own origins (`frame-ancestors` sources). */
+    private readonly frameAncestors: () => string,
   ) {}
 
   /** The device was revoked: end its previews' sockets and streams. */
@@ -182,18 +186,24 @@ export class PreviewProxy {
     };
   }
 
-  /** This origin as the browser sees it (Host was checked before: server.ts). */
+  /**
+   * This origin as the browser sees it (Host was checked before: server.ts). The
+   * previews' origin when the request is for its host: a proxy in front (tailscale
+   * serve on 8443) may not pass the port or the scheme on.
+   */
   private origin(req: Request, ip: string): string {
-    const https = arrivedOverHttps(req, ip, this.publicUrl());
-    return `${https ? 'https' : 'http'}://${req.headers.get('host') ?? 'localhost'}`;
+    const host = req.headers.get('host') ?? 'localhost';
+    const known = this.previewOrigin();
+    if (known !== undefined && new URL(known).hostname === new URL(`http://${host}`).hostname) return known;
+    const https = arrivedOverHttps(req, ip, known);
+    return `${https ? 'https' : 'http'}://${host}`;
   }
 
   /**
    * A request from a preview page that left its prefix (a module importing
    * `/src/main.ts`, a font in a stylesheet, `location.href = '/about'`): the
    * page that asked is in Referer, under `/p/<port>/`, so send it there.
-   * wandr's own pages send no Referer (Referrer-Policy: no-referrer), so this
-   * never takes one of their requests.
+   * Only previews live on this origin, so nothing else is taken for one.
    */
   fallback(req: Request, url: URL, ip: string): Response | undefined {
     const referer = req.headers.get('referer');
@@ -238,7 +248,7 @@ export class PreviewProxy {
   ): Promise<Response | undefined> {
     const m = matchPreview(url.pathname);
     if (m === undefined || this.selfPorts().includes(m.port))
-      return refuse(req, 404, 'Not a preview', 'There is no preview at this address.');
+      return refuse(this.frameAncestors(), req, 404, 'Not a preview', 'There is no preview at this address.');
     const { port } = m;
     // The cookie is for /p/<port>/: without the slash the browser would not send it.
     if (m.rest === '')
@@ -250,6 +260,7 @@ export class PreviewProxy {
     const deviceId = this.auth.verify(cookieFrom(req.headers.get('cookie'), COOKIE_NAME) ?? '', port);
     if (deviceId === undefined) {
       return refuse(
+        this.frameAncestors(),
         req,
         401,
         'Open this preview from wandr',
@@ -272,6 +283,7 @@ export class PreviewProxy {
       req.method === 'GET' || req.method === 'HEAD' ? this.auth.redeem(ticket, port) : undefined;
     if (deviceId === undefined) {
       return refuse(
+        this.frameAncestors(),
         req,
         401,
         'This preview link has expired',
@@ -280,7 +292,7 @@ export class PreviewProxy {
     }
     const clean = new URL(url);
     clean.searchParams.delete(TICKET_PARAM);
-    const secure = arrivedOverHttps(req, ip, this.publicUrl());
+    const secure = this.origin(req, ip).startsWith('https:');
     return new Response(null, {
       status: 302,
       headers: {
@@ -337,9 +349,16 @@ export class PreviewProxy {
     } catch (err) {
       req.signal.removeEventListener('abort', onClientGone);
       if (aborter.signal.aborted && !req.signal.aborted)
-        return refuse(req, 504, `localhost:${port} did not answer`, 'The server took longer than a minute.');
+        return refuse(
+          this.frameAncestors(),
+          req,
+          504,
+          `localhost:${port} did not answer`,
+          'The server took longer than a minute.',
+        );
       log.debug(`preview of :${port} failed`, err);
       return refuse(
+        this.frameAncestors(),
         req,
         502,
         `Nothing answers on localhost:${port}`,
@@ -379,7 +398,7 @@ export class PreviewProxy {
       const kept = csp === null ? undefined : withoutFrameAncestors(csp);
       if (kept !== undefined) out.set(name, kept);
     }
-    out.append('content-security-policy', "frame-ancestors 'self'");
+    out.append('content-security-policy', `frame-ancestors ${this.frameAncestors()}`);
     // Same-origin requests carry the page they came from (fallback() needs it); others get nothing.
     out.set('referrer-policy', 'same-origin');
     return out;
@@ -395,6 +414,7 @@ export class PreviewProxy {
       const unpacked = packed === undefined ? undefined : unpack(packed, encoding);
       if (unpacked === undefined)
         return page(
+          this.frameAncestors(),
           502,
           'This page could not be shown',
           `The server sent it as ${encoding}, too large or unreadable.`,

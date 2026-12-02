@@ -4,6 +4,7 @@ import {
   type ClientMessage,
   type ErrorCode,
   type HostInfo,
+  type PreviewInfo,
   type PreviewServer,
   type PreviewTicket,
   type ServerMessage,
@@ -20,7 +21,6 @@ import type { HostInfoProvider } from './host-info.ts';
 import { log } from './log.ts';
 import { TICKET_PARAM, type PreviewAuth } from './preview/auth.ts';
 import type { PortScanner } from './preview/ports.ts';
-import type { PreviewSocket } from './preview/proxy.ts';
 import { prefixOf } from './preview/rewrite.ts';
 import type { PushService } from './push.ts';
 import { ChatSession } from './sessions/chat.ts';
@@ -40,8 +40,6 @@ export interface WsData {
   connId: number;
   ip: string;
   conn?: Connection;
-  /** A preview's WebSocket, passed through to a dev server (preview/proxy.ts). */
-  preview?: PreviewSocket;
 }
 
 export interface ClientContext {
@@ -50,7 +48,7 @@ export interface ClientContext {
   host: HostInfoProvider;
   push: PushService | undefined;
   registry: ConnectionRegistry;
-  previews: { scanner: PortScanner; auth: PreviewAuth };
+  previews: { scanner: PortScanner; auth: PreviewAuth; info: () => PreviewInfo };
 }
 
 class RpcError extends UserError {}
@@ -308,6 +306,8 @@ export class Connection implements Subscriber {
   private async previewOpen(port: number, path = '/'): Promise<PreviewTicket> {
     const device = this.device;
     if (device === undefined) throw new RpcError('not authenticated');
+    const { origin, unavailable } = this.ctx.previews.info();
+    if (origin === undefined) throw new RpcError(unavailable ?? 'Previews are not available.');
     const refusal = await this.ctx.previews.scanner.refusal(port);
     if (refusal === 'self') throw new RpcError(`localhost:${port} is wandr itself.`);
     if (refusal === 'nothing') throw new RpcError(`Nothing listens on localhost:${port}.`);
@@ -315,7 +315,7 @@ export class Connection implements Subscriber {
       throw new RpcError(`localhost:${port} belongs to another user of this computer.`);
     const { ticket, expiresAt } = this.ctx.previews.auth.mint(device.id, port);
     const at = new URL(path, 'http://localhost');
-    const where = `${prefixOf(port)}${at.pathname}${at.search}`;
+    const where = `${origin}${prefixOf(port)}${at.pathname}${at.search}`;
     const join = at.search === '' ? '?' : '&';
     return {
       url: `${where}${join}${TICKET_PARAM}=${ticket}${at.hash}`,
