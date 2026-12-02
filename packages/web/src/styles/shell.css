@@ -1121,3 +1121,17 @@ html.mac-app .http-note {
   right: 112px;
   max-width: calc(100% - 224px);
 }
+
+/* A chat on a linked computer: which one. */
+.sb-machine {
+  flex: none;
+  max-width: 40%;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--fill-2);
+  color: var(--label-2);
+  font: 500 11px/1.4 var(--font);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

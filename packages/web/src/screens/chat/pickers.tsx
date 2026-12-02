@@ -13,10 +13,13 @@ import { client } from '../../lib/client';
 import {
   agentInfo,
   draft,
+  draftHost,
+  draftMachine,
   draftWorktree,
   harnessList,
   openTerminal,
   pickFolder,
+  pickMachine,
   pickEffort,
   pickHarness,
   pickMode,
@@ -356,9 +359,9 @@ export function ModeChip({ session }: { session?: SessionInfo }): JSX.Element | 
 
 const FolderSheet = lazy(() => import('../folder'));
 
-export function openFolderPicker(start: string, onPick: (p: string) => void): void {
+export function openFolderPicker(start: string, onPick: (p: string) => void, machine?: string): void {
   void FolderSheet.preload();
-  openSheet((close) => <FolderSheet start={start} onPick={onPick} close={close} />, {
+  openSheet((close) => <FolderSheet start={start} onPick={onPick} close={close} machine={machine} />, {
     testid: 'folder-sheet',
     label: 'Choose folder',
     large: true,
@@ -371,15 +374,18 @@ export function openFolderPicker(start: string, onPick: (p: string) => void): vo
  */
 export function WorktreeChip(): JSX.Element | null {
   const cwd = draft.value.cwd;
+  const machine = draftMachine.value;
   const [repo, setRepo] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
     setRepo(null);
     const look = async (): Promise<void> => {
-      const inRepo = await client.rpc({ t: 'fs.list', path: cwd }).then(
-        (r) => r.repo === true,
-        () => false,
-      );
+      const inRepo = await client
+        .rpc({ t: 'fs.list', path: cwd, ...(machine === null ? {} : { machine }) })
+        .then(
+          (r) => r.repo === true,
+          () => false,
+        );
       if (!live) return;
       setRepo(inRepo);
       if (!inRepo) draftWorktree.value = false;
@@ -388,7 +394,7 @@ export function WorktreeChip(): JSX.Element | null {
     return () => {
       live = false;
     };
-  }, [cwd]);
+  }, [cwd, machine]);
   if (repo !== true) return null;
   const on = draftWorktree.value;
   return (
@@ -409,6 +415,56 @@ export function WorktreeChip(): JSX.Element | null {
   );
 }
 
+/** Which computer a new chat starts on, when others are linked (HostInfo.machines). */
+export function MachineChip(): JSX.Element | null {
+  const machines = host.value?.machines ?? [];
+  if (machines.length === 0) return null;
+  const current = draftMachine.value;
+  const name =
+    current === null ? (host.value?.name ?? 'This computer') : machines.find((m) => m.id === current)?.name;
+  return (
+    <button
+      type="button"
+      class={`chip machine-chip ${current === null ? '' : 'on'}`}
+      data-testid="composer-machine"
+      data-machine={current ?? ''}
+      onClick={(e) =>
+        openMenu(
+          e.currentTarget,
+          [
+            {
+              title: 'Start on',
+              items: [
+                {
+                  label: host.value?.name ?? 'This computer',
+                  hint: 'this computer',
+                  icon: 'laptop',
+                  checked: current === null,
+                  onSelect: () => pickMachine(null),
+                  testid: 'machine-here',
+                },
+                ...machines.map((m) => ({
+                  label: m.name,
+                  hint: m.online ? 'linked' : 'offline',
+                  icon: 'device' as const,
+                  checked: current === m.id,
+                  disabled: !m.online,
+                  onSelect: () => pickMachine(m.id),
+                  testid: `machine-${m.id}`,
+                })),
+              ],
+            },
+          ],
+          { testid: 'machine-menu' },
+        )
+      }
+    >
+      <Icon name="laptop" size={13} stroke={2.2} />
+      <span class="chip-text">{name ?? 'Computer'}</span>
+    </button>
+  );
+}
+
 /** Where a new chat runs: the last folder used with this harness, else home. */
 export function FolderChip(): JSX.Element {
   const d = draft.value;
@@ -418,10 +474,10 @@ export function FolderChip(): JSX.Element {
       class="chip folder-chip"
       data-testid="composer-folder"
       title={d.cwd}
-      onClick={() => openFolderPicker(d.cwd, (p) => pickFolder(p))}
+      onClick={() => openFolderPicker(d.cwd, (p) => pickFolder(p), draftMachine.value ?? undefined)}
     >
       <Icon name="folder" size={13} stroke={2.2} />
-      <span class="chip-text">{d.cwd === host.value?.home ? '~' : basename(d.cwd) || d.cwd}</span>
+      <span class="chip-text">{d.cwd === draftHost.value?.home ? '~' : basename(d.cwd) || d.cwd}</span>
     </button>
   );
 }

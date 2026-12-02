@@ -315,6 +315,11 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
           ? (isCursorChat(s) ? CURSOR_STATUS_LABEL : STATUS_LABEL)[s.status]
           : awayLabel(conn.value.status)}{' '}
         ·{' '}
+        {s.machine && (
+          <span class="title-machine" data-testid="chat-machine">
+            {s.machine.name} ·{' '}
+          </span>
+        )}
         {s.worktree ? (
           <span class="title-branch" data-testid="chat-branch">
             <Icon name="branch" size={11} stroke={2.4} />

@@ -5,6 +5,7 @@ import {
   type AgentInfo,
   type Attachment,
   type EffortOption,
+  type HostInfo,
   type PermissionMode,
   type SessionInfo,
 } from '@wandr/protocol';
@@ -33,7 +34,11 @@ export type Harness = AgentId | 'terminal';
 
 /** Every harness the host reports, ready ones first (the terminal is always ready). */
 export function harnessList(): Array<{ id: Harness; info?: AgentInfo; available: boolean }> {
-  const agents = agentCatalog(host.value).map((a) => ({ id: a.id, info: a, available: a.available }));
+  const agents = agentCatalog(draftHost.value).map((a) => ({
+    id: a.id,
+    info: a,
+    available: a.available,
+  }));
   const all = [...agents, { id: 'terminal' as const, available: true }];
   return [...all.filter((x) => x.available), ...all.filter((x) => !x.available)];
 }
@@ -41,7 +46,38 @@ export function harnessList(): Array<{ id: Harness; info?: AgentInfo; available:
 export function agentInfo(id: Harness | undefined): AgentInfo | undefined {
   return id === undefined || id === 'terminal'
     ? undefined
-    : agentCatalog(host.value).find((a) => a.id === id);
+    : agentCatalog(draftHost.value).find((a) => a.id === id);
+}
+
+/** The computer a new chat starts on: a linked one (MachineInfo id), or null for this one. */
+export const draftMachine = signal<string | null>(null);
+/** What linked computers say about themselves (their agents, their home), by id. */
+const machineHosts = signal<Record<string, HostInfo>>({});
+/** The folder picked for new chats on each linked computer (paths are each computer's own). */
+const machineCwd = signal<Record<string, string>>({});
+
+/** The host a new chat starts on: this one, or the linked computer picked (null until it answered). */
+export const draftHost = computed<HostInfo | null>(() => {
+  const m = draftMachine.value;
+  return m === null ? host.value : (machineHosts.value[m] ?? null);
+});
+
+/** Start new chats on a linked computer (its id), or on this one (null). */
+export function pickMachine(id: string | null): void {
+  draftMachine.value = id;
+  draftWorktree.value = false;
+  if (id === null || machineHosts.peek()[id] !== undefined) return;
+  void loadMachine(id);
+}
+
+async function loadMachine(id: string): Promise<void> {
+  try {
+    const h = await client.rpc({ t: 'host.info', machine: id });
+    machineHosts.value = { ...machineHosts.peek(), [id]: h };
+  } catch (err) {
+    toast(err instanceof Error ? err.message : 'That computer did not answer', 'warn');
+    if (draftMachine.peek() === id) draftMachine.value = null;
+  }
 }
 
 /**
@@ -69,7 +105,7 @@ const picked = signal<Harness | null>(null);
 
 /** The harness a new chat uses: the one picked, else the last used, else the first ready agent. */
 export const draftHarness = computed<Harness>(() => {
-  const list = agentCatalog(host.value);
+  const list = agentCatalog(draftHost.value);
   const ready = (id: string | null): boolean => !!id && list.some((a) => a.id === id && a.available);
   const p = picked.value;
   if (p && p !== 'terminal') return p;
@@ -114,7 +150,10 @@ export const draft = computed<DraftChoices>(() => {
     ...(cur?.defaultEffort ? { defaultEffort: cur.defaultEffort } : {}),
     mode,
     modes,
-    cwd: prefs.cwd ?? host.value?.home ?? '~',
+    cwd:
+      draftMachine.value === null
+        ? (prefs.cwd ?? host.value?.home ?? '~')
+        : (machineCwd.value[draftMachine.value] ?? draftHost.value?.home ?? '~'),
   };
 });
 
@@ -138,6 +177,11 @@ export function pickMode(mode: PermissionMode): void {
 }
 
 export function pickFolder(cwd: string, harness: Harness = draftHarness.peek()): void {
+  const m = draftMachine.peek();
+  if (m !== null) {
+    machineCwd.value = { ...machineCwd.peek(), [m]: cwd };
+    return;
+  }
   setHarnessPrefs(harness, { cwd });
   pushRecentDir(cwd);
 }
@@ -161,7 +205,11 @@ function remember(s: SessionInfo): void {
 export async function openTerminal(cwd = draft.peek().cwd): Promise<void> {
   haptic('medium');
   try {
-    const s = await client.rpc({ t: 'session.create', params: { kind: 'terminal', cwd, ...termSize() } });
+    const machine = draftMachine.peek();
+    const s = await client.rpc({
+      t: 'session.create',
+      params: { kind: 'terminal', cwd, ...termSize(), ...(machine === null ? {} : { machine }) },
+    });
     pickFolder(cwd, 'terminal');
     remember(s);
     openChat(s.id);
@@ -201,6 +249,7 @@ export async function startChat(text: string, attachments: Attachment[] = []): P
         ...(d.effort ? { effort: d.effort } : {}),
         permissionMode: d.mode,
         ...(draftWorktree.peek() ? { worktree: { name: text.slice(0, 200) } } : {}),
+        ...(draftMachine.peek() === null ? {} : { machine: draftMachine.peek() ?? undefined }),
       },
     });
     pickFolder(d.cwd, d.harness);

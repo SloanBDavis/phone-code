@@ -26,6 +26,7 @@ import {
   type AgentAttachment,
   type AgentEvents,
   type AgentSession,
+  type McpServer,
 } from '../agents/types.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
 import type { PrEvent } from '../git/pr-watch.ts';
@@ -54,6 +55,8 @@ export interface ChatDeps {
   adapters: AdapterRegistry;
   transcriptsDir: string;
   images: ImageStore;
+  /** wandr's own tools for the chat's agent (MCP servers), if it is given any. */
+  tools?: (chatId: string) => McpServer[];
 }
 
 /**
@@ -284,6 +287,7 @@ export class ChatSession implements LiveSession {
           ...(this.info.model === undefined ? {} : { model: this.info.model }),
           ...(this.info.effort === undefined ? {} : { effort: this.info.effort }),
           ...(this.info.permissionMode === undefined ? {} : { permissionMode: this.info.permissionMode }),
+          ...(this.deps.tools === undefined ? {} : { mcpServers: this.deps.tools(this.info.id) }),
           ...(forkFrom !== undefined
             ? { forkFrom }
             : this.nativeSessionId === undefined
@@ -503,6 +507,12 @@ export class ChatSession implements LiveSession {
     this.seq += 1;
     this.emit({ t: 'chat.item', sessionId: this.info.id, seq: this.seq, item });
     this.file.touch(item);
+  }
+
+  /** The chat's items as they are now (loaded first if they were not). */
+  async transcript(): Promise<readonly ChatItem[]> {
+    await this.ensureLoaded();
+    return this.items;
   }
 
   /** The pull request of the chat's branch, as last seen (git.pr, git.createPr, the watcher). */

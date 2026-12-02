@@ -13,6 +13,9 @@ wandr revoke <id>      remove a paired phone
 wandr cursor connect   follow Cursor desktop chats (see "Cursor desktop app")
 wandr cursor disconnect
 wandr cursor status
+wandr link <link>       link another computer running wandr (the link `wandr pair` shows there)
+wandr machines          list linked computers
+wandr unlink <id>       forget a linked computer
 wandr update            install the latest version
 wandr update --beta     switch to beta versions and install the latest
 wandr update --stable   switch back to stable versions only
@@ -108,6 +111,8 @@ Notifications (Settings, Notifications) tell you when an agent finishes a turn o
 - **Slash commands:** type `/` to see what the agent offers.
 - **Changes (git):** in a git repository, each turn that changed files ends with "Changed 3 files +40 −12": tap it for that turn's diff, file by file. **Changes** in the chat's menu shows everything not committed yet, where you can commit it (the agent can write the message: **Write it for me**), push the branch and open a pull request. Pull requests use GitHub's `gh`, signed in on the computer (`gh auth login`); the agent writes their title and description the same way, in a side chat you do not see that is gone once it has answered. While a chat's pull request is open, wandr checks it every couple of minutes: failed checks, a review asking for changes, new comments, a conflict, or the merge come as a notice in the chat and a notification; or, with **Tell the agent**, the agent gets a message to deal with it. wandr keeps a snapshot of the folder from the start and end of each turn under `refs/wandr/` in the repository; deleting the chat removes them (see [SECURITY.md](../SECURITY.md#your-repositories)).
 - **A worktree per chat:** in a git repository, tap **Worktree** on the new chat bar and the chat gets a checkout of its own on a new branch (`wandr/<what you asked>`), from what the repository has checked out, so several agents can work on one repository at once. The branch shows in the chat's title. Worktrees live in `~/.wandr/worktrees`. Deleting the chat removes its worktree unless it has changes not committed (then it stays, and the app says so); the branch always stays.
+- **Several computers:** link another computer that runs wandr (**Settings > Linked computers > Link a computer**, or `wandr link`), with the pairing link it shows (`wandr pair` there). Its chats are listed with this computer's, marked with its name, and the **Computer** chip on the new chat bar starts a chat or a terminal there, with its agents and folders. Everything goes through the computer your phone talks to, so the phone needs to reach only that one; it needs to reach the other (Tailscale on both, typically).
+- **Agents that delegate:** Claude Code chats get wandr's own tools (`computers`, `delegate`, `wait`). An agent can hand a task to another agent, on this computer or a linked one, in a chat of its own titled "↗ …" that you can watch and answer, and get its answer back. Ask for it ("run the tests on the Linux box and tell me what fails", "try both approaches in parallel"). Approvals in the delegated chat come to you as usual; set `WANDR_NO_AGENT_TOOLS=1` to leave the tools out.
 - **Images:** send photos from the library, camera or clipboard; view images the agent reads or produces, full screen with zoom.
 - **Terminal:** a real login shell, with a key bar (esc, tab, sticky ctrl and alt, arrows) and adjustable text size.
 - **Reconnects cleanly:** missed output is replayed after a dropped connection; chats survive a restart of `wandr` (running terminals do not).

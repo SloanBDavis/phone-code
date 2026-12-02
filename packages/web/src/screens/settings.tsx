@@ -2,10 +2,11 @@ import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import '../styles/settings.css';
 import { setCursorConnected } from '../lib/actions';
+import { client } from '../lib/client';
 import { CURSOR_APP } from '../lib/agents';
 import { exitDemo, unpairDevice } from '../lib/boot';
 import { connectionOf } from '../lib/connection';
-import { harnessList } from '../lib/harness';
+import { harnessList, refreshHost } from '../lib/harness';
 import { pushSupport, disablePush, enablePush } from '../lib/push';
 import {
   appUpdate,
@@ -224,6 +225,93 @@ function DevicesSection(): JSX.Element | null {
           {error}
         </p>
       )}
+    </section>
+  );
+}
+
+/** Links another computer from the pairing link it shows. */
+async function linkMachine(): Promise<void> {
+  const url = await alertDialog({
+    title: 'Link a computer',
+    message:
+      'On the other computer, run `wandr pair` (or open Pair a phone in its app) and paste the link it shows. ' +
+      'Its chats will be listed here, and chats can start there.',
+    confirm: 'Link',
+    input: { value: '', placeholder: 'https://…/#/pair?c=…' },
+    testid: 'link-dialog',
+  });
+  if (url === null || url.trim() === '') return;
+  try {
+    const m = await client.rpc({ t: 'machines.link', url: url.trim() });
+    toast(`Linked ${m.name}`, 'check');
+    await refreshHost();
+  } catch (e) {
+    toast(e instanceof Error ? e.message : 'Could not link it', 'warn');
+  }
+}
+
+/** Forgets a linked computer, after asking. */
+async function unlinkMachine(id: string, name: string): Promise<void> {
+  const ok = await alertDialog({
+    title: `Unlink ${name}?`,
+    message: 'Its chats leave this list (they keep running there), and this computer is signed out of it.',
+    confirm: 'Unlink',
+    destructive: true,
+    testid: 'unlink-dialog',
+  });
+  if (!ok) return;
+  try {
+    await client.rpc({ t: 'machines.unlink', machine: id });
+    await refreshHost();
+  } catch (e) {
+    toast(e instanceof Error ? e.message : 'Could not unlink it', 'warn');
+  }
+}
+
+/**
+ * Other computers linked to this one (HostInfo.machines): their chats are
+ * listed here and new chats can start there. Linked with the other computer's
+ * pairing link (`wandr pair` there).
+ */
+function MachinesSection(): JSX.Element | null {
+  const machines = host.value?.machines;
+  if (machines === undefined) return null;
+  return (
+    <section class="section" data-testid="settings-machines">
+      <h2 class="section-head">Linked computers</h2>
+      <div class="list">
+        {machines.map((m) => (
+          <div class="cell static" key={m.id} data-testid="machine-row" data-machine={m.id}>
+            <span class="cell-icon">
+              <Icon name="laptop" size={17} stroke={2} />
+            </span>
+            <span class="cell-main">
+              <span class="cell-title">{m.name}</span>
+              <span class="cell-sub" data-testid="machine-status">
+                {m.online ? 'Connected' : `Not connected${m.error ? `: ${m.error}` : ''}`}
+              </span>
+            </span>
+            <button
+              type="button"
+              class="cell-action destructive"
+              onClick={() => void unlinkMachine(m.id, m.name)}
+              data-testid="machine-unlink"
+            >
+              Unlink
+            </button>
+          </div>
+        ))}
+        <button type="button" class="cell" onClick={() => void linkMachine()} data-testid="machine-link">
+          <span class="cell-icon">
+            <Icon name="plus" size={17} stroke={2} />
+          </span>
+          <span class="cell-main cell-title">Link a computer</span>
+        </button>
+      </div>
+      <p class="footnote">
+        Chats on a linked computer run there, with its agents and folders; this one shows them and passes on
+        what you do.
+      </p>
     </section>
   );
 }
@@ -463,6 +551,7 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
         )}
 
         {h?.cursor?.installed && <CursorSection connected={h.cursor.connected} />}
+        <MachinesSection />
 
         <section class="section">
           <h2 class="section-head">Notifications</h2>

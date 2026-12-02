@@ -5,6 +5,7 @@ import {
   type ErrorCode,
   type HostInfo,
   type ServerMessage,
+  type SessionInfo,
 } from '@wandr/protocol';
 import type { DeviceRecord, DeviceStore } from './auth/devices.ts';
 import { connectCursor, cursorStatus, disconnectCursor } from './cursor/hooks.ts';
@@ -15,6 +16,8 @@ import { cleanDraft, commitPrompt, defaultBase, prPrompt } from './git/drafts.ts
 import { findRepo, type Repo } from './git/repo.ts';
 import { readStatus } from './git/status.ts';
 import type { HostInfoProvider } from './host-info.ts';
+import type { Delegation } from './machines/delegate.ts';
+import { splitId, type Hub, type Tunnels } from './machines/hub.ts';
 import { log } from './log.ts';
 import type { PushService } from './push.ts';
 import { ChatSession } from './sessions/chat.ts';
@@ -42,6 +45,12 @@ export interface ClientContext {
   host: HostInfoProvider;
   push: PushService | undefined;
   registry: ConnectionRegistry;
+  /** Linked computers. */
+  hub: Hub;
+  /** Chats that agents start for other agents (machines/delegate.ts). */
+  delegation: Delegation;
+  /** Every session the app lists: this computer's and the linked ones'. */
+  sessions(): SessionInfo[];
 }
 
 class RpcError extends UserError {}
@@ -77,12 +86,15 @@ export class Connection implements Subscriber {
   private readying: Promise<void> | undefined;
   private helloTimer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
+  /** This client's connections to linked computers, for their sessions (machines/hub.ts). */
+  private readonly tunnels: Tunnels;
 
   constructor(
     private readonly ws: ServerWebSocket<WsData>,
     private readonly ctx: ClientContext,
   ) {
     this.connId = ws.data.connId;
+    this.tunnels = ctx.hub.tunnels({ send: (m) => this.send(m), subs: this.subs });
     this.helloTimer = setTimeout(() => {
       if (this.device === undefined) this.fail('unauthorized', 'hello timeout', 4401);
     }, HELLO_TIMEOUT_MS);
@@ -151,6 +163,7 @@ export class Connection implements Subscriber {
     clearTimeout(this.helloTimer);
     for (const id of this.subs) this.ctx.manager.get(id)?.unsubscribe(this);
     this.subs.clear();
+    this.tunnels.close();
     this.ctx.registry.delete(this);
   }
 
@@ -210,7 +223,9 @@ export class Connection implements Subscriber {
     clearTimeout(this.helloTimer);
     this.device = device;
     this.ctx.registry.add(this);
-    this.readying = this.ctx.host.full().then((host) => this.sendReady(host, device));
+    this.readying = this.ctx.host
+      .full()
+      .then((host) => this.sendReady({ ...host, machines: this.ctx.hub.machines() }, device));
   }
 
   private sendReady(host: HostInfo, device: DeviceRecord): void {
@@ -227,7 +242,7 @@ export class Connection implements Subscriber {
         deviceId: device.id,
         ...(push === undefined ? {} : { vapidPublicKey: push.publicKey }),
       });
-      this.send({ t: 'sessions', sessions: this.ctx.manager.list() });
+      this.send({ t: 'sessions', sessions: this.ctx.sessions() });
     });
     this.ws.subscribe(SESSIONS_TOPIC);
   }
@@ -284,7 +299,49 @@ export class Connection implements Subscriber {
     return undefined;
   }
 
+  /** The linked computer a message is for, if it is not for this one. */
+  private remoteOf(msg: RoutedMessage): { machine: string; msg: RoutedMessage } | undefined {
+    if ('sessionId' in msg) {
+      const split = splitId(msg.sessionId);
+      return split === undefined
+        ? undefined
+        : { machine: split.machine, msg: { ...msg, sessionId: split.id } };
+    }
+    if (msg.t === 'session.create' && msg.params.machine !== undefined) {
+      const { machine, ...params } = msg.params;
+      return { machine, msg: { ...msg, params } };
+    }
+    if (
+      (msg.t === 'fs.list' || msg.t === 'host.info' || msg.t === 'history.list') &&
+      msg.machine !== undefined
+    ) {
+      const { machine, ...rest } = msg;
+      return { machine, msg: rest };
+    }
+    return undefined;
+  }
+
+  /** A message for a linked computer: through this client's tunnel to it. */
+  private forward(machine: string, msg: RoutedMessage, original: RoutedMessage): void {
+    if (original.t === 'sub') this.subs.add(original.sessionId);
+    if (original.t === 'unsub') this.subs.delete(original.sessionId);
+    if ('id' in msg) {
+      this.rpc(msg.id, () => this.tunnels.rpc(machine, msg));
+      return;
+    }
+    try {
+      this.tunnels.send(machine, msg);
+    } catch (err) {
+      this.error('not_found', err instanceof Error ? err.message : 'not linked');
+    }
+  }
+
   private route(msg: RoutedMessage): void {
+    const remote = this.remoteOf(msg);
+    if (remote !== undefined) {
+      this.forward(remote.machine, remote.msg, msg);
+      return;
+    }
     const { manager, devices } = this.ctx;
     switch (msg.t) {
       case 'session.create':
@@ -397,7 +454,16 @@ export class Connection implements Subscriber {
         });
         return;
       case 'host.info':
-        this.rpc(msg.id, () => this.ctx.host.refreshed());
+        this.rpc(msg.id, async () => ({
+          ...(await this.ctx.host.refreshed()),
+          machines: this.ctx.hub.machines(),
+        }));
+        return;
+      case 'machines.link':
+        this.rpc(msg.id, () => this.ctx.hub.add(msg.url));
+        return;
+      case 'machines.unlink':
+        this.rpc(msg.id, () => this.ctx.hub.remove(msg.machine));
         return;
       case 'history.list':
         this.rpc(msg.id, () => manager.history(msg.agent, msg.query));

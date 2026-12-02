@@ -29,6 +29,16 @@ export const demoHost: HostInfo = {
   daemonVersion: '0.1.0',
   shell: '/bin/zsh',
   connection: { mode: 'tailscale', secure: true },
+  // A Linux box linked to this Mac: the Gemini chat runs there.
+  machines: [
+    {
+      id: 'bx1',
+      name: 'build-box',
+      url: 'https://build-box.example.ts.net',
+      online: true,
+      platform: 'linux',
+    },
+  ],
   agents: [
     { kind: 'claude', available: true, version: '2.1.4', models: ['opus', 'sonnet', 'haiku'] },
     { kind: 'codex', available: true, version: '0.58.0', models: ['gpt-5-codex', 'gpt-5', 'gpt-5-mini'] },
@@ -692,6 +702,7 @@ export function buildDemo(now = Date.now()): DemoSession[] {
         agentName: 'Gemini CLI',
         title: 'Explain the retry logic in the uploader',
         cwd: `${HOME}/code/app`,
+        machine: { id: 'bx1', name: 'build-box' },
         updatedAt: ago(1900),
         status: 'idle',
         preview: 'Uploads retry 3 times with exponential backoff.',

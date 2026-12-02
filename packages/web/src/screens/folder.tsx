@@ -22,10 +22,13 @@ export default function FolderSheet({
   start,
   onPick,
   close,
+  machine,
 }: {
   start: string;
   onPick: (path: string) => void;
   close: () => void;
+  /** A linked computer's folders (MachineInfo id) instead of this one's. */
+  machine?: string;
 }): JSX.Element {
   const [path, setPath] = useState(start);
   const [res, setRes] = useState<FsListResult | null>(null);
@@ -34,18 +37,19 @@ export default function FolderSheet({
   useEffect(() => {
     let alive = true;
     setError(null);
-    client.rpc({ t: 'fs.list', path }).then(
+    client.rpc({ t: 'fs.list', path, ...(machine === undefined ? {} : { machine }) }).then(
       (r) => alive && setRes(r),
       (e: unknown) => alive && setError(e instanceof Error ? e.message : 'Could not list this folder'),
     );
     return () => {
       alive = false;
     };
-  }, [path]);
-  const home = host.value?.home;
+  }, [path, machine]);
+  const home = machine === undefined ? host.value?.home : undefined;
   const shown = res?.path ?? path;
   const dirs = (res?.entries ?? []).filter((e) => e.dir && (hidden || !e.hidden));
-  const recents = recentDirs().filter((r) => r !== shown);
+  // Recent folders are this computer's.
+  const recents = machine === undefined ? recentDirs().filter((r) => r !== shown) : [];
   const pick = (p: string): void => {
     onPick(p);
     close();

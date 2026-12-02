@@ -1,4 +1,5 @@
 /** CLI side of the local control endpoint (`wandr pair|devices|revoke`). */
+import type { MachineInfo } from '@wandr/protocol';
 import type { PublicDevice } from './auth/devices.ts';
 import { statePaths } from './config.ts';
 import type { ControlFile, PairCode } from './daemon.ts';
@@ -54,12 +55,17 @@ export class ControlClient {
     }
   }
 
-  private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+  private async call(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+    timeoutMs = 3000,
+  ): Promise<unknown> {
     const res = await fetch(`http://127.0.0.1:${this.file.port}${path}`, {
       method,
       headers: { 'x-wandr-control': this.file.token, 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`daemon answered ${res.status}`);
     return res.json();
@@ -79,6 +85,71 @@ export class ControlClient {
     return Array.isArray(list) ? list.filter(isPublicDevice) : [];
   }
 
+  /** The computers linked to this one. */
+  async machines(): Promise<MachineInfo[]> {
+    const r = await this.call('GET', '/_control/machines');
+    const list: unknown = isRecord(r) ? r['machines'] : undefined;
+    return Array.isArray(list) ? list.filter(isMachine) : [];
+  }
+
+  /** Links the computer whose pairing link this is; fails with what went wrong. */
+  async link(url: string): Promise<MachineInfo> {
+    const r = await this.call('POST', '/_control/link', { url }, 30_000);
+    const machine: unknown = isRecord(r) ? r['machine'] : undefined;
+    if (isMachine(machine)) return machine;
+    throw new Error(
+      isRecord(r) && typeof r['error'] === 'string' ? r['error'] : 'the daemon did not link it',
+    );
+  }
+
+  async unlink(id: string): Promise<void> {
+    const r = await this.call('POST', '/_control/unlink', { id }, 15_000);
+    if (isRecord(r) && typeof r['error'] === 'string') throw new Error(r['error']);
+  }
+
+  // --- wandr's tools for agents (machines/mcp.ts)
+
+  async agentMachines(): Promise<Array<{ id: string; name: string; online: boolean; here: boolean }>> {
+    const r = await this.call('GET', '/_control/agent/machines');
+    const list: unknown = isRecord(r) ? r['machines'] : undefined;
+    return (Array.isArray(list) ? list : []).flatMap((m) =>
+      isRecord(m) && typeof m['id'] === 'string' && typeof m['name'] === 'string'
+        ? [{ id: m['id'], name: m['name'], online: m['online'] === true, here: m['here'] === true }]
+        : [],
+    );
+  }
+
+  async delegate(req: {
+    from: string;
+    task: string;
+    machine?: string;
+    cwd?: string;
+    agent?: string;
+  }): Promise<{ chat: string }> {
+    const r = await this.call('POST', '/_control/agent/delegate', req, 60_000);
+    if (isRecord(r) && typeof r['chat'] === 'string') return { chat: r['chat'] };
+    throw new Error(isRecord(r) && typeof r['error'] === 'string' ? r['error'] : 'wandr did not start it');
+  }
+
+  async waitDelegated(
+    chat: string,
+    seconds: number,
+  ): Promise<{ state: string; answer?: string; error?: string }> {
+    const r = await this.call(
+      'POST',
+      '/_control/agent/wait',
+      { chat, seconds },
+      (Math.min(seconds, 90) + 30) * 1000,
+    );
+    if (!isRecord(r)) throw new Error('wandr did not answer');
+    if (typeof r['error'] === 'string' && typeof r['state'] !== 'string') throw new Error(r['error']);
+    return {
+      state: typeof r['state'] === 'string' ? r['state'] : 'failed',
+      ...(typeof r['answer'] === 'string' ? { answer: r['answer'] } : {}),
+      ...(typeof r['error'] === 'string' ? { error: r['error'] } : {}),
+    };
+  }
+
   /** The revoked device and the devices paired through it, or null if none matches. */
   async revoke(id: string): Promise<{ revoked: PublicDevice; also: PublicDevice[] } | null> {
     const r = await this.call('POST', '/_control/revoke', { id });
@@ -87,4 +158,13 @@ export class ControlClient {
     if (!isPublicDevice(revoked)) return null;
     return { revoked, also: Array.isArray(also) ? also.filter(isPublicDevice) : [] };
   }
+}
+
+function isMachine(v: unknown): v is MachineInfo {
+  return (
+    isRecord(v) &&
+    typeof v['id'] === 'string' &&
+    typeof v['name'] === 'string' &&
+    typeof v['online'] === 'boolean'
+  );
 }
