@@ -35,6 +35,8 @@ Usage
   wandr cursor disconnect
                              remove wandr's hooks from Cursor (keeps your other hooks)
   wandr update           install the latest version (wandr also offers it at startup)
+  wandr update --beta    switch to beta versions (new features first) and install the latest
+  wandr update --stable  switch back to stable versions only
 
 Options
   --port <n>     port to listen on (default ${DEFAULT_PORT}, moves up if busy)
@@ -255,6 +257,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         insecure: { type: 'boolean' },
         local: { type: 'boolean' },
         'no-qr': { type: 'boolean' },
+        beta: { type: 'boolean' },
+        stable: { type: 'boolean' },
         version: { type: 'boolean', short: 'v' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -293,7 +297,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       if (await offerUpdate(home)) return restart(argv);
       return serve(values);
     case 'update':
-      return updateCommand(home);
+      if (values.beta === true && values.stable === true) {
+        process.stderr.write('Choose one: --beta or --stable.\n');
+        return 1;
+      }
+      return updateCommand(
+        home,
+        values.beta === true ? 'beta' : values.stable === true ? 'stable' : undefined,
+      );
     case 'pair':
       return pairCommand(home, values['no-qr'] === true);
     case 'cursor':

@@ -6,7 +6,7 @@
       "project": ["scripts/**/*.{ts,cjs}"],
     },
     "packages/daemon": {
-      "entry": ["src/screen-worker.ts"],
+      "entry": ["src/screen-worker.ts", "src/**/*.test.ts"],
       "project": ["src/**/*.ts", "scripts/**/*.ts"],
     },
     "packages/web": {

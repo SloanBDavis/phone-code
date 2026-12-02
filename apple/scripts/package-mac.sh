@@ -20,13 +20,22 @@ command -v bun >/dev/null 2>&1 || {
   exit 1
 }
 
+# The version is wandr's (packages/daemon/package.json; a beta release stamps it
+# there): numbers only for the bundle's short version, all of it for the updater.
+VERSION="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$ROOT/packages/daemon/package.json" | head -n 1)"
+[ -n "$VERSION" ] || {
+  echo "error: no version in packages/daemon/package.json" >&2
+  exit 1
+}
+
 xcodebuild build \
   -project "$ROOT/apple/Wandr.xcodeproj" -scheme Wandr -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$DERIVED" \
   -skipPackagePluginValidation -skipMacroValidation \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=NO COMPILATION_CACHE_ENABLE_CACHING=YES \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO \
-  PC_BUNDLE_ID_PREFIX=io.github.sloanbdavis
+  PC_BUNDLE_ID_PREFIX=io.github.sloanbdavis \
+  MARKETING_VERSION="${VERSION%%-*}" WANDR_VERSION="$VERSION"
 
 APP="$DERIVED/Build/Products/Release/Wandr.app"
 HELPER="$APP/Contents/Helpers/wandr"
@@ -37,7 +46,14 @@ HELPER="$APP/Contents/Helpers/wandr"
 codesign --verify --deep --strict --verbose=2 "$APP"
 lipo -archs "$APP/Contents/MacOS/Wandr"
 lipo -archs "$HELPER"
-"$HELPER" --version
+test "$("$HELPER" --version)" = "$VERSION" || {
+  echo "error: the app's wandr is not $VERSION" >&2
+  exit 1
+}
+test "$(/usr/libexec/PlistBuddy -c 'Print :WandrVersion' "$APP/Contents/Info.plist")" = "$VERSION" || {
+  echo "error: the app's WandrVersion is not $VERSION" >&2
+  exit 1
+}
 
 mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR/$NAME"

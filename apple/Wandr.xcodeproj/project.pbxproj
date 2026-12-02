@@ -360,6 +360,7 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
+				WANDR_VERSION = "$(MARKETING_VERSION)";
 			};
 			name = Debug;
 		};
@@ -503,6 +504,7 @@
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
+				WANDR_VERSION = "$(MARKETING_VERSION)";
 			};
 			name = Release;
 		};
