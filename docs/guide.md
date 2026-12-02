@@ -106,6 +106,7 @@ Notifications (Settings, Notifications) tell you when an agent finishes a turn o
 - **Approvals and questions:** allow, always allow, or deny with feedback; multiple-choice questions as tappable options.
 - **Message queue:** a message you send while the agent works waits in a queue above the message box, where you can take it back. It goes out by itself when the agent can take one (see [agent support](#agent-support)). After a turn you stopped, or one that failed, the queue waits for you to send it.
 - **Slash commands:** type `/` to see what the agent offers.
+- **Changes (git):** in a git repository, each turn that changed files ends with "Changed 3 files +40 −12": tap it for that turn's diff, file by file. **Changes** in the chat's menu shows everything not committed yet. wandr keeps a snapshot of the folder from the start and end of each turn under `refs/wandr/` in the repository; deleting the chat removes them (see [SECURITY.md](../SECURITY.md#your-repositories)).
 - **Images:** send photos from the library, camera or clipboard; view images the agent reads or produces, full screen with zoom.
 - **Terminal:** a real login shell, with a key bar (esc, tab, sticky ctrl and alt, arrows) and adjustable text size.
 - **Reconnects cleanly:** missed output is replayed after a dropped connection; chats survive a restart of `wandr` (running terminals do not).

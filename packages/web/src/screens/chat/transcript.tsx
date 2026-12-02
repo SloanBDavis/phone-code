@@ -525,7 +525,7 @@ function Item({
     case 'notice':
       return <NoticeRow item={s} />;
     case 'turn':
-      return <TurnFooter item={s} />;
+      return <TurnFooter item={s} sessionId={sessionId} />;
     default: {
       const never: never = item;
       return never;

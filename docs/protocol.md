@@ -72,6 +72,8 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `session.rename`    | `id: string; sessionId: string; title: string`                                          |                                                                                                                                                                                                                                                                                     |
 | `session.delete`    | `id: string; sessionId: string`                                                         | Kills the process and removes the session.                                                                                                                                                                                                                                          |
 | `fs.list`           | `id: string; path?: string`                                                             | Directory listing for the "pick a folder" UI. Result: FsListResult                                                                                                                                                                                                                  |
+| `git.status`        | `id: string; sessionId: string`                                                         | The git repository a chat's folder is in: branch, upstream and the files changed against HEAD. Read-only. Result: GitStatus, or null when the folder is not in a repository.                                                                                                        |
+| `git.diff`          | `id: string; sessionId: string; scope: GitDiffScope; path?: string`                     | File by file, with hunks: the working tree against HEAD, or what one turn changed (`TurnChanges.checkpoint`). `path` limits it to one file. Result: GitDiff                                                                                                                         |
 | `cursor.connect`    | `id: string`                                                                            | Installs (or removes) wandr's hooks in Cursor's user hooks (~/.cursor/hooks.json, keeping every other hook). Answered with the new `HostInfo.cursor`.                                                                                                                               |
 | `cursor.disconnect` | `id: string`                                                                            |                                                                                                                                                                                                                                                                                     |
 | `host.info`         | `id: string`                                                                            | The host as it is now (what `ready` carried when the socket opened): looks for the agents again, at most every few seconds, so one installed or signed in to since the daemon started shows up without a restart. Result: HostInfo                                                  |
@@ -573,6 +575,21 @@ export interface TurnItem extends ItemBase {
   /** The size of the model's context window in tokens (with `contextTokens`: how full it is). */
   contextWindow?: number;
   error?: string;
+  /**
+   * What the turn changed in the chat's git repository, from snapshots taken
+   * when it started and ended. The turn item is sent again with it once known.
+   * Absent outside a repository, when nothing changed, and from older daemons.
+   */
+  changes?: TurnChanges;
+}
+
+/** `TurnItem.changes`: a summary; `git.diff` with `{ kind: 'turn', checkpoint }` has the files. */
+export interface TurnChanges {
+  files: number;
+  added: number;
+  removed: number;
+  /** Names the turn's snapshots (the id of the message that started it). */
+  checkpoint: string;
 }
 
 // ------------------------------------------------------- client -> daemon
@@ -587,6 +604,17 @@ export type ClientMessage =
   | { t: 'session.delete'; id: string; sessionId: string }
   /** Directory listing for the "pick a folder" UI. Result: FsListResult */
   | { t: 'fs.list'; id: string; path?: string }
+  /**
+   * The git repository a chat's folder is in: branch, upstream and the files
+   * changed against HEAD. Read-only. Result: GitStatus, or null when the
+   * folder is not in a repository.
+   */
+  | { t: 'git.status'; id: string; sessionId: string }
+  /**
+   * File by file, with hunks: the working tree against HEAD, or what one turn
+   * changed (`TurnChanges.checkpoint`). `path` limits it to one file. Result: GitDiff
+   */
+  | { t: 'git.diff'; id: string; sessionId: string; scope: GitDiffScope; path?: string }
   /**
    * Installs (or removes) wandr's hooks in Cursor's user hooks
    * (~/.cursor/hooks.json, keeping every other hook). Answered with the new
@@ -753,6 +781,9 @@ export interface GitDiffFile {
   omitted?: boolean;
 }
 
+/** What `git.diff` compares. */
+export type GitDiffScope = { kind: 'worktree' } | { kind: 'turn'; checkpoint: string };
+
 /** What `git.diff` answers. */
 export interface GitDiff {
   files: GitDiffFile[];
@@ -863,6 +894,8 @@ export interface RpcResults {
   'session.rename': SessionInfo;
   'session.delete': undefined;
   'fs.list': FsListResult;
+  'git.status': GitStatus | null;
+  'git.diff': GitDiff;
   'history.list': ResumableSession[];
   'session.archive': SessionInfo;
   'session.commands': SlashCommand[];

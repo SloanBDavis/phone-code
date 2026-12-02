@@ -103,6 +103,17 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `app-updates`, `update-status`, `update-action`                       | the Mac app's updates: status, check/install    |
 | `update-beta`, `update-channel-note`                                  | Beta versions switch (Mac app) and what it does |
 
+## Changes (git)
+
+| id                                                             | element                                               |
+| -------------------------------------------------------------- | ----------------------------------------------------- |
+| `turn-changes`                                                 | under a turn that changed files: how many, opens them |
+| `menu-changes`                                                 | the chat menu's Changes item                          |
+| `changes-sheet`, `changes-view` [`data-view`], `changes-close` | the sheet (`turn` or `worktree`), its content, close  |
+| `changes-turn`, `changes-worktree`                             | This turn / Not committed                             |
+| `git-branch`, `changes-summary`, `changes-empty`               | branch, totals, nothing changed                       |
+| `git-file` [`data-path`]                                       | a changed file; its button opens its `diff-view`      |
+
 ## Chat
 
 | id                                                                                                         | element                                                                                      |

@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Checkpoints, snapshot } from './checkpoints.ts';
 import { diffRevs, diffWorktree, unquote } from './diff.ts';
 import { findRepo, type Repo } from './repo.ts';
 import { GitError, git, gitText, safeRev } from './run.ts';
@@ -241,6 +242,121 @@ describe('diff', () => {
     expect(unquote('plain')).toBe('plain');
     expect(unquote('"a\\tb"')).toBe('a\tb');
     expect(unquote('"caf\\303\\251"')).toBe('café');
+  });
+});
+
+describe('checkpoints', () => {
+  test("a turn's changes, without touching the index, branch, stash or HEAD", async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n2\n');
+    write(dir, '.gitignore', 'build/\n');
+    await commitAll(dir);
+    write(dir, 'a.txt', '1\n2\nuser edit before the turn\n');
+    await gitText(dir, ['add', 'a.txt']);
+    const state = async (): Promise<string> =>
+      [
+        await gitText(dir, ['status', '--porcelain=v2', '--branch']),
+        await gitText(dir, ['rev-parse', 'HEAD']),
+        await gitText(dir, ['stash', 'list']),
+        await gitText(dir, ['log', '--oneline', '--exclude=refs/wandr/*', '--all']),
+      ].join('|');
+    const before = await state();
+
+    const cp = new Checkpoints(dir, 'chat1');
+    await cp.start('u_turn1');
+    // The agent works: an edit, a new file, a deletion, and something ignored.
+    write(dir, 'a.txt', '1\nTWO\nuser edit before the turn\n');
+    write(dir, 'src/new.ts', 'export {};\n');
+    write(dir, 'build/out.js', 'ignored\n');
+    const changes = await cp.end();
+    expect(changes).toEqual({ files: 2, added: 2, removed: 1, checkpoint: 'u_turn1' });
+
+    const d = await cp.diff('u_turn1');
+    expect(d.files.map((f) => [f.path, f.kind])).toEqual([
+      ['a.txt', 'modified'],
+      ['src/new.ts', 'added'],
+    ]);
+    // Only what the turn did: the user's earlier edit is not in it.
+    expect(d.files[0]?.patch).not.toContain('+user edit');
+
+    // The working tree and everything the user sees are as they were, but for the agent's edits.
+    write(dir, 'a.txt', '1\n2\nuser edit before the turn\n');
+    rmSync(join(dir, 'src'), { recursive: true });
+    rmSync(join(dir, 'build'), { recursive: true });
+    expect(await state()).toBe(before);
+    expect(await gitText(dir, ['for-each-ref', '--format=%(refname)', 'refs/wandr'])).toBe(
+      'refs/wandr/checkpoints/chat1/u_turn1/end\nrefs/wandr/checkpoints/chat1/u_turn1/start\n',
+    );
+
+    await cp.drop();
+    expect(await gitText(dir, ['for-each-ref', 'refs/wandr'])).toBe('');
+  });
+
+  test('back to back: the next turn, sent as one ends, counts only its own changes', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    const cp = new Checkpoints(dir, 'chat5');
+    await cp.start('u_one');
+    write(dir, 'one.txt', '1\n');
+    // Not awaited: the queued message goes out the moment the turn ends.
+    const ended = cp.end();
+    const next = cp.start('u_two');
+    expect(await ended).toMatchObject({ files: 1, checkpoint: 'u_one' });
+    await next;
+    write(dir, 'two.txt', '2\n2\n');
+    expect(await cp.end()).toEqual({ files: 1, added: 2, removed: 0, checkpoint: 'u_two' });
+    expect((await cp.diff('u_two')).files.map((f) => f.path)).toEqual(['two.txt']);
+  });
+
+  test('a turn that changed nothing has no changes', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    const cp = new Checkpoints(dir, 'chat2');
+    await cp.start('u_t');
+    expect(await cp.end()).toBeUndefined();
+  });
+
+  test('before the first commit, and with commit signing on', async () => {
+    const dir = await repo();
+    // A snapshot must never ask for a signature (a passphrase prompt on every turn).
+    await gitText(dir, ['config', 'commit.gpgSign', 'true']);
+    await gitText(dir, ['config', 'gpg.program', '/bin/false']);
+    const cp = new Checkpoints(dir, 'chat3');
+    await cp.start('u_t');
+    write(dir, 'first.txt', 'x\n');
+    expect(await cp.end()).toEqual({ files: 1, added: 1, removed: 0, checkpoint: 'u_t' });
+  });
+
+  test('outside a repository: nothing, and no error', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wandr-nogit-'));
+    made.push(dir);
+    const cp = new Checkpoints(dir, 'chat4');
+    await cp.start('u_t');
+    write(dir, 'f.txt', 'x');
+    expect(await cp.end()).toBeUndefined();
+  });
+
+  test('a snapshot over its budget is given up', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    // A clean filter that hangs stands in for a repository too big to read in time.
+    write(dir, '.gitattributes', '*.slow filter=slow\n');
+    await gitText(dir, ['config', 'filter.slow.clean', 'sleep 5; cat']);
+    write(dir, 'x.slow', 'data\n');
+    const started = Date.now();
+    await failure(snapshot(await repoOf(dir), 300));
+    expect(Date.now() - started).toBeLessThan(2500);
+  });
+
+  test('ids that are not safe in a ref name are refused', async () => {
+    const dir = await repo();
+    const cp = new Checkpoints(dir, '../x');
+    await cp.start('u_t');
+    expect(await cp.end()).toBeUndefined();
+    expect(await gitText(dir, ['for-each-ref', 'refs/wandr'])).toBe('');
   });
 });
 

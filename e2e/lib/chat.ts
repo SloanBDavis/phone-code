@@ -27,11 +27,19 @@ export class Chat {
     readonly folder: string,
   ) {}
 
-  /** A new chat with `agent`, subscribed, in a folder of its own (or in `folder`). */
-  static async open(daemon: Daemon, agent: string, folder?: string): Promise<Chat> {
+  /**
+   * A new chat with `agent`, subscribed, in a folder of its own (or in `folder`);
+   * `params` are more of session.create's (e.g. a permissionMode).
+   */
+  static async open(
+    daemon: Daemon,
+    agent: string,
+    folder?: string,
+    params: Record<string, unknown> = {},
+  ): Promise<Chat> {
     const ws = await WsClient.connect(daemon, await daemon.pairToken());
     const name = daemon.folder(folder ?? `chat-${agent}-${++folders}`);
-    return new Chat(ws, await newChat(ws, agent, name), name).subscribe();
+    return new Chat(ws, await newChat(ws, agent, name, params), name).subscribe();
   }
 
   /** The same chat on a new connection, as after a restart of the daemon. */
