@@ -16,6 +16,7 @@ import {
   type SessionInfo,
   type SessionStatus,
   type SlashCommand,
+  type TurnItem,
 } from '@wandr/protocol';
 import {
   agentDisplayName,
@@ -133,6 +134,8 @@ export class ChatSession implements LiveSession {
   private alerted = false;
   /** Snapshots of the chat's repository around each turn: what the turn changed (git/checkpoints.ts). */
   private readonly checkpoints: Checkpoints;
+  /** Waiting for the next turn to end (nextAnswer). */
+  private readonly turnWaiters = new Set<(turn: TurnItem) => void>();
 
   private constructor(
     private readonly deps: ChatDeps,
@@ -441,6 +444,7 @@ export class ChatSession implements LiveSession {
       this.info.context = { tokens: item.contextTokens, window: item.contextWindow };
       this.deps.host.changed('structure');
     }
+    if (item.kind === 'turn') for (const w of this.turnWaiters) w(item);
     // What the turn changed in the repository; the turn is sent again with it (amend).
     if (item.kind === 'turn' && item.changes === undefined) void this.recordChanges(item.id);
     if (item.kind === 'turn' && this.fork !== undefined && 'from' in this.fork) {
@@ -449,6 +453,34 @@ export class ChatSession implements LiveSession {
       this.deps.host.changed('structure');
     }
     this.scanImages(item);
+  }
+
+  /**
+   * Sends `text` and resolves with the agent's answer once the turn ends (its
+   * last message of the turn). Fails if the turn does not complete in time.
+   */
+  async ask(text: string, timeoutMs: number): Promise<string> {
+    const ended = new Promise<TurnItem>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.turnWaiters.delete(done);
+        reject(new UserError('The agent took too long to answer.'));
+      }, timeoutMs);
+      const done = (turn: TurnItem): void => {
+        clearTimeout(timer);
+        this.turnWaiters.delete(done);
+        resolve(turn);
+      };
+      this.turnWaiters.add(done);
+    });
+    const asked = await this.send(text, undefined);
+    const turn = await ended;
+    if (turn.outcome !== 'completed') throw new UserError(turn.error ?? 'The agent did not answer.');
+    const at = this.index.get(asked) ?? 0;
+    const answer = this.items
+      .slice(at + 1)
+      .findLast((i) => i.kind === 'text' && i.parentId === undefined && i.text.trim() !== '');
+    if (answer?.kind !== 'text') throw new UserError('The agent did not answer.');
+    return answer.text.trim();
   }
 
   /** A turn's changes, once its end snapshot is taken: the turn item again, with them. */

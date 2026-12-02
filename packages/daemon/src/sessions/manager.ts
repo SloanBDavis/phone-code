@@ -236,6 +236,44 @@ export class SessionManager implements SessionHost {
     return session.info;
   }
 
+  /**
+   * Asks `parentId`'s agent one thing in a side chat nobody sees: never listed,
+   * never notifying, removed once it has answered. Its answer (the agent's last
+   * message). Used to draft commit messages and pull requests.
+   */
+  async askAside(parentId: string, prompt: string, timeoutMs = 3 * 60_000): Promise<string> {
+    const parent = this.sessions.get(parentId);
+    if (!(parent instanceof ChatSession)) throw new UserError('That chat is not here any more.');
+    const agent: AgentId = parent.info.agent ?? DEFAULT_AGENT;
+    const adapter = this.adapters[agent];
+    if (adapter === undefined || adapter.external === true)
+      throw new UserError(`${parent.info.agentName ?? agent} cannot be asked from here.`);
+    const modes = parent.info.permissionModes ?? DEFAULT_MODES;
+    const quiet: SessionHost = { changed: () => undefined, attention: () => undefined };
+    const fork = await parent.forkStart(adapter.canFork === true);
+    const aside = ChatSession.create(
+      randomId(9),
+      agent,
+      parent.info.cwd,
+      {
+        kind: 'agent',
+        title: 'Draft',
+        ...(parent.info.model === undefined ? {} : { model: parent.info.model }),
+        ...(parent.info.effort === undefined ? {} : { effort: parent.info.effort }),
+        // It writes text: nothing in the folder may change.
+        ...(modes.includes('plan') ? { permissionMode: 'plan' as const } : {}),
+      },
+      { ...this.chatDeps(), host: quiet },
+      { parentId, fork },
+    );
+    try {
+      return await aside.ask(prompt, timeoutMs);
+    } finally {
+      await aside.dispose().catch(() => undefined);
+      await aside.removeFiles().catch(() => undefined);
+    }
+  }
+
   /** Side chats of a session. */
   private sideChats(id: string): AnySession[] {
     return [...this.sessions.values()].filter((s) => s.info.parentId === id);

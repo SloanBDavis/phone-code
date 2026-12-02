@@ -3,7 +3,7 @@
  * tolerating clock skew) and site the Vite 6 migration, both not committed
  * yet; other folders are not repositories.
  */
-import type { GitDiff, GitDiffFile, GitDiffScope, GitStatus } from '@wandr/protocol';
+import type { GitDiff, GitDiffFile, GitDiffScope, GitPr, GitPrInfo, GitStatus } from '@wandr/protocol';
 
 const SESSION_PATCH = `@@ -12,9 +12,11 @@ export class SessionStore {
    }
@@ -76,6 +76,9 @@ interface DemoRepo {
   branch: string;
   head: string;
   ahead: number;
+  /** Has an upstream branch (it was pushed). */
+  pushed: boolean;
+  pr?: GitPr;
   /** Not committed. */
   files: GitDiffFile[];
   /** What the chat's last turn changed (its TurnChanges.checkpoint is `demo-<repo>`). */
@@ -87,6 +90,16 @@ const REPOS: Record<string, DemoRepo> = {
     branch: 'fix/session-clock-skew',
     head: '4f1c2a9e07b3',
     ahead: 1,
+    pushed: true,
+    pr: {
+      number: 418,
+      url: 'https://github.com/acme/api/pull/418',
+      title: 'Tolerate 30s of clock skew in session expiry',
+      state: 'open',
+      draft: false,
+      base: 'main',
+      checks: 'failing',
+    },
     files: [
       { path: 'src/auth/session.ts', kind: 'modified', added: 3, removed: 1, patch: SESSION_PATCH },
       { path: 'test/auth/refresh.test.ts', kind: 'modified', added: 2, removed: 1, patch: TEST_PATCH },
@@ -99,6 +112,7 @@ const REPOS: Record<string, DemoRepo> = {
     branch: 'vite-6',
     head: '9b07d51c2e44',
     ahead: 0,
+    pushed: false,
     files: [
       { path: 'package.json', kind: 'modified', added: 2, removed: 2, patch: PKG_PATCH },
       { path: 'vite.config.ts', kind: 'modified', added: 1, removed: 5, patch: VITE_PATCH },
@@ -129,9 +143,7 @@ export function demoGitStatus(cwd: string): GitStatus | null {
     root,
     branch: repo.branch,
     head: repo.head,
-    upstream: `origin/${repo.branch}`,
-    ahead: repo.ahead,
-    behind: 0,
+    ...(repo.pushed ? { upstream: `origin/${repo.branch}`, ahead: repo.ahead, behind: 0 } : {}),
     files: repo.files.map((f) => ({
       path: f.path,
       kind: f.kind === 'added' ? 'untracked' : f.kind,
@@ -152,4 +164,56 @@ export function demoGitDiff(cwd: string, scope: GitDiffScope, path?: string): Gi
     .filter((f) => scope.kind === 'worktree' || repo.turn.includes(f.path))
     .filter((f) => path === undefined || f.path === path);
   return total(files);
+}
+
+/** What the demo does for the git requests that change something, and the drafts. */
+export function demoGitAct(
+  cwd: string,
+  req:
+    | { t: 'git.commit'; message: string; paths?: string[] }
+    | { t: 'git.push' }
+    | { t: 'git.draft'; kind: 'commit' | 'pr' }
+    | { t: 'git.pr' }
+    | { t: 'git.createPr'; title: string; draft?: boolean },
+): GitStatus | GitPr | GitPrInfo | { text: string } | string {
+  const found = repoOf(cwd);
+  if (found === undefined) return 'not in a git repository';
+  const { repo } = found;
+  switch (req.t) {
+    case 'git.commit':
+      repo.files = req.paths === undefined ? [] : repo.files.filter((f) => !req.paths?.includes(f.path));
+      repo.turn = [];
+      repo.ahead += 1;
+      return demoGitStatus(cwd) ?? 'not in a git repository';
+    case 'git.push':
+      repo.pushed = true;
+      repo.ahead = 0;
+      return demoGitStatus(cwd) ?? 'not in a git repository';
+    case 'git.draft':
+      return {
+        text:
+          req.kind === 'commit'
+            ? repo.branch === 'vite-6'
+              ? 'Move the site to Vite 6\n\nSass uses the modern compiler, so tokens come in with @use instead of\nan injected @import.'
+              : 'Tolerate 30s of clock skew in session expiry\n\nTokens minted on another host can be slightly ahead of this one.'
+            : `${repo.branch === 'vite-6' ? 'Move the site to Vite 6' : 'Tolerate clock skew in session expiry'}\n\n## What\n\n- Upgrades the build and its config.\n\n## Testing\n\n- \`npm run build\` and the preview.`,
+      };
+    case 'git.pr':
+      return repo.pr === undefined ? {} : { pr: repo.pr };
+    case 'git.createPr':
+      repo.pushed = true;
+      repo.ahead = 0;
+      repo.pr = {
+        number: 52,
+        url: 'https://github.com/acme/site/pull/52',
+        title: req.title,
+        state: 'open',
+        draft: req.draft === true,
+        base: 'main',
+        checks: 'pending',
+      };
+      return repo.pr;
+    default:
+      return 'unknown request';
+  }
 }

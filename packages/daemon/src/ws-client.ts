@@ -9,8 +9,10 @@ import {
 import type { DeviceRecord, DeviceStore } from './auth/devices.ts';
 import { connectCursor, cursorStatus, disconnectCursor } from './cursor/hooks.ts';
 import { listDirectory } from './fs-list.ts';
+import { commit, createPr, currentPr, GhUnavailable, push as pushBranch } from './git/actions.ts';
 import { diffWorktree } from './git/diff.ts';
-import { findRepo } from './git/repo.ts';
+import { cleanDraft, commitPrompt, defaultBase, prPrompt } from './git/drafts.ts';
+import { findRepo, type Repo } from './git/repo.ts';
 import { readStatus } from './git/status.ts';
 import type { HostInfoProvider } from './host-info.ts';
 import { log } from './log.ts';
@@ -254,6 +256,13 @@ export class Connection implements Subscriber {
       );
   }
 
+  /** The repository a session's folder is in; fails when it is in none. */
+  private async repoOf(sessionId: string): Promise<Repo> {
+    const repo = await findRepo(this.sessionCwd(sessionId));
+    if (repo === undefined) throw new RpcError('not in a git repository');
+    return repo;
+  }
+
   /** A session's folder, for the git requests. */
   private sessionCwd(sessionId: string): string {
     const s = this.ctx.manager.get(sessionId);
@@ -305,6 +314,45 @@ export class Connection implements Subscriber {
           return repo === undefined ? null : readStatus(repo);
         });
         return;
+      case 'git.commit':
+        this.rpc(msg.id, async () => {
+          const repo = await this.repoOf(msg.sessionId);
+          await commit(repo, msg.message, msg.paths);
+          return readStatus(repo);
+        });
+        return;
+      case 'git.push':
+        this.rpc(msg.id, async () => {
+          const repo = await this.repoOf(msg.sessionId);
+          await pushBranch(repo);
+          return readStatus(repo);
+        });
+        return;
+      case 'git.draft':
+        this.rpc(msg.id, async () => {
+          const repo = await this.repoOf(msg.sessionId);
+          const prompt =
+            msg.kind === 'commit' ? await commitPrompt(repo) : await prPrompt(repo, await defaultBase(repo));
+          return { text: cleanDraft(await manager.askAside(msg.sessionId, prompt)) };
+        });
+        return;
+      case 'git.pr':
+        this.rpc(msg.id, async () => {
+          const repo = await this.repoOf(msg.sessionId);
+          try {
+            const pr = await currentPr(repo);
+            return pr === undefined ? {} : { pr };
+          } catch (err) {
+            if (err instanceof GhUnavailable) return { unavailable: err.message };
+            throw err;
+          }
+        });
+        return;
+      case 'git.createPr':
+        this.rpc(msg.id, async () =>
+          createPr(await this.repoOf(msg.sessionId), msg.title, msg.body, msg.draft === true),
+        );
+        return;
       case 'git.diff':
         this.rpc(msg.id, async () => {
           if (msg.scope.kind === 'turn') {
@@ -312,9 +360,7 @@ export class Connection implements Subscriber {
             if (!(s instanceof ChatSession)) throw new RpcError('no such chat');
             return s.turnDiff(msg.scope.checkpoint, msg.path);
           }
-          const repo = await findRepo(this.sessionCwd(msg.sessionId));
-          if (repo === undefined) throw new RpcError('not in a git repository');
-          return diffWorktree(repo, msg.path);
+          return diffWorktree(await this.repoOf(msg.sessionId), msg.path);
         });
         return;
       case 'cursor.connect':

@@ -1,4 +1,4 @@
-import { demoGitDiff, demoGitStatus } from './git';
+import { demoGitAct, demoGitDiff, demoGitStatus } from './git';
 import {
   DEFAULT_AGENT,
   PROTOCOL_VERSION,
@@ -809,6 +809,18 @@ export class DemoTransport implements Transport {
         const sim = this.sims.get(msg.sessionId);
         if (!sim) this.fail(msg.id, 'session not found');
         else this.ok(msg.id, demoGitStatus(sim.info.cwd));
+        return;
+      }
+      case 'git.commit':
+      case 'git.push':
+      case 'git.draft':
+      case 'git.pr':
+      case 'git.createPr': {
+        const sim = this.sims.get(msg.sessionId);
+        const r = sim ? demoGitAct(sim.info.cwd, msg) : 'session not found';
+        if (typeof r === 'string') this.fail(msg.id, r);
+        else if (msg.t === 'git.draft') setTimeout(() => this.ok(msg.id, r), 1200);
+        else this.ok(msg.id, r);
         return;
       }
       case 'git.diff': {
