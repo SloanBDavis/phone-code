@@ -40,7 +40,8 @@ fi
 
 # One binary per architecture being built, combined with lipo.
 STAMP="$CACHE/stamp-$(echo "$ARCHS" | tr ' ' '-')"
-SOURCES="$REPO/packages/daemon/src $REPO/packages/protocol/src $REPO/packages/daemon/scripts/build.ts"
+# package.json: the version the binary reports (a beta release stamps its own).
+SOURCES="$REPO/packages/daemon/src $REPO/packages/protocol/src $REPO/packages/daemon/scripts/build.ts $REPO/packages/daemon/package.json"
 [ -d "$REPO/packages/web/dist" ] && SOURCES="$SOURCES $REPO/packages/web/dist"
 # shellcheck disable=SC2086
 if [ -f "$STAMP" ] && [ -f "$CACHE/wandr" ] && [ -z "$(find $SOURCES -newer "$STAMP" -type f -print -quit)" ]; then
