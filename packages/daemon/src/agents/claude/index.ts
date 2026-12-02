@@ -34,7 +34,7 @@ import type {
   SlashCommand,
   TurnItem,
 } from '@wandr/protocol';
-import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions } from '../types.ts';
+import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions, ProcessRoot } from '../types.ts';
 import { ClaudeMapper } from './map.ts';
 import { describeTool } from './tools.ts';
 import { findSessionFile, listClaudeResumable, loadClaudeTranscript } from './history.ts';
@@ -396,7 +396,7 @@ class ClaudeSession implements AgentSession {
     this.status.emit();
   }
 
-  pids(): number[] {
+  pids(): ProcessRoot[] {
     return pidsOf(this.proc);
   }
 

@@ -47,6 +47,7 @@ import type {
   AgentEvents,
   AgentSession,
   AgentStartOptions,
+  ProcessRoot,
 } from '../types.ts';
 import { fileChangeDetail, mapThreadItem, unwrapShell } from './map.ts';
 import { codexHome, listCodexResumable } from './history.ts';
@@ -481,7 +482,7 @@ class CodexSession implements AgentSession {
     this.status.emit();
   }
 
-  pids(): number[] {
+  pids(): ProcessRoot[] {
     return pidsOf(this.proc);
   }
 

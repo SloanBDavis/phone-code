@@ -1910,7 +1910,8 @@
   align-self: flex-start;
   gap: 6px;
   max-width: 100%;
-  padding: 4px 4px 4px 11px;
+  /* Chips alone, with no label before them: the same room on every side. */
+  padding: 4px;
   border-radius: 20px;
   overflow-x: auto;
   color: var(--label-2);

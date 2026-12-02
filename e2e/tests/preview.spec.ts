@@ -459,10 +459,14 @@ test('a terminal offers its dev server, and the preview shows the app', async ({
   await expect(phone.testId('preview-layer')).toBeHidden();
 });
 
-test('a chat offers the dev server its agent started', async ({ phone, daemon }) => {
+test('a chat offers the dev server its agent started, and not the agent’s own ports', async ({
+  phone,
+  daemon,
+}) => {
   const port = await freePort();
+  const own = await freePort();
   fixture(daemon, 'preview-chat', port);
-  const sessionId = await startChat(phone, 'claude', `serve the app on ${port}`, {
+  const sessionId = await startChat(phone, 'claude', `serve the app on ${port}, listen myself on ${own}`, {
     folder: 'preview-chat',
   });
   await waitTurn(phone, 1);
@@ -470,6 +474,9 @@ test('a chat offers the dev server its agent started', async ({ phone, daemon })
   const ws = await WsClient.connect(daemon, token);
   const server = await waitListed(ws, sessionId, port);
   expect(server['sessionId']).toBe(sessionId);
+  // The agent's own listener is up (it answers), yet only the server it started is offered.
+  expect(await (await fetch(`http://127.0.0.1:${own}/`)).text()).toBe('agent');
+  expect(list(await call(ws, { t: 'preview.list', sessionId })).map((s) => s['port'])).toEqual([port]);
   ws.close();
   await openFromChip(phone, port);
   const app = phone.page.frameLocator('[data-testid="preview-frame"]');

@@ -9,6 +9,7 @@ import { EventLog } from './event-log.ts';
 import { Fanout } from './fanout.ts';
 import { ScreenWorker, type ScreenHandle } from './screen.ts';
 import type { LiveSession, PersistedSession, SessionHost, Subscriber } from './types.ts';
+import type { ProcessRoot } from '../agents/types.ts';
 
 /** Flush immediately once this much output is pending, else once per event-loop tick. */
 const FLUSH_CHARS = 256 * 1024;
@@ -279,9 +280,9 @@ export class TerminalSession implements LiveSession {
     return this.fanout.size > 0;
   }
 
-  pids(): number[] {
+  pids(): ProcessRoot[] {
     const pid = this.proc?.pid;
-    return pid === undefined || this.exited ? [] : [pid];
+    return pid === undefined || this.exited ? [] : [{ pid }];
   }
 
   // -------------------------------------------------------------- input
