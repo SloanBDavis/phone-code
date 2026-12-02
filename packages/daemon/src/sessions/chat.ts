@@ -27,6 +27,7 @@ import {
   type AgentSession,
   type McpServer,
 } from '../agents/types.ts';
+import { inRepo } from '../fs-list.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
 import type { PrEvent } from '../git/pr-watch.ts';
 import { imagePathsIn } from '../images/markdown.ts';
@@ -207,6 +208,7 @@ export class ChatSession implements LiveSession {
     if (params.resumeId !== undefined) s.autoTitle = false;
     s.loaded = Promise.resolve();
     void s.ensureAgent();
+    void s.checkRepo();
     return s;
   }
 
@@ -235,6 +237,7 @@ export class ChatSession implements LiveSession {
     for (const [id, paths] of Object.entries(rec.queuedFiles ?? {})) s.queuedFiles.set(id, paths);
     // Nothing runs after a restart: what was queued waits for the user.
     s.held = true;
+    void s.checkRepo();
     return s;
   }
 
@@ -454,6 +457,8 @@ export class ChatSession implements LiveSession {
       this.deps.host.changed('structure');
     }
     if (item.kind === 'turn') for (const w of this.turnWaiters) w();
+    // The agent may have run `git init` (or removed the repository) in the turn.
+    if (item.kind === 'turn') void this.checkRepo();
     // What the turn changed in the repository; the turn is sent again with it (amend).
     if (item.kind === 'turn' && item.changes === undefined) void this.recordChanges(item.id);
     if (item.kind === 'turn' && this.fork !== undefined && 'from' in this.fork) {
@@ -495,6 +500,17 @@ export class ChatSession implements LiveSession {
       throw new UserError('The agent asked for something it may not do here.');
     if (result.state !== 'done' || result.answer === '') throw new UserError('The agent did not answer.');
     return result.answer;
+  }
+
+  /**
+   * Whether the chat's folder is in a git repository (SessionInfo.repo): a walk up
+   * the folders for `.git`, no git run, so it is cheap enough for every turn's end.
+   */
+  private async checkRepo(): Promise<void> {
+    const repo = await inRepo(this.info.cwd);
+    if (this.disposed || this.info.repo === repo) return;
+    this.info.repo = repo;
+    this.deps.host.changed('structure');
   }
 
   /** A turn's changes, once its end snapshot is taken: the turn item again, with them. */
@@ -541,14 +557,21 @@ export class ChatSession implements LiveSession {
    * gets as soon as it can take one.
    */
   prEvent(event: PrEvent): void {
-    this.notice('info', event.text);
+    // News that asks for something (failed checks, changes requested, comments, conflicts) is a
+    // warning: it stays in view, also when it comes in the middle of a turn.
+    const level = event.agent === undefined ? 'info' : 'warn';
     if (this.info.prWatch !== 'agent' || event.agent === undefined) {
+      this.notice(level, event.text);
       this.deps.host.attention(this.info, 'pr');
       return;
     }
-    // Queued, but a queue the user held (after a stop or a restart) stays held: they are told instead.
+    // One notice that says where the news went; the message itself is marked as wandr's, so
+    // the app does not show it as the user's. Queued, but a queue the user held (after a stop
+    // or a restart) stays held: they are told instead.
+    const what = event.text.replace(/\.$/, '');
+    this.notice(level, `${what} · ${this.held ? 'queued for the agent' : 'sent to the agent'}`);
     if (this.held) this.deps.host.attention(this.info, 'pr');
-    void this.enqueue(event.agent, undefined, undefined, false);
+    void this.enqueue(event.agent, undefined, undefined, false, 'wandr');
   }
 
   /** What a turn changed, file by file (`TurnChanges.checkpoint`). */
@@ -775,10 +798,11 @@ export class ChatSession implements LiveSession {
     attachments: Attachment[] | undefined,
     key: string | undefined,
     release: boolean,
+    from?: 'wandr',
   ): Promise<string> {
     const sent = key === undefined ? undefined : this.sentKeys.get(key);
     if (sent !== undefined) return sent;
-    const message: QueuedMessage = { id: `u_${randomId()}`, text };
+    const message: QueuedMessage = { id: `u_${randomId()}`, text, ...(from === undefined ? {} : { from }) };
     if (key !== undefined) {
       this.sentKeys.set(key, message.id);
       for (const old of this.sentKeys.keys()) {
@@ -866,6 +890,7 @@ export class ChatSession implements LiveSession {
           ts: Date.now(),
           kind: 'user',
           text: next.text,
+          ...(next.from === undefined ? {} : { from: next.from }),
           ...(next.images === undefined ? {} : { images: next.images }),
           // Transcripts carry no inline bytes: only what the other files were.
           ...(next.files === undefined ? {} : { attachments: next.files }),

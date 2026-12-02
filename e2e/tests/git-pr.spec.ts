@@ -82,6 +82,12 @@ test('opening one from the chat, then the watcher: a failing check, a comment, a
   await expect
     .poll(() => chat.of('user').map((u) => String(u['text'])))
     .toContainEqual(expect.stringContaining('There are new comments on pull request #7'));
+  // Marked as wandr's (the app shows it as a note, not as the user's message), and told once.
+  const fromWandr = chat.of('user').find((u) => String(u['text']).includes('There are new comments'));
+  expect(fromWandr?.['from']).toBe('wandr');
+  expect(chat.of('notice').map((n) => n['text'])).toContain(
+    'New comments on pull request #7 · sent to the agent',
+  );
   await chat.turns(1);
 
   // After a Stop the queue is the user's: what comes from the pull request waits in it.
@@ -96,6 +102,10 @@ test('opening one from the chat, then the watcher: a failing check, a comment, a
   await expect
     .poll(queuedTexts)
     .toEqual([expect.stringContaining('There are new comments on pull request #7')]);
+  expect(list(chat.info()['queued'] ?? [])[0]?.['from']).toBe('wandr');
+  expect(chat.of('notice').map((n) => n['text'])).toContain(
+    'New comments on pull request #7 · queued for the agent',
+  );
   expect(chat.of('turn')).toHaveLength(2);
 
   // The agent's own comments (it comments as the signed-in user) are no news to it; a conflict is.

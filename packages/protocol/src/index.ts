@@ -202,6 +202,12 @@ export interface SessionInfo {
   parentId?: string;
   /** The chat's own git worktree (CreateSessionParams.worktree); its folder is in it. */
   worktree?: SessionWorktree;
+  /**
+   * The chat's folder is in a git repository (so it has changes to show), as of
+   * when the session was created or restored or its last turn ended. Absent from
+   * older daemons.
+   */
+  repo?: boolean;
   /** The linked computer the session runs on (HostInfo.machines); absent: this one. */
   machine?: { id: string; name: string };
   /**
@@ -231,6 +237,8 @@ export interface QueuedMessage {
   images?: ImageRef[];
   /** Other files sent with it. */
   files?: Array<Pick<Attachment, 'mediaType' | 'name'>>;
+  /** Written by wandr for the agent, not typed by the user (e.g. a pull request's failed checks). */
+  from?: 'wandr';
 }
 
 /** Cursor's desktop app on the computer (see `HostInfo.cursor`). */
@@ -366,6 +374,11 @@ export interface UserItem extends ItemBase {
   attachments?: Array<Pick<Attachment, 'mediaType' | 'name'> & { data?: string }>;
   /** Images the user sent with this message. */
   images?: ImageRef[];
+  /**
+   * Written by wandr for the agent, not typed by the user (QueuedMessage.from):
+   * clients show it as a note, not as the user's message.
+   */
+  from?: 'wandr';
 }
 
 export interface TextItem extends ItemBase {
