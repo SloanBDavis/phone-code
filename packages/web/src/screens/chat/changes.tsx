@@ -11,11 +11,14 @@ import { toast } from '../../ui/overlay';
 
 export const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-/** Lines added and removed. */
-export function Counts({ added, removed }: { added: number; removed: number }): JSX.Element {
+/** Lines added and removed; a count of zero is left out ("+4", not "+4 −0"). */
+export function Counts({ added, removed }: { added: number; removed: number }): JSX.Element | null {
+  if (added === 0 && removed === 0) return null;
   return (
     <span class="git-counts">
-      <span class="git-add">+{added}</span> <span class="git-del">−{removed}</span>
+      {added > 0 && <span class="git-add">+{added}</span>}
+      {added > 0 && removed > 0 && ' '}
+      {removed > 0 && <span class="git-del">−{removed}</span>}
     </span>
   );
 }
@@ -28,7 +31,7 @@ export function openChanges(sessionId: string, turn?: TurnChanges): void {
   );
 }
 
-/** Under a turn that changed files: how many and how much; opens them. */
+/** In the footer of a turn that changed files: how many and how much; opens them. */
 export function TurnChangesChip({
   sessionId,
   changes,
@@ -41,15 +44,15 @@ export function TurnChangesChip({
       type="button"
       class="turn-changes"
       data-testid="turn-changes"
+      aria-label={`Changed ${plural(changes.files, 'file')}: show them`}
       onClick={() => {
         haptic('light');
         openChanges(sessionId, changes);
       }}
     >
-      <Icon name="diff" size={14} stroke={2.2} />
-      <span>Changed {plural(changes.files, 'file')}</span>
+      <span>{plural(changes.files, 'file')}</span>
       <Counts added={changes.added} removed={changes.removed} />
-      <Icon name="forward" size={12} stroke={2.5} class="git-chev" />
+      <Icon name="forward" size={11} stroke={2.6} class="git-chev" />
     </button>
   );
 }

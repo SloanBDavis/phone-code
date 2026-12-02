@@ -14,6 +14,27 @@ import { Markdown } from './md';
 
 const srcPics = (urls: string[]): Pic[] => urls.map((src, i) => ({ key: `${i}:${src.slice(-24)}`, src }));
 
+/**
+ * A message wandr wrote for the agent (UserItem.from), e.g. a pull request's failed
+ * checks: not the user's bubble, a quiet line that opens to the full text.
+ */
+function WandrNote({ text }: { text: string }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  return (
+    <div class={`wandr-note ${open ? 'open' : ''}`} data-testid="chat-item-wandr">
+      <button type="button" class="wandr-note-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span class="wandr-note-text">Sent to the agent: {text}</span>
+        <Icon name={open ? 'up' : 'down'} size={12} stroke={2.5} class="wandr-note-chev" />
+      </button>
+      {open && (
+        <div class="wandr-note-body">
+          <Markdown text={text} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function UserBubble({
   item,
   sessionId,
@@ -23,6 +44,7 @@ export function UserBubble({
 }): JSX.Element | null {
   const u = item.value;
   if (u.kind !== 'user') return null;
+  if (u.from === 'wandr') return <WandrNote text={u.text} />;
   // Newer daemons send refs; older ones inline the bytes (or drop them: say how many).
   const pics = u.images?.length
     ? picsOf(sessionId, u.images)
@@ -164,7 +186,7 @@ export function TurnFooter({
       ? Math.min(100, Math.round((t.contextTokens / t.contextWindow) * 100))
       : 0;
   if (full > 0) parts.push(`context ${full}%`);
-  const footer = (
+  return (
     <div class={`turn turn-${t.outcome}`} data-testid="chat-item-turn" data-outcome={t.outcome}>
       <span class="turn-line" />
       <span class="turn-text">
@@ -174,15 +196,15 @@ export function TurnFooter({
             ? (t.error ?? 'Turn failed')
             : 'Done'}
         {parts.length > 0 && <span class="turn-meta"> · {parts.join(' · ')}</span>}
+        {/* What the turn changed: part of the line, and it opens them. */}
+        {t.changes && (
+          <>
+            <span class="turn-meta"> · </span>
+            <TurnChangesChip sessionId={sessionId} changes={t.changes} />
+          </>
+        )}
       </span>
       <span class="turn-line" />
     </div>
-  );
-  if (!t.changes) return footer;
-  return (
-    <>
-      <TurnChangesChip sessionId={sessionId} changes={t.changes} />
-      {footer}
-    </>
   );
 }

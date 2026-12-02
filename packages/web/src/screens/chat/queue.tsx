@@ -55,7 +55,10 @@ export function Queue({
                 {m.files.length}
               </span>
             )}
-            <span class="queue-text">{m.text}</span>
+            <span class="queue-text">
+              {m.from === 'wandr' && <span class="queue-from">For the agent: </span>}
+              {m.text}
+            </span>
             <button
               type="button"
               class="queue-x"
