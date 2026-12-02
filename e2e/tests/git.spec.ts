@@ -222,6 +222,10 @@ test('the Changes view: write the message, commit, push, open a pull request', a
   await phone.testId('menu-changes').click();
   await expect(phone.testId('git-pr')).toHaveAttribute('data-checks', 'failing');
   await expect(phone.testId('git-pr')).toContainText('Checks failed');
+  // What happens when it needs attention: told to the user, by default; or to the agent.
+  await expect(phone.testId('pr-watch')).toHaveAttribute('data-mode', 'notify');
+  await phone.testId('pr-watch-agent').click();
+  await expect(phone.testId('pr-watch')).toHaveAttribute('data-mode', 'agent');
 });
 
 test('a chat in a worktree of its own: its own branch and checkout; deleting it keeps uncommitted work', async ({

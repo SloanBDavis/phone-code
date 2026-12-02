@@ -13,9 +13,11 @@ import type {
   GitPr,
   GitPrInfo,
   GitStatus,
+  PrWatch,
   TurnChanges,
 } from '@wandr/protocol';
 import { client } from '../../lib/client';
+import { sessions } from '../../lib/state';
 import { haptic } from '../../lib/util';
 import { GlassButton } from '../../ui/glass';
 import { Icon, Spinner } from '../../ui/icons';
@@ -235,6 +237,43 @@ function PrRow({ pr }: { pr: GitPr }): JSX.Element {
   );
 }
 
+const WATCH: Array<{ mode: PrWatch; label: string }> = [
+  { mode: 'notify', label: 'Tell me' },
+  { mode: 'agent', label: 'Tell the agent' },
+  { mode: 'off', label: 'Off' },
+];
+
+/** What happens when the pull request needs attention (SessionInfo.prWatch). */
+function WatchControl({ sessionId }: { sessionId: string }): JSX.Element {
+  const mode = sessions.value.find((x) => x.id === sessionId)?.prWatch ?? 'notify';
+  const set = async (m: PrWatch): Promise<void> => {
+    haptic('light');
+    try {
+      await client.rpc({ t: 'git.watch', sessionId, mode: m });
+    } catch (err) {
+      toast(errorText(err, 'Could not change that'), 'warn');
+    }
+  };
+  return (
+    <div class="git-watch" data-testid="pr-watch" data-mode={mode}>
+      <span class="git-watch-label">When checks fail, a review asks for changes or comments come in</span>
+      <fieldset class="segmented" aria-label="When the pull request needs attention">
+        {WATCH.map((w) => (
+          <button
+            key={w.mode}
+            type="button"
+            aria-pressed={mode === w.mode}
+            data-testid={`pr-watch-${w.mode}`}
+            onClick={() => void set(w.mode)}
+          >
+            {w.label}
+          </button>
+        ))}
+      </fieldset>
+    </div>
+  );
+}
+
 /** A title and a description (typed, or written by the agent), then Create. */
 function PrForm({ sessionId, created }: { sessionId: string; created: (pr: GitPr) => void }): JSX.Element {
   const [title, setTitle] = useState('');
@@ -393,7 +432,10 @@ function BranchActions({
         </p>
       )}
       {info === null ? null : pr !== undefined && pr.state === 'open' ? (
-        <PrRow pr={pr} />
+        <>
+          <PrRow pr={pr} />
+          <WatchControl sessionId={sessionId} />
+        </>
       ) : info.unavailable !== undefined ? (
         <p class="git-note" data-testid="pr-unavailable">
           {info.unavailable}

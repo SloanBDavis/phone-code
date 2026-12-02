@@ -342,6 +342,10 @@ export class Connection implements Subscriber {
           const repo = await this.repoOf(msg.sessionId);
           try {
             const pr = await currentPr(repo);
+            // The chat remembers it: an open one is watched from now on.
+            const chat = manager.get(msg.sessionId);
+            if (chat instanceof ChatSession && (pr !== undefined || chat.info.pr !== undefined))
+              chat.setPr(pr);
             return pr === undefined ? {} : { pr };
           } catch (err) {
             if (err instanceof GhUnavailable) return { unavailable: err.message };
@@ -350,9 +354,25 @@ export class Connection implements Subscriber {
         });
         return;
       case 'git.createPr':
-        this.rpc(msg.id, async () =>
-          createPr(await this.repoOf(msg.sessionId), msg.title, msg.body, msg.draft === true),
-        );
+        this.rpc(msg.id, async () => {
+          const pr = await createPr(
+            await this.repoOf(msg.sessionId),
+            msg.title,
+            msg.body,
+            msg.draft === true,
+          );
+          const chat = manager.get(msg.sessionId);
+          if (chat instanceof ChatSession) chat.setPr(pr);
+          return pr;
+        });
+        return;
+      case 'git.watch':
+        this.rpc(msg.id, () => {
+          const chat = manager.get(msg.sessionId);
+          if (!(chat instanceof ChatSession)) throw new RpcError('no such chat');
+          chat.setPrWatch(msg.mode);
+          return chat.info;
+        });
         return;
       case 'git.diff':
         this.rpc(msg.id, async () => {

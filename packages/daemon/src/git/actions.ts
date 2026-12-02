@@ -143,10 +143,16 @@ const PR_FIELDS =
   'number,url,title,state,isDraft,headRefName,baseRefName,statusCheckRollup,reviewDecision,mergeable';
 
 interface RawCheck {
+  /** A check run's name, or a commit status's context. */
+  name?: string;
   status?: string;
   conclusion?: string;
   state?: string;
 }
+
+const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+
+const failed = (c: RawCheck): boolean => FAILED.has((c.conclusion ?? c.state ?? '').toUpperCase());
 
 /** The checks of a PR, rolled up: what someone glancing at it needs. */
 export function rollUp(checks: readonly RawCheck[]): GitPr['checks'] {
@@ -155,11 +161,7 @@ export function rollUp(checks: readonly RawCheck[]): GitPr['checks'] {
   for (const c of checks) {
     // Check runs have status + conclusion; commit statuses have state.
     const result = (c.conclusion ?? c.state ?? '').toUpperCase();
-    if (
-      ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(result)
-    ) {
-      return 'failing';
-    }
+    if (failed(c)) return 'failing';
     if (
       (c.status !== undefined && c.status.toUpperCase() !== 'COMPLETED') ||
       ['PENDING', 'EXPECTED'].includes(result)
@@ -186,6 +188,8 @@ function asPr(v: unknown): GitPr | undefined {
     const status = str(c['status']);
     const conclusion = str(c['conclusion']);
     const commitState = str(c['state']);
+    const name = str(c['name']) ?? str(c['context']);
+    if (name !== undefined) check.name = name;
     if (status !== undefined) check.status = status;
     if (conclusion !== undefined) check.conclusion = conclusion;
     if (commitState !== undefined) check.state = commitState;
@@ -200,6 +204,9 @@ function asPr(v: unknown): GitPr | undefined {
     draft: r['isDraft'] === true,
     ...(typeof r['baseRefName'] === 'string' ? { base: r['baseRefName'] } : {}),
     checks: rollUp(checks),
+    ...(checks.some(failed)
+      ? { failing: checks.filter(failed).flatMap((c) => (c.name === undefined ? [] : [c.name])) }
+      : {}),
     ...(review === 'APPROVED'
       ? { review: 'approved' as const }
       : review === 'CHANGES_REQUESTED'
@@ -207,6 +214,18 @@ function asPr(v: unknown): GitPr | undefined {
         : {}),
     ...(r['mergeable'] === 'CONFLICTING' ? { conflicts: true } : {}),
   };
+}
+
+const count = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
+
+/** A pull request as the watcher reads it: and how much was said on it (comments and reviews). */
+export async function watchPr(repo: Repo, n: number): Promise<{ pr: GitPr; activity: number }> {
+  const raw: unknown = JSON.parse(
+    await gh(repo, ['pr', 'view', String(n), '--json', `${PR_FIELDS},comments,reviews`]),
+  );
+  const pr = asPr(raw);
+  if (pr === undefined || !isRecord(raw)) throw new UserError(`GitHub did not describe #${n}.`);
+  return { pr, activity: count(raw['comments']) + count(raw['reviews']) };
 }
 
 /** The pull request of the branch checked out, if it has one. */

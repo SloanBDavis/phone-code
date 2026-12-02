@@ -192,6 +192,13 @@ function parseObject(o: Obj): ClientMessage {
         ...(paths === undefined ? {} : { paths }),
       };
     }
+    case 'git.watch':
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        sessionId: str(o, 'sessionId', ID_MAX, 1),
+        mode: oneOf(o, 'mode', ['notify', 'agent', 'off'] as const),
+      };
     case 'git.draft':
       return {
         t,

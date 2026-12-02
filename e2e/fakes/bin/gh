@@ -1,0 +1,51 @@
+#!/usr/bin/env bun
+// Scripted stand-in for GitHub's `gh`, for the pull request features (e2e/tests/git.spec.ts).
+// Its one pull request is the file $FAKE_GH_DIR/pr.json, in `gh pr view --json`'s shape; a
+// test edits it to make checks fail or comments arrive. No file: the branch has none.
+//
+//   gh pr view [n] --json fields       prints pr.json (or "no pull requests found", exit 1)
+//   gh pr create --title t --body-file - [--draft]   writes pr.json, prints its URL
+import fs from 'node:fs';
+import path from 'node:path';
+
+const dir = process.env.FAKE_GH_DIR;
+if (!dir) {
+  console.error('fake gh: FAKE_GH_DIR is not set');
+  process.exit(2);
+}
+const file = path.join(dir, 'pr.json');
+const [cmd, sub, ...rest] = process.argv.slice(2);
+const flag = (name) => {
+  const i = rest.indexOf(name);
+  return i < 0 ? undefined : rest[i + 1];
+};
+
+if (cmd === 'pr' && sub === 'view') {
+  if (!fs.existsSync(file)) {
+    console.error('no pull requests found for branch "main"');
+    process.exit(1);
+  }
+  process.stdout.write(fs.readFileSync(file, 'utf8'));
+} else if (cmd === 'pr' && sub === 'create') {
+  const body = fs.readFileSync(0, 'utf8');
+  const pr = {
+    number: 7,
+    url: 'https://github.com/example/project/pull/7',
+    title: flag('--title') ?? '',
+    body,
+    state: 'OPEN',
+    isDraft: rest.includes('--draft'),
+    headRefName: 'main',
+    baseRefName: 'main',
+    statusCheckRollup: [{ name: 'test', status: 'IN_PROGRESS' }],
+    reviewDecision: '',
+    mergeable: 'MERGEABLE',
+    comments: [],
+    reviews: [],
+  };
+  fs.writeFileSync(file, JSON.stringify(pr));
+  console.log(pr.url);
+} else {
+  console.error(`fake gh: ${process.argv.slice(2).join(' ')} is not scripted`);
+  process.exit(2);
+}

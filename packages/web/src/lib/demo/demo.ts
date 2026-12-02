@@ -816,6 +816,18 @@ export class DemoTransport implements Transport {
         else this.ok(msg.id, demoGitStatus(sim.info.cwd));
         return;
       }
+      case 'git.watch': {
+        const sim = this.sims.get(msg.sessionId);
+        if (!sim) {
+          this.fail(msg.id, 'session not found');
+          return;
+        }
+        const { prWatch: _old, ...rest } = sim.info;
+        sim.info = msg.mode === 'notify' ? rest : { ...rest, prWatch: msg.mode };
+        this.pushSessions();
+        this.ok(msg.id, sim.info);
+        return;
+      }
       case 'git.commit':
       case 'git.push':
       case 'git.draft':

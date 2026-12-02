@@ -203,6 +203,14 @@ export interface SessionInfo {
   /** The chat's own git worktree (CreateSessionParams.worktree); its folder is in it. */
   worktree?: SessionWorktree;
   /**
+   * The pull request of the chat's branch, once one was opened or looked up
+   * from the chat (git.createPr, git.pr), as last seen. While it is open the
+   * daemon watches it (`prWatch`).
+   */
+  pr?: GitPr;
+  /** How the chat's pull request is watched; absent means `notify`. */
+  prWatch?: PrWatch;
+  /**
    * Messages sent while the agent could not take one, oldest first. Each goes
    * out as soon as the agent can take it: for most agents when the turn before
    * it completes, for some between two steps of a turn. After a turn that was
@@ -515,6 +523,8 @@ export type ClientMessage =
   | { t: 'git.draft'; id: string; sessionId: string; kind: 'commit' | 'pr' }
   /** The pull request of the branch checked out, through GitHub's `gh`. Result: GitPrInfo */
   | { t: 'git.pr'; id: string; sessionId: string }
+  /** How the chat's pull request is watched (SessionInfo.prWatch). Result: SessionInfo */
+  | { t: 'git.watch'; id: string; sessionId: string; mode: PrWatch }
   /** Opens a pull request for the branch checked out, pushing it first. Result: GitPr */
   | { t: 'git.createPr'; id: string; sessionId: string; title: string; body: string; draft?: boolean }
   /**
@@ -719,7 +729,18 @@ export interface GitPr {
   review?: 'approved' | 'changes';
   /** It cannot be merged as it is: it conflicts with its base. */
   conflicts?: boolean;
+  /** The names of the checks that failed, when `checks` is `failing`. */
+  failing?: string[];
 }
+
+/**
+ * What happens when a chat's open pull request needs attention (checks fail,
+ * changes are requested, new comments, a conflict, merged or closed):
+ * notify  a notice in the chat and a notification
+ * agent   the same, and the agent is told, as a queued message, to deal with it
+ * off     nothing; the pull request is not watched
+ */
+export type PrWatch = 'notify' | 'agent' | 'off';
 
 /** What `git.pr` answers. */
 export interface GitPrInfo {
@@ -850,6 +871,7 @@ export interface RpcResults {
   'git.draft': { text: string };
   'git.pr': GitPrInfo;
   'git.createPr': GitPr;
+  'git.watch': SessionInfo;
   'history.list': ResumableSession[];
   'session.archive': SessionInfo;
   'session.commands': SlashCommand[];

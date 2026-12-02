@@ -7,10 +7,12 @@ import {
   type ChatItem,
   type CreateSessionParams,
   type GitDiff,
+  type GitPr,
   type ImageRef,
   type NoticeItem,
   type PermissionDecision,
   type PermissionMode,
+  type PrWatch,
   type QueuedMessage,
   type ServerMessage,
   type SessionInfo,
@@ -26,6 +28,7 @@ import {
   type AgentSession,
 } from '../agents/types.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
+import type { PrEvent } from '../git/pr-watch.ts';
 import { imagePathsIn } from '../images/markdown.ts';
 import { sniffImage } from '../images/sniff.ts';
 import type { ImageStore } from '../images/store.ts';
@@ -500,6 +503,30 @@ export class ChatSession implements LiveSession {
     this.seq += 1;
     this.emit({ t: 'chat.item', sessionId: this.info.id, seq: this.seq, item });
     this.file.touch(item);
+  }
+
+  /** The pull request of the chat's branch, as last seen (git.pr, git.createPr, the watcher). */
+  setPr(pr: GitPr | undefined): void {
+    if (pr === undefined) delete this.info.pr;
+    else this.info.pr = pr;
+    this.deps.host.changed('structure');
+  }
+
+  setPrWatch(mode: PrWatch): void {
+    if (mode === 'notify') delete this.info.prWatch;
+    else this.info.prWatch = mode;
+    this.deps.host.changed('structure');
+  }
+
+  /**
+   * Something happened on the chat's pull request: a notice, and a
+   * notification; or, when the chat hands these to its agent, a message it
+   * gets as soon as it can take one.
+   */
+  prEvent(event: PrEvent): void {
+    this.notice('info', event.text);
+    if (this.info.prWatch === 'agent' && event.agent !== undefined) void this.send(event.agent, undefined);
+    else this.deps.host.attention(this.info, 'pr');
   }
 
   /** What a turn changed, file by file (`TurnChanges.checkpoint`). */

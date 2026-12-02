@@ -2714,3 +2714,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.git-watch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.git-watch-label {
+  font: 400 12.5px/1.3 var(--font);
+  color: var(--label-3);
+}

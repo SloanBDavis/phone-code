@@ -342,3 +342,11 @@ answers late), and `serve` leaves its pid in `<file>.serve-pid` (a serve that
 dies). Put it on PATH as `tailscale`, or point `WANDR_TAILSCALE_APP` at it
 to play the macOS app's bundled CLI. Shapes follow Tailscale's documentation;
 the real CLI was not available to check them.
+
+## bin/gh
+
+A stand-in for GitHub's `gh`, for pull requests (`tests/git.spec.ts`): put `e2e/fakes/bin`
+first on the daemon's `PATH` and set `FAKE_GH_DIR`. Its one pull request is
+`$FAKE_GH_DIR/pr.json`, in the shape of `gh pr view --json`; a test edits it to make checks
+fail, comments arrive or the pull request merge. `gh pr create` writes it (#7, a check
+running); with no file, `gh pr view` says the branch has none.

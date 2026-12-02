@@ -1,3 +1,4 @@
+import type { AttentionReason } from './sessions/types.ts';
 import type { PushPayload, SessionInfo } from '@wandr/protocol';
 import type * as WebPush from 'web-push';
 import type { DeviceStore, PushSubscriptionRecord } from './auth/devices.ts';
@@ -59,7 +60,17 @@ export class PushService {
     return this.keys.publicKey;
   }
 
-  notify(session: SessionInfo, reason: 'waiting' | 'turn'): void {
+  notify(session: SessionInfo, reason: AttentionReason): void {
+    if (reason === 'pr') {
+      // The notice just added is the chat's preview: what happened on the pull request.
+      void this.sendAll({
+        title: `${session.title}: pull request`,
+        body: session.preview ?? 'Something happened on the pull request',
+        sessionId: session.id,
+        tag: session.id,
+      });
+      return;
+    }
     // A turn that ended into a wait for the reader: "needs you" already says it.
     if (reason === 'turn' && session.status === 'waiting') return;
     // A chat followed from Cursor that nobody opened here: only its waits for a reply.
