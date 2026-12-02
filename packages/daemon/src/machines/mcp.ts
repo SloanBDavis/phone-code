@@ -9,7 +9,7 @@
  * wait       how a delegated task is doing, and its answer once done
  */
 import { createInterface } from 'node:readline';
-import { ControlClient, waitSeconds } from '../control-client.ts';
+import { ControlClient } from '../control-client.ts';
 import { isRecord, parseJson } from '../util/guards.ts';
 
 /** The MCP versions this server speaks, newest first. */
@@ -108,7 +108,7 @@ async function callTool(home: string, chat: string, name: string, args: Json): P
     }
     if (name === 'wait') {
       const id = typeof args['chat'] === 'string' ? args['chat'] : '';
-      const r = await client.waitDelegated(id, waitSeconds(args['seconds']));
+      const r = await client.waitDelegated(id, args['seconds']);
       if (r.state === 'done') return text(`done\n\n${r.answer ?? ''}`.trim());
       if (r.state === 'failed') return text(`failed: ${r.error ?? 'it did not finish'}`, true);
       if (r.state === 'needs-you')

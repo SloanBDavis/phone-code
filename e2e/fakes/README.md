@@ -43,6 +43,9 @@ Started for a chat, each fake first runs `boot.mjs`:
 - `FAKE_PIDS=<folder>`: the fake leaves a file named after its pid there,
   holding the folder it runs in, so a test can tell whether a chat's agent
   process still runs (`Daemon.agentsIn` in `e2e/lib/daemon.ts`).
+- `FAKE_ARGV=<folder>`: the fake leaves `<pid>.json` there, the folder it runs
+  in and its arguments, so a test can see how an agent was started
+  (`Daemon.agentArgs`).
 
 ## fake-claude.mjs
 
@@ -347,7 +350,7 @@ the real CLI was not available to check them.
 
 ## bin/gh
 
-A stand-in for GitHub's `gh`, for pull requests (`tests/git.spec.ts`): put `e2e/fakes/bin`
+A stand-in for GitHub's `gh`, for pull requests (`tests/git-pr.spec.ts`): put `e2e/fakes/bin`
 first on the daemon's `PATH` and set `FAKE_GH_DIR`. Its one pull request is
 `$FAKE_GH_DIR/pr.json`, in the shape of `gh pr view --json`; a test edits it to make checks
 fail, comments arrive or the pull request merge. `gh pr create` writes it (#7, a check

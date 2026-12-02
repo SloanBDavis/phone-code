@@ -14,21 +14,24 @@
  * store again, kept there by the refs for KEEP_TURNS turns.
  *
  * A message the agent takes in the middle of a turn becomes the next turn: it
- * follows the one that runs, and starts from that one's end snapshot.
+ * follows the one that runs, and starts from that one's end snapshot. So does a
+ * turn that starts while the last one's end snapshot is still being taken: it
+ * does not wait for it.
  */
 import { copyFile, lstat, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GitDiff, TurnChanges } from '@wandr/protocol';
 import { log } from '../log.ts';
+import { Serial } from '../util/serial.ts';
 import { diffRevs } from './diff.ts';
 import { findRepo, type Repo } from './repo.ts';
 import { git, GitError, gitText, splitZ } from './run.ts';
 import { parseNumstat } from './status.ts';
 
 const PREFIX = 'refs/wandr/checkpoints';
-/** How long the snapshot at the start of a turn may hold up the message. */
-const START_BUDGET_MS = 4000;
+/** How long the snapshot at the start of a turn may hold up the message, all steps together. */
+const START_BUDGET_MS = 2000;
 const END_BUDGET_MS = 15_000;
 /** A turn that starts this soon after the last one ended starts from its end snapshot. */
 const REUSE_END_MS = 2000;
@@ -80,7 +83,12 @@ async function bigUntracked(repo: Repo, timeoutMs: number): Promise<string[]> {
 /** A commit of the working tree as it is now (ignored files and big untracked ones left out). */
 export async function snapshot(repo: Repo, budgetMs: number): Promise<string> {
   const deadline = Date.now() + budgetMs;
-  const left = (): number => Math.max(500, deadline - Date.now());
+  // What the next step may take: the budget is for the whole snapshot, not for each step.
+  const left = (): number => {
+    const ms = deadline - Date.now();
+    if (ms <= 0) throw new GitError('the snapshot took too long', null, '');
+    return ms;
+  };
   const dir = await mkdtemp(join(tmpdir(), 'wandr-snap-'));
   try {
     const index = join(dir, 'index');
@@ -121,16 +129,13 @@ export class Checkpoints {
   private lastEnd: { commit: string; at: number } | undefined;
   /** Messages the agent took in the middle of a turn, oldest first: each is the turn after. */
   private followers: string[] = [];
-  /**
-   * One snapshot at a time, in order: a message queued behind a turn goes out as
-   * that turn ends, and its start must not be taken before the end it follows.
-   */
-  private chain: Promise<unknown> = Promise.resolve();
+  /** One snapshot at a time, in order: a turn's start is never taken before the end it follows. */
+  private readonly queue = new Serial();
+  /** End snapshots asked for and not taken yet. */
+  private ending = 0;
 
   private serial<T>(op: () => Promise<T>): Promise<T> {
-    const next = this.chain.then(op, op);
-    this.chain = next.catch(() => undefined);
-    return next;
+    return this.queue.run(op);
   }
 
   constructor(
@@ -149,6 +154,18 @@ export class Checkpoints {
 
   /** Before turn `turn` starts (a user message id). Never fails; may take up to its budget. */
   start(turn: string): Promise<void> {
+    if (this.ending > 0) {
+      // The last turn's end is being taken (which may take a while): this turn starts
+      // where that one ends, and its message goes out now.
+      void this.serial(() => {
+        const last = this.lastEnd;
+        this.lastEnd = undefined;
+        this.followers = [];
+        this.started = last === undefined || !SAFE.test(turn) ? undefined : { turn, commit: last.commit };
+        return Promise.resolve();
+      });
+      return Promise.resolve();
+    }
     return this.serial(async () => {
       this.started = undefined;
       // A turn that starts afresh: whatever was taken in the middle of the last one is past.
@@ -205,16 +222,24 @@ export class Checkpoints {
   }
 
   /** After the turn that `start` began: what it changed, or undefined (nothing, or no snapshot). */
-  end(): Promise<TurnChanges | undefined> {
-    return this.serial(() => this.finish());
+  async end(): Promise<TurnChanges | undefined> {
+    this.ending += 1;
+    try {
+      return await this.serial(() => this.finish());
+    } finally {
+      this.ending -= 1;
+    }
   }
 
   private async finish(): Promise<TurnChanges | undefined> {
     const started = this.started;
     this.started = undefined;
+    // Only this end may be what the next turn starts from.
+    this.lastEnd = undefined;
     const follower = this.followers.shift();
     const repo = this.repo;
-    if (repo === undefined || (started === undefined && follower === undefined)) return undefined;
+    // Taken even when this turn has no start: the next turn may start from it.
+    if (repo === undefined) return undefined;
     try {
       const commit = await snapshot(repo, END_BUDGET_MS);
       this.lastEnd = { commit, at: Date.now() };

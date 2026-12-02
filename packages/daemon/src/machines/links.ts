@@ -3,8 +3,11 @@
  * where each one's wandr is and the device token it gave this one when they
  * were linked. The token is what a phone would hold: keep it private.
  */
-import { randomId, readJson, writeFileAtomic } from '../util/files.ts';
-import { isRecord } from '../util/guards.ts';
+import { rename } from 'node:fs/promises';
+import { log } from '../log.ts';
+import { UserError } from '../util/errors.ts';
+import { randomId, writeFileAtomic } from '../util/files.ts';
+import { isRecord, parseJson } from '../util/guards.ts';
 
 export interface MachineLink {
   /** Short id here: the prefix of its sessions' ids. */
@@ -36,14 +39,29 @@ function isLink(v: unknown): v is MachineLink {
 
 export class LinkStore {
   private links: MachineLink[] = [];
+  /** The file could not be read nor moved aside: it is not written over. */
+  private unreadable = false;
 
   private constructor(private readonly path: string) {}
 
   static async load(path: string): Promise<LinkStore> {
     const store = new LinkStore(path);
-    const data = await readJson(path);
-    const list = isRecord(data) && Array.isArray(data['links']) ? data['links'] : [];
-    store.links = list.filter(isLink);
+    const file = Bun.file(path);
+    if (!(await file.exists())) return store;
+    const data = parseJson(await file.text());
+    if (isRecord(data) && Array.isArray(data['links'])) {
+      store.links = data['links'].filter(isLink);
+      return store;
+    }
+    // Saved over, it would lose tokens that still work on the computers linked: kept aside instead.
+    const aside = `${path}.corrupt-${Date.now()}`;
+    try {
+      await rename(path, aside);
+      log.warn(`${path} could not be read: moved to ${aside}, and no computers are linked now`);
+    } catch (err) {
+      log.warn(`${path} could not be read, nor moved aside`, err);
+      store.unreadable = true;
+    }
     return store;
   }
 
@@ -76,6 +94,8 @@ export class LinkStore {
   }
 
   private save(): Promise<void> {
+    if (this.unreadable)
+      return Promise.reject(new UserError(`${this.path} cannot be read: move it away, then link again.`));
     return writeFileAtomic(this.path, JSON.stringify({ v: 1, links: this.links }));
   }
 }

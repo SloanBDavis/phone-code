@@ -3,14 +3,14 @@
  * wandr: a WebSocket server that speaks just enough of the protocol.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PROTOCOL_VERSION, type SessionInfo } from '@wandr/protocol';
 import { isRecord, parseJson } from '../util/guards.ts';
 import { type ClientContext, Connection, ConnectionRegistry, type WsData } from '../ws-client.ts';
 import { Hub, localResult, type TunnelClient } from './hub.ts';
-import type { MachineLink } from './links.ts';
+import { LinkStore, type MachineLink } from './links.ts';
 import { RemoteMachine, type RemoteEvents } from './remote.ts';
 
 type Sock = Bun.ServerWebSocket<{ n: number }>;
@@ -173,9 +173,9 @@ function counting(): RemoteEvents & { n: { changed: number; ready: number; error
   };
 }
 
-function remote(f: FakeWandr): { r: RemoteMachine; n: ReturnType<typeof counting>['n'] } {
+function remote(f: FakeWandr, backoffMs?: number): { r: RemoteMachine; n: ReturnType<typeof counting>['n'] } {
   const events = counting();
-  const r = new RemoteMachine(linkTo(f), events);
+  const r = new RemoteMachine(linkTo(f), events, backoffMs);
   cleanup.push(() => r.close());
   r.connect();
   return { r, n: events.n };
@@ -247,12 +247,24 @@ describe('the connection to a linked computer', () => {
   test('refused (4401): it stops asking, and says why', async () => {
     const f = fake();
     f.accept = false;
-    const { r } = remote(f);
+    // Retrying after 5 ms: twenty times over in the 100 ms below, if it retried at all.
+    const { r } = remote(f, 5);
     await until(() => r.error !== undefined);
     expect(r.error).toContain('no longer accepting this computer');
     expect(await failure(r.whenReady(10_000))).toContain('no longer accepting');
-    await Bun.sleep(1500);
+    await Bun.sleep(100);
     expect(f.connections).toBe(1);
+  });
+
+  test('closed (unlinked, linked again): what it was asked fails at once', async () => {
+    const f = fake();
+    const { r } = remote(f);
+    await until(() => r.online);
+    // The fake never answers git.commit: only closing ends the wait.
+    const asked = failure(r.rpc({ t: 'git.commit', id: '', sessionId: 's1', message: 'm' }));
+    await until(() => f.got.some((g) => g.msg['t'] === 'git.commit'));
+    r.close();
+    expect(await asked).toContain('not linked this way any more');
   });
 
   test('its errors are told', async () => {
@@ -262,6 +274,20 @@ describe('the connection to a linked computer', () => {
     f.broadcast({ t: 'error', code: 'not_found', message: 'no session x' });
     await until(() => n.errors.length === 1);
     expect(n.errors).toEqual(['not_found']);
+  });
+});
+
+describe('the links file', () => {
+  test('one that cannot be read is moved aside, not saved over', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wandr-links-'));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'links.json');
+    await writeFile(path, '{"v":1,"links":[{"id":"bx1"');
+    const store = await LinkStore.load(path);
+    expect(store.all()).toEqual([]);
+    const files = await readdir(dir);
+    expect(files.filter((n) => n.startsWith('links.json.corrupt-'))).toHaveLength(1);
+    expect(files).not.toContain('links.json');
   });
 });
 

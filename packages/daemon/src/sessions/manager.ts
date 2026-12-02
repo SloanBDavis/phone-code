@@ -12,7 +12,7 @@ import {
   type SessionWorktree,
 } from '@wandr/protocol';
 import { agentDisplayName, listAdapters, type AdapterRegistry, type McpServer } from '../agents/types.ts';
-import type { StatePaths } from '../config.ts';
+import { envFlag, type StatePaths } from '../config.ts';
 import { assertDirectory, expandPath } from '../fs-list.ts';
 import { createWorktree, removeWorktree } from '../git/worktrees.ts';
 import { HistoryService, type KnownSession } from '../history/service.ts';
@@ -110,6 +110,8 @@ export class SessionManager implements SessionHost {
 
   /** wandr's own tools for agents (set by the daemon): MCP servers for a chat. */
   agentTools: ((chatId: string) => McpServer[]) | undefined;
+  /** Hidden chats asked something now (askAside): not listed, but stopped and removed on shutdown. */
+  private readonly asides = new Set<ChatSession>();
 
   private chatDeps(): ChatDeps {
     return {
@@ -119,6 +121,8 @@ export class SessionManager implements SessionHost {
       images: this.images,
       // Looked up when an agent starts: chats restored at load are made before the daemon sets it.
       tools: (chatId) => this.agentTools?.(chatId) ?? [],
+      // A switch for repositories where even a quick snapshot costs too much.
+      checkpoints: !envFlag('WANDR_NO_CHECKPOINTS'),
     };
   }
 
@@ -275,15 +279,23 @@ export class SessionManager implements SessionHost {
         // It writes text: nothing in the folder may change.
         ...(modes.includes('plan') ? { permissionMode: 'plan' as const } : {}),
       },
-      // Nobody sees its turns: no snapshots of the repository for them.
-      { ...this.chatDeps(), host: quiet, checkpoints: false },
+      // Nobody sees its turns: no snapshots of the repository for them. And no tools: it
+      // only writes text, and each would be a process of its own.
+      {
+        host: quiet,
+        adapters: this.adapters,
+        transcriptsDir: this.paths.transcripts,
+        images: this.images,
+        checkpoints: false,
+      },
       { parentId, fork },
     );
+    this.asides.add(aside);
     try {
       return await aside.ask(prompt, timeoutMs);
     } finally {
-      await aside.dispose().catch(() => undefined);
-      await aside.removeFiles().catch(() => undefined);
+      this.asides.delete(aside);
+      await removeAside(aside);
     }
   }
 
@@ -400,9 +412,21 @@ export class SessionManager implements SessionHost {
 
   /** Persist everything and stop all processes. */
   async shutdown(): Promise<void> {
+    // A draft in the middle of its answer: nobody will get it, and nothing of it may stay.
+    const asides = [...this.asides];
+    this.asides.clear();
     const all = [...this.sessions.values()];
     await Promise.all(all.map((s) => s.persist().catch((err: unknown) => log.warn('persist failed', err))));
     await this.writer.flush();
-    await Promise.all(all.map((s) => s.dispose().catch((err: unknown) => log.warn('dispose failed', err))));
+    await Promise.all([
+      ...all.map((s) => s.dispose().catch((err: unknown) => log.warn('dispose failed', err))),
+      ...asides.map(removeAside),
+    ]);
   }
+}
+
+/** Stops a hidden chat and removes its files (transcript, images, uploads). */
+async function removeAside(aside: ChatSession): Promise<void> {
+  await aside.dispose().catch(() => undefined);
+  await aside.removeFiles().catch(() => undefined);
 }

@@ -10,6 +10,17 @@ export function boot(name) {
     fs.writeSync(2, `${name}: cannot start (scripted)\n`);
     process.exit(1);
   }
+  // FAKE_ARGV: a folder where each agent process leaves how it was started (folder and arguments).
+  const argv = process.env.FAKE_ARGV;
+  if (argv) {
+    try {
+      fs.mkdirSync(argv, { recursive: true });
+      const started = { cwd: process.cwd(), argv: process.argv.slice(2) };
+      fs.writeFileSync(path.join(argv, `${process.pid}.json`), JSON.stringify(started));
+    } catch {
+      // no record then
+    }
+  }
   // FAKE_PIDS: a folder where each agent process leaves its pid, with the folder it runs in.
   const pids = process.env.FAKE_PIDS;
   if (!pids) return;

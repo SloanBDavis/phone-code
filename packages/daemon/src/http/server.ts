@@ -4,7 +4,6 @@ import type { HandoffResponse, HealthResponse, PairResponse } from '@wandr/proto
 import type { DeviceStore, PublicDevice } from '../auth/devices.ts';
 import { PAIR_CODE_TTL_MS, type PairingCodes } from '../auth/pairing.ts';
 import { DAEMON_VERSION } from '../config.ts';
-import { waitSeconds } from '../control-client.ts';
 import type { HostInfoProvider } from '../host-info.ts';
 import { log } from '../log.ts';
 import {
@@ -306,7 +305,7 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
         if (chat === undefined) return json({ error: 'bad request' }, 400);
         // Up to 90 s: longer than the server's idle timeout.
         server.timeout(req, 0);
-        return json(await delegation.wait(chat, waitSeconds(body['seconds'])));
+        return json(await delegation.wait(chat, body['seconds']));
       }
     } catch (err) {
       return json({ error: err instanceof UserError ? err.message : 'failed' });

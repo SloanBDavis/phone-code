@@ -1095,6 +1095,36 @@ export interface HealthResponse {
   instance?: string;
 }
 
+/**
+ * How long a daemon may take to answer the requests that can run long: its own
+ * limits for them and a little more. The others are answered within seconds.
+ * Whoever asks waits at least this long: giving up sooner says "failed" while
+ * the work goes on, and a second tap commits twice.
+ */
+export function answerWithinMs(req: {
+  t: ClientMessage['t'];
+  params?: { worktree?: unknown };
+}): number | undefined {
+  // Only a chat with a worktree of its own runs git first.
+  if (req.t === 'session.create' && req.params?.worktree === undefined) return undefined;
+  return LONG_ANSWERS[req.t];
+}
+
+const LONG_ANSWERS: Partial<Record<ClientMessage['t'], number>> = {
+  // Staging (1 min), then the commit and its hooks (5 min).
+  'git.commit': 6.5 * 60_000,
+  // The push (2 min).
+  'git.push': 2.5 * 60_000,
+  // The push (2 min), then gh opens the pull request and reads it back (30 s each).
+  'git.createPr': 3.5 * 60_000,
+  // The diff, then the agent's answer (3 min).
+  'git.draft': 3.5 * 60_000,
+  // `git worktree add` (2 min).
+  'session.create': 2.5 * 60_000,
+  // Asking the other computer which wandr it is, pairing, signing out an old link (40 s).
+  'machines.link': 50_000,
+};
+
 /** Result type helpers for rpc calls. */
 export interface RpcResults {
   'session.create': SessionInfo;

@@ -5,15 +5,18 @@
  * "edit file" writes notes.md in the chat's folder.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Chat } from '../lib/chat.ts';
 import type { Daemon } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { record } from '../lib/json.ts';
-import { call, list } from '../lib/protocol.ts';
-import { currentId, newChat, openSidebar, pickFolder, row, send } from '../lib/ui.ts';
+import { call, callFails, list } from '../lib/protocol.ts';
+import { currentId, newChat, openChat, openSidebar, pickFolder, row, send } from '../lib/ui.ts';
 import { WsClient } from '../lib/ws.ts';
+
+// Debug logs: a test sees in them when a snapshot was given up.
+test.use({ daemonOptions: { env: { WANDR_LOG: 'debug' } } });
 
 /** `HOME/<name>` as a repository with one commit. */
 function repo(daemon: Daemon, name: string): string {
@@ -98,10 +101,13 @@ test('a turn that changes nothing, and a chat outside a repository, say nothing'
   expect(await outside.turn('edit file')).toBe('completed');
   expect(await call(outside.ws, { t: 'git.status', sessionId: outside.id })).toBeNull();
 
-  // Long enough for a late `changes` to have come, if one were coming.
-  await new Promise((r) => setTimeout(r, 1500));
+  // A chat's snapshots are taken one after another: once a later turn's changes (or
+  // its end) are in, a late `changes` for the first turn would have come before them.
+  expect(await inRepo.turn('edit file')).toBe('completed');
+  await expect.poll(() => inRepo.of('turn')[1]?.['changes']).toBeDefined();
+  expect(await outside.turn('edit file again')).toBe('completed');
   expect(inRepo.of('turn')[0]?.['changes']).toBeUndefined();
-  expect(outside.of('turn')[0]?.['changes']).toBeUndefined();
+  expect(outside.of('turn').map((t) => t['changes'])).toEqual([undefined, undefined]);
 });
 
 test('deleting a chat removes its snapshots from the repository', async ({ daemon }) => {
@@ -178,6 +184,16 @@ test('commit and push over the websocket; the agent drafts in a side chat no one
   expect(String(draft['text']).length).toBeGreaterThan(0);
   expect(latestIds(chat)).toEqual(sessionsBefore);
   expect(seenIds(chat)).toEqual(sessionsBefore);
+  // Its agent worked in plan mode, without wandr's tools (the chat it drafts for has them).
+  const started = daemon.agentArgs(folder);
+  expect(started).toHaveLength(2);
+  const hidden = started.filter((a) => a.join(' ').includes('--permission-mode plan'));
+  expect(hidden).toHaveLength(1);
+  expect(hidden[0]).not.toContain('--mcp-config');
+  expect(started.find((a) => a !== hidden[0])).toContain('--mcp-config');
+  // And nothing of it is left in the state folder: every transcript is a listed chat's.
+  const transcripts = readdirSync(join(daemon.home, 'transcripts')).map((f) => f.replace(/\.jsonl$/, ''));
+  expect(transcripts.filter((id) => !sessionsBefore.includes(id))).toEqual([]);
 
   const status = record(await call(chat.ws, { t: 'git.commit', sessionId: chat.id, message: 'Add notes' }));
   expect(status['files']).toEqual([]);
@@ -196,6 +212,41 @@ test('commit and push over the websocket; the agent drafts in a side chat no one
     (e: unknown) => e,
   );
   expect(String(err)).toContain('Nothing to commit');
+});
+
+test('a draft whose agent cannot start fails at once, not minutes later', async ({ daemon }) => {
+  const folder = repo(daemon, 'git-draft-fails');
+  const chat = await openIn(daemon, folder);
+  expect(await chat.turn('edit file')).toBe('completed');
+  // The chat's agent runs already; the hidden chat's cannot start in this folder now.
+  writeFileSync(join(daemon.userHome, folder, 'fail-start'), '');
+  const t0 = Date.now();
+  const error = await callFails(chat.ws, { t: 'git.draft', sessionId: chat.id, kind: 'commit' });
+  expect(error).not.toContain('took too long');
+  expect(Date.now() - t0).toBeLessThan(30_000);
+});
+
+test('a commit whose hook takes 25 s, from the Changes sheet: the app waits for it, and it commits once', async ({
+  daemon,
+  phone,
+}) => {
+  test.setTimeout(90_000);
+  const folder = repo(daemon, 'git-slow-hook');
+  const dir = join(daemon.userHome, folder);
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  writeFileSync(join(dir, '.git/hooks/pre-commit'), '#!/bin/sh\nsleep 25\n');
+  chmodSync(join(dir, '.git/hooks/pre-commit'), 0o755);
+  writeFileSync(join(dir, 'new.txt'), 'hello\n');
+  const chat = await Chat.open(daemon, 'claude', folder);
+  await openChat(phone, chat.id);
+  await phone.testId('chat-title').click();
+  await phone.testId('menu-changes').click();
+  await phone.testId('commit-message').fill('Add new.txt');
+  await phone.testId('commit-submit').click();
+  // Longer than the app used to wait for any answer (20 s).
+  await expect(phone.testId('changes-empty')).toBeVisible({ timeout: 60_000 });
+  await expect(phone.testId('commit-error')).toHaveCount(0);
+  expect(git('log', '--format=%s')).toBe('Add new.txt\nfirst');
 });
 
 test('the Changes view: write the message, commit, push, open a pull request', async ({ newPhone }) => {
@@ -338,7 +389,7 @@ test('Stop while the snapshot before a turn is taken: the message stays queued, 
   const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
   // A clean filter that takes its time stands in for a repository slow to snapshot.
   writeFileSync(join(dir, '.gitattributes'), '*.slow filter=slow\n');
-  git('config', 'filter.slow.clean', 'sleep 2; cat');
+  git('config', 'filter.slow.clean', 'sleep 4; cat');
   writeFileSync(join(dir, 'x.slow'), 'one\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'slow');
@@ -349,8 +400,12 @@ test('Stop while the snapshot before a turn is taken: the message stays queued, 
   const id = await chat.send('edit file');
   chat.tell('chat.interrupt');
   await chat.queued([id]);
-  // Past the snapshot: a turn would have started by now if one were going to.
-  await new Promise((r) => setTimeout(r, 3500));
+  // The snapshot is given up (it takes longer than its 2 s): the message would go out right after.
+  await expect
+    .poll(() => daemon.output.includes(`no checkpoint at the start of a turn in ${chat.id}`))
+    .toBe(true);
+  // What the daemon sent before it answers this is here once it has.
+  await call(chat.ws, { t: 'git.status', sessionId: chat.id });
   await chat.queued([id]);
   expect(chat.of('user')).toEqual([]);
   expect(existsSync(join(dir, 'notes.md'))).toBe(false);

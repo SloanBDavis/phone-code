@@ -1,6 +1,7 @@
 /** CLI side of the local control endpoint (`wandr pair|devices|revoke`). */
 import type { MachineInfo, UnlinkResult } from '@wandr/protocol';
 import type { PublicDevice } from './auth/devices.ts';
+import type { DelegateState } from './machines/delegate.ts';
 import { statePaths } from './config.ts';
 import type { ControlFile, PairCode } from './daemon.ts';
 import { readJson } from './util/files.ts';
@@ -25,6 +26,8 @@ function isPublicDevice(v: unknown): v is PublicDevice {
 export function waitSeconds(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(Math.max(v, 0), 90) : 60;
 }
+
+const DELEGATE_STATES: readonly DelegateState[] = ['running', 'needs-you', 'offline', 'done', 'failed'];
 
 async function controlFile(home: string): Promise<ControlFile | undefined> {
   const v = await readJson(statePaths(home).control);
@@ -145,16 +148,17 @@ export class ControlClient {
     throw new Error(isRecord(r) && typeof r['error'] === 'string' ? r['error'] : 'wandr did not start it');
   }
 
+  /** How a delegated chat is doing; waits up to `seconds` (see waitSeconds) for it to finish. */
   async waitDelegated(
     chat: string,
-    seconds: number,
-  ): Promise<{ state: string; answer?: string; error?: string }> {
+    seconds: unknown,
+  ): Promise<{ state: DelegateState; answer?: string; error?: string }> {
     const wait = waitSeconds(seconds);
     const r = await this.call('POST', '/_control/agent/wait', { chat, seconds: wait }, (wait + 30) * 1000);
     if (!isRecord(r)) throw new Error('wandr did not answer');
     if (typeof r['error'] === 'string' && typeof r['state'] !== 'string') throw new Error(r['error']);
     return {
-      state: typeof r['state'] === 'string' ? r['state'] : 'failed',
+      state: DELEGATE_STATES.find((s) => s === r['state']) ?? 'failed',
       ...(typeof r['answer'] === 'string' ? { answer: r['answer'] } : {}),
       ...(typeof r['error'] === 'string' ? { error: r['error'] } : {}),
     };

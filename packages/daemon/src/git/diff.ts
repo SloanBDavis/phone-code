@@ -68,8 +68,8 @@ function pathFromGitLine(rest: string): string {
   return Number.isInteger(len) ? rest.slice(2, 2 + len) : rest.slice(2);
 }
 
-/** Splits `git diff` output into files. Exported for tests. */
-export function parsePatch(text: string): GitDiffFile[] {
+/** Splits `git diff` output into files. */
+function parsePatch(text: string): GitDiffFile[] {
   const files: GitDiffFile[] = [];
   let total = 0;
   const chunks = text.split(/^(?=diff --git )/m).filter((c) => c.startsWith('diff --git '));
