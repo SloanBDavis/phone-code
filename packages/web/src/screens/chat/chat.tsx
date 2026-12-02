@@ -325,19 +325,20 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
           : awayLabel(conn.value.status)}{' '}
         ·{' '}
         {s.machine && (
-          <span class="title-machine" data-testid="chat-machine">
-            {s.machine.name} ·{' '}
-          </span>
+          <>
+            <span class="title-part title-machine" data-testid="chat-machine">
+              {s.machine.name}
+            </span>
+            ·
+          </>
         )}
         {s.worktree ? (
           <span class="title-branch" data-testid="chat-branch">
             <Icon name="branch" size={11} stroke={2.4} />
-            {s.worktree.branch}
+            <span class="title-part">{s.worktree.branch}</span>
           </span>
-        ) : s.cwd === host.value?.home ? (
-          '~'
         ) : (
-          basename(s.cwd) || s.cwd
+          <span class="title-part">{s.cwd === host.value?.home ? '~' : basename(s.cwd) || s.cwd}</span>
         )}
       </span>
     </GlassButton>

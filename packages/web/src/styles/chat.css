@@ -2706,13 +2706,28 @@
   color: inherit;
 }
 
+/* The parts of a chat's subtitle that can be long: each shortens with an ellipsis. */
+.title-part {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The computer gives way to the folder or branch, which says more. */
+.title-machine {
+  flex-shrink: 2;
+}
+
 .title-branch {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.title-branch > svg {
+  flex: none;
 }
 
 .git-watch {

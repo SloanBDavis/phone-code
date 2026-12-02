@@ -133,6 +133,8 @@ test('the Changes view: a turn’s changes from its chip, everything not committ
   await expect(phone.testId('git-branch')).toContainText('vite-6');
   const files = phone.testId('git-file');
   await expect(files).toHaveCount(3);
+  // A screen reader hears the kind of change in words, not the badge's letter.
+  await expect(files.nth(1).locator('button').first()).toHaveAccessibleName(/^Modified: vite\.config\.ts/);
   // A file opens to its diff.
   await files.nth(1).locator('button').click();
   await expect(files.nth(1).getByTestId('diff-view')).toContainText('preprocessorOptions');
