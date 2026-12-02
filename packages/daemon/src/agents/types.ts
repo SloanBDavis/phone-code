@@ -132,7 +132,7 @@ export interface AgentSession {
    * Their descendants count as this chat's, so a dev server the agent starts
    * can be previewed from it. Absent: none.
    */
-  pids?(): number[];
+  pids?(): ProcessRoot[];
   /** Kill the process and release resources. */
   dispose(): Promise<void>;
 }
@@ -220,4 +220,16 @@ export function agentDisplayName(adapters: AdapterRegistry, id: AgentId): string
 /** All adapters, in registry order. */
 export function listAdapters(adapters: AdapterRegistry): AgentAdapter[] {
   return Object.values(adapters).filter((a): a is AgentAdapter => a !== undefined);
+}
+
+/** A process a session runs, whose descendants count as the session's (previews). */
+export interface ProcessRoot {
+  pid: number;
+  /**
+   * The agent itself: the ports it listens on are its own (a language server,
+   * its tools' callbacks), not dev servers, so only processes below it count.
+   * Absent for a shell or a command, which may be the server itself once a
+   * shell hands its process over to the command (`sh -c 'python -m http.server'`).
+   */
+  agent?: true;
 }

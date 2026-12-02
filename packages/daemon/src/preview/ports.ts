@@ -27,6 +27,13 @@ export interface Listener {
   command?: string;
 }
 
+/** A session's own process (preview attribution). */
+export interface SessionRoot {
+  sessionId: string;
+  /** An agent's own process: its ports are never offered, only its descendants'. */
+  agent: boolean;
+}
+
 /** One scan of the computer. */
 interface Scan {
   listeners: Listener[];
@@ -212,18 +219,20 @@ function targetFor(listeners: readonly Listener[], port: number, uid: number): P
 }
 
 /**
- * The session a process belongs to: walk up from `pid` until a session's own
- * process (`roots`: pid -> session id).
+ * The session whose server a listening process is: walk up from `pid` until a
+ * session's own process (`roots`). An agent's own process does not count as
+ * its server (only what it started does); a shell or a command does.
  */
 function sessionOf(
   pid: number,
   parents: ReadonlyMap<number, number>,
-  roots: ReadonlyMap<number, string>,
+  roots: ReadonlyMap<number, SessionRoot>,
 ): string | undefined {
+  if (roots.get(pid)?.agent === true) return undefined;
   let at: number | undefined = pid;
   for (let depth = 0; at !== undefined && at > 1 && depth < MAX_DEPTH; depth++) {
-    const id = roots.get(at);
-    if (id !== undefined) return id;
+    const root = roots.get(at);
+    if (root !== undefined) return root.sessionId;
     at = parents.get(at);
   }
   return undefined;
@@ -366,8 +375,8 @@ export class PortScanner {
     return this.cached.scan;
   }
 
-  /** The servers of the sessions in `roots` (pid of a session's process -> session id), by port. */
-  async servers(roots: ReadonlyMap<number, string>): Promise<PreviewServer[]> {
+  /** The servers of the sessions in `roots` (pid of a session's process -> whose it is), by port. */
+  async servers(roots: ReadonlyMap<number, SessionRoot>): Promise<PreviewServer[]> {
     const { listeners, parents } = await this.scan();
     const self = new Set(this.selfPorts());
     const byPort = new Map<number, PreviewServer>();

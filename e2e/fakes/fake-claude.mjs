@@ -857,6 +857,10 @@ scenario(/run tests?/i, async (t) => {
 // A dev server the agent leaves running: a real child process, listening (previews find it).
 scenario(/serve the app on (\d+)/i, async (t, text) => {
   const port = /serve the app on (\d+)/i.exec(text)?.[1] ?? '0';
+  // The agent's own port (a language server's, say): never one of the chat's previews.
+  const own = /listen(?:ing)? myself on (\d+)/i.exec(text)?.[1];
+  if (own !== undefined)
+    Bun.serve({ hostname: '127.0.0.1', port: Number(own), fetch: () => new Response('agent') });
   const command = `PORT=${port} bun server.mjs`;
   // The runtime this fake runs in: bun, by its shebang (server.mjs needs it).
   const server = spawn(process.execPath, ['server.mjs'], {

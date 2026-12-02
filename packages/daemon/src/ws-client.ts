@@ -24,7 +24,7 @@ import { splitId, type Hub, type Tunnels } from './machines/hub.ts';
 import type { SessionFrame } from './machines/remote.ts';
 import { log } from './log.ts';
 import { TICKET_PARAM, type PreviewAuth } from './preview/auth.ts';
-import type { PortScanner } from './preview/ports.ts';
+import type { PortScanner, SessionRoot } from './preview/ports.ts';
 import { prefixOf } from './preview/rewrite.ts';
 import type { PushService } from './push.ts';
 import { ChatSession } from './sessions/chat.ts';
@@ -375,10 +375,11 @@ export class Connection implements Subscriber {
   /** Servers the sessions' processes listen on (all sessions, or one). */
   private async previewList(sessionId: string | undefined): Promise<PreviewServer[]> {
     const { manager, previews } = this.ctx;
-    const roots = new Map<number, string>();
+    const roots = new Map<number, SessionRoot>();
     for (const info of manager.list()) {
       if (sessionId !== undefined && info.id !== sessionId) continue;
-      for (const pid of manager.get(info.id)?.pids() ?? []) roots.set(pid, info.id);
+      for (const { pid, agent } of manager.get(info.id)?.pids() ?? [])
+        roots.set(pid, { sessionId: info.id, agent: agent === true });
     }
     return roots.size === 0 ? [] : previews.scanner.servers(roots);
   }

@@ -26,6 +26,7 @@ import {
   type AgentEvents,
   type AgentSession,
   type McpServer,
+  type ProcessRoot,
 } from '../agents/types.ts';
 import { inRepo } from '../fs-list.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
@@ -685,7 +686,7 @@ export class ChatSession implements LiveSession {
     return this.fanout.size > 0;
   }
 
-  pids(): number[] {
+  pids(): ProcessRoot[] {
     return this.agent?.pids?.() ?? [];
   }
 

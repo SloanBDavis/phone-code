@@ -4,6 +4,7 @@
  */
 import { spawn, execFile, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
+import type { ProcessRoot } from '../types.ts';
 
 export interface SpawnedAgent {
   child: ChildProcessWithoutNullStreams;
@@ -151,10 +152,10 @@ export function spawnAgent(
 }
 
 /** The pid of an agent process that is still running, for `AgentSession.pids`. */
-export function pidsOf(proc: SpawnedAgent | undefined): number[] {
+export function pidsOf(proc: SpawnedAgent | undefined): ProcessRoot[] {
   const pid = proc?.child.pid;
   const ended = proc?.child.exitCode !== null || proc.child.signalCode !== null;
-  return pid === undefined || ended ? [] : [pid];
+  return pid === undefined || ended ? [] : [{ pid, agent: true }];
 }
 
 /**

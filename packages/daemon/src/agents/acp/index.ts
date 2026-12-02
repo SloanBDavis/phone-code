@@ -64,7 +64,7 @@ import type {
 } from '@wandr/protocol';
 import { DAEMON_VERSION } from '../../config.ts';
 import { log } from '../../log.ts';
-import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions } from '../types.ts';
+import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions, ProcessRoot } from '../types.ts';
 import { AcpClientSide, RpcError, isClientSideMethod } from './client.ts';
 import type { AcpAgentConfig } from './config.ts';
 import { rememberOptions, rememberedOptions } from './memory.ts';
@@ -520,7 +520,7 @@ class AcpSession implements AgentSession {
     this.status.emit();
   }
 
-  pids(): number[] {
+  pids(): ProcessRoot[] {
     return [...pidsOf(this.proc), ...(this.client?.pids() ?? [])];
   }
 

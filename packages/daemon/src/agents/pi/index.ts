@@ -35,7 +35,7 @@ import type {
   TextItem,
   ToolItem,
 } from '@wandr/protocol';
-import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions } from '../types.ts';
+import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions, ProcessRoot } from '../types.ts';
 import {
   StatusTracker,
   arr,
@@ -374,7 +374,7 @@ class PiSession implements AgentSession {
     this.status.emit(true);
   }
 
-  pids(): number[] {
+  pids(): ProcessRoot[] {
     return pidsOf(this.proc);
   }
 

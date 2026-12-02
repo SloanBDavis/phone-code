@@ -19,6 +19,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { arr, isRec, num, str, type Rec } from '../shared/common.ts';
+import type { ProcessRoot } from '../types.ts';
 
 export class RpcError extends Error {
   constructor(
@@ -238,9 +239,9 @@ export class AcpClientSide {
   }
 
   /** The terminals still running, by pid. */
-  pids(): number[] {
+  pids(): ProcessRoot[] {
     return [...this.terms.values()].flatMap((t) =>
-      t.exit === undefined && t.proc.pid !== undefined ? [t.proc.pid] : [],
+      t.exit === undefined && t.proc.pid !== undefined ? [{ pid: t.proc.pid }] : [],
     );
   }
 

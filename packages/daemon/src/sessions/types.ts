@@ -1,5 +1,6 @@
 import type { ChatItem, SessionInfo } from '@wandr/protocol';
 import type { ForkStart } from './fork.ts';
+import type { ProcessRoot } from '../agents/types.ts';
 
 /** A connected client as seen by a session. */
 export interface Subscriber {
@@ -48,7 +49,7 @@ export interface LiveSession {
    * The processes it runs now (the agent, the shell). Their descendants count
    * as this session's: dev servers they start are offered for previews.
    */
-  pids(): number[];
+  pids(): ProcessRoot[];
   rename(title: string): void;
   toRecord(): PersistedSession;
   /** Flush buffers to disk (daemon shutdown). */
