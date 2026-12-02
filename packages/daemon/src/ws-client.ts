@@ -16,6 +16,7 @@ import { cleanDraft, commitPrompt, defaultBase, prPrompt } from './git/drafts.ts
 import { findRepo, type Repo } from './git/repo.ts';
 import { readStatus } from './git/status.ts';
 import type { HostInfoProvider } from './host-info.ts';
+import type { Delegation } from './machines/delegate.ts';
 import { splitId, type Hub, type Tunnels } from './machines/hub.ts';
 import { log } from './log.ts';
 import type { PushService } from './push.ts';
@@ -46,6 +47,8 @@ export interface ClientContext {
   registry: ConnectionRegistry;
   /** Linked computers. */
   hub: Hub;
+  /** Chats that agents start for other agents (machines/delegate.ts). */
+  delegation: Delegation;
   /** Every session the app lists: this computer's and the linked ones'. */
   sessions(): SessionInfo[];
 }

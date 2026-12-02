@@ -11,7 +11,7 @@ import {
   type SlashCommand,
   type SessionWorktree,
 } from '@wandr/protocol';
-import { agentDisplayName, listAdapters, type AdapterRegistry } from '../agents/types.ts';
+import { agentDisplayName, listAdapters, type AdapterRegistry, type McpServer } from '../agents/types.ts';
 import type { StatePaths } from '../config.ts';
 import { assertDirectory, expandPath } from '../fs-list.ts';
 import { createWorktree, removeWorktree } from '../git/worktrees.ts';
@@ -108,12 +108,17 @@ export class SessionManager implements SessionHost {
     return m;
   }
 
+  /** wandr's own tools for agents (set by the daemon): MCP servers for a chat. */
+  agentTools: ((chatId: string) => McpServer[]) | undefined;
+
   private chatDeps(): ChatDeps {
     return {
       host: this,
       adapters: this.adapters,
       transcriptsDir: this.paths.transcripts,
       images: this.images,
+      // Looked up when an agent starts: chats restored at load are made before the daemon sets it.
+      tools: (chatId) => this.agentTools?.(chatId) ?? [],
     };
   }
 

@@ -5,9 +5,10 @@ import { dirname, join } from 'node:path';
 import type { AdapterRegistry } from './agents/types.ts';
 import { DeviceStore, publicDevice } from './auth/devices.ts';
 import { PairingCodes } from './auth/pairing.ts';
-import { DEFAULT_PORT, stateDir, statePaths } from './config.ts';
+import { DEFAULT_PORT, envFlag, stateDir, statePaths } from './config.ts';
 import { PrWatcher } from './git/pr-watch.ts';
 import { HostInfoProvider } from './host-info.ts';
+import { Delegation } from './machines/delegate.ts';
 import { Hub } from './machines/hub.ts';
 import { startServer } from './http/server.ts';
 import { WebAssets } from './http/web-assets.ts';
@@ -163,8 +164,18 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     push,
     registry,
     hub,
+    delegation: new Delegation(manager, hub, host.short.name),
     sessions: () => allSessions(manager.list()),
   };
+  // wandr's tools for the agents it starts (machines/mcp.ts): `wandr mcp`, this same executable.
+  if (!envFlag('WANDR_NO_AGENT_TOOLS')) {
+    const self = Bun.isStandaloneExecutable
+      ? { command: process.execPath, args: ['mcp'] }
+      : { command: process.execPath, args: [join(import.meta.dir, 'cli.ts'), 'mcp'] };
+    manager.agentTools = (chatId) => [
+      { name: 'wandr', ...self, env: { WANDR_HOME: paths.root, WANDR_CHAT: chatId } },
+    ];
+  }
   const insecure = opts.insecure === true;
   const hostname = opts.hostname ?? (insecure ? '0.0.0.0' : '127.0.0.1');
   let publicUrl = '';

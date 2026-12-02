@@ -254,6 +254,13 @@ class ClaudeSession implements AgentSession {
     ];
     if (this.model) args.push('--model', this.model);
     if (this.mode !== 'default') args.push('--permission-mode', this.mode);
+    const mcp = this.opts.mcpServers ?? [];
+    if (mcp.length > 0) {
+      const servers = Object.fromEntries(
+        mcp.map((s) => [s.name, { type: 'stdio', command: s.command, args: s.args, env: s.env }]),
+      );
+      args.push('--mcp-config', JSON.stringify({ mcpServers: servers }));
+    }
     if (resumeId && this.persisted) args.push('--resume', resumeId);
     else {
       // Fix the session id up front so it can be persisted before the first turn.

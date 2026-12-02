@@ -373,6 +373,16 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       return revokeCommand(home, arg);
     case 'machines':
       return machinesCommand(home, 'list');
+    case 'mcp': {
+      // Started by the daemon for an agent (machines/mcp.ts), not by people.
+      const chat = process.env['WANDR_CHAT'];
+      if (chat === undefined) {
+        process.stderr.write('wandr mcp is started by wandr for its agents.\n');
+        return 1;
+      }
+      const { runMcp } = await import('./machines/mcp.ts');
+      return runMcp(home, chat);
+    }
     case 'link':
       return machinesCommand(home, 'link', arg);
     case 'unlink':

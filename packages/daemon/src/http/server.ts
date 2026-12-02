@@ -246,6 +246,7 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
     if (path === '/_control/devices' && req.method === 'GET') return json({ devices: opts.devices.list() });
     if (path === '/_control/machines' && req.method === 'GET')
       return json({ machines: opts.client.hub.machines() });
+    if (path.startsWith('/_control/agent/')) return agentTool(req, path, server);
     if ((path === '/_control/link' || path === '/_control/unlink') && req.method === 'POST') {
       const body = await readJsonBody(req);
       const arg = body?.[path === '/_control/link' ? 'url' : 'id'];
@@ -267,6 +268,44 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
       // Answer only once devices.json no longer has it: a crash must not bring it back.
       if (result !== undefined) await opts.devices.flush();
       return json({ revoked: result?.revoked ?? null, also: result?.also ?? [] });
+    }
+    return json({ error: 'not found' }, 404);
+  }
+
+  /** wandr's tools for agents (machines/mcp.ts), through the control endpoint. */
+  async function agentTool(req: Request, path: string, server: Bun.Server<WsData>): Promise<Response> {
+    const { delegation } = opts.client;
+    if (path === '/_control/agent/machines' && req.method === 'GET')
+      return json({ machines: delegation.machines() });
+    const body = (await readJsonBody(req)) ?? {};
+    const str = (k: string): string | undefined => (typeof body[k] === 'string' ? body[k] : undefined);
+    try {
+      if (path === '/_control/agent/delegate' && req.method === 'POST') {
+        const from = str('from');
+        const task = str('task');
+        if (from === undefined || task === undefined) return json({ error: 'bad request' }, 400);
+        const machine = str('machine');
+        const cwd = str('cwd');
+        const agent = str('agent');
+        return json(
+          await delegation.start({
+            from,
+            task,
+            ...(machine === undefined ? {} : { machine }),
+            ...(cwd === undefined ? {} : { cwd }),
+            ...(agent === undefined ? {} : { agent }),
+          }),
+        );
+      }
+      if (path === '/_control/agent/wait' && req.method === 'POST') {
+        const chat = str('chat');
+        if (chat === undefined) return json({ error: 'bad request' }, 400);
+        // Up to 90 s: longer than the server's idle timeout.
+        server.timeout(req, 0);
+        return json(await delegation.wait(chat, typeof body['seconds'] === 'number' ? body['seconds'] : 60));
+      }
+    } catch (err) {
+      return json({ error: err instanceof UserError ? err.message : 'failed' });
     }
     return json({ error: 'not found' }, 404);
   }

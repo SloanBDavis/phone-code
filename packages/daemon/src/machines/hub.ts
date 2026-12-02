@@ -10,7 +10,14 @@
  * this computer's phones when a chat there needs them.
  */
 import { hostname } from 'node:os';
-import type { ClientMessage, MachineInfo, PairResponse, ServerMessage, SessionInfo } from '@wandr/protocol';
+import type {
+  ChatItem,
+  ClientMessage,
+  MachineInfo,
+  PairResponse,
+  ServerMessage,
+  SessionInfo,
+} from '@wandr/protocol';
 import { log } from '../log.ts';
 import type { AttentionReason } from '../sessions/types.ts';
 import { UserError } from '../util/errors.ts';
@@ -140,6 +147,8 @@ export class Tunnels {
 
 export class Hub {
   private readonly remotes = new Map<string, RemoteMachine>();
+  /** Waiting for a snapshot of a session there (snapshot()), by `<machine>~<its id>`. */
+  private readonly snapshots = new Map<string, (items: ChatItem[]) => void>();
   /** Status last seen per session there: a change to `waiting` or a turn ending is news. */
   private readonly statuses = new Map<string, string>();
 
@@ -160,7 +169,10 @@ export class Hub {
         this.notice(remote);
         this.events.changed();
       },
-      frame: () => undefined,
+      frame: (f) => {
+        if (f.t !== 'chat.snapshot') return;
+        this.snapshots.get(`${link.id}${SEP}${f.sessionId}`)?.(f.items);
+      },
       reconnected: () => undefined,
     });
     this.remotes.set(link.id, remote);
@@ -277,6 +289,38 @@ export class Hub {
 
   close(): void {
     for (const r of this.remotes.values()) r.close();
+  }
+
+  /** Asks a linked computer something, over the hub's own connection; sessions in the answer as listed here. */
+  async call(machine: string, msg: Extract<ClientMessage, { id: string }>): Promise<unknown> {
+    const remote = this.remotes.get(machine);
+    if (remote === undefined) throw new UserError('That computer is not linked any more.');
+    await remote.whenReady();
+    return localResult(await remote.rpc(msg), remote.link);
+  }
+
+  /** The items of a chat there, as they are now (`id` is its own id there). */
+  async snapshot(machine: string, id: string): Promise<ChatItem[]> {
+    const remote = this.remotes.get(machine);
+    if (remote === undefined) throw new UserError('That computer is not linked any more.');
+    await remote.whenReady();
+    const key = `${machine}${SEP}${id}`;
+    try {
+      return await new Promise<ChatItem[]>((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new UserError(`${remote.link.name} did not send the chat.`)),
+          30_000,
+        );
+        this.snapshots.set(key, (items) => {
+          clearTimeout(timer);
+          resolve(items);
+        });
+        remote.send({ t: 'sub', sessionId: id });
+      });
+    } finally {
+      this.snapshots.delete(key);
+      remote.send({ t: 'unsub', sessionId: id });
+    }
   }
 
   /** An image of a session there, fetched with this computer's token for it. */

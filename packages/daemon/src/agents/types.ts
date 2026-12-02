@@ -48,6 +48,19 @@ export interface AgentStartOptions {
    */
   forkFrom?: string;
   env?: NodeJS.ProcessEnv;
+  /**
+   * MCP servers (stdio) to give the agent, for adapters that can: wandr's own
+   * tools (`wandr mcp`: delegating to other chats and computers).
+   */
+  mcpServers?: McpServer[];
+}
+
+/** A stdio MCP server, as agents are told about one. */
+export interface McpServer {
+  name: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
 }
 
 /** Callbacks the core hands to an adapter. All are safe to call at any time. */

@@ -107,6 +107,49 @@ export class ControlClient {
     if (isRecord(r) && typeof r['error'] === 'string') throw new Error(r['error']);
   }
 
+  // --- wandr's tools for agents (machines/mcp.ts)
+
+  async agentMachines(): Promise<Array<{ id: string; name: string; online: boolean; here: boolean }>> {
+    const r = await this.call('GET', '/_control/agent/machines');
+    const list: unknown = isRecord(r) ? r['machines'] : undefined;
+    return (Array.isArray(list) ? list : []).flatMap((m) =>
+      isRecord(m) && typeof m['id'] === 'string' && typeof m['name'] === 'string'
+        ? [{ id: m['id'], name: m['name'], online: m['online'] === true, here: m['here'] === true }]
+        : [],
+    );
+  }
+
+  async delegate(req: {
+    from: string;
+    task: string;
+    machine?: string;
+    cwd?: string;
+    agent?: string;
+  }): Promise<{ chat: string }> {
+    const r = await this.call('POST', '/_control/agent/delegate', req, 60_000);
+    if (isRecord(r) && typeof r['chat'] === 'string') return { chat: r['chat'] };
+    throw new Error(isRecord(r) && typeof r['error'] === 'string' ? r['error'] : 'wandr did not start it');
+  }
+
+  async waitDelegated(
+    chat: string,
+    seconds: number,
+  ): Promise<{ state: string; answer?: string; error?: string }> {
+    const r = await this.call(
+      'POST',
+      '/_control/agent/wait',
+      { chat, seconds },
+      (Math.min(seconds, 90) + 30) * 1000,
+    );
+    if (!isRecord(r)) throw new Error('wandr did not answer');
+    if (typeof r['error'] === 'string' && typeof r['state'] !== 'string') throw new Error(r['error']);
+    return {
+      state: typeof r['state'] === 'string' ? r['state'] : 'failed',
+      ...(typeof r['answer'] === 'string' ? { answer: r['answer'] } : {}),
+      ...(typeof r['error'] === 'string' ? { error: r['error'] } : {}),
+    };
+  }
+
   /** The revoked device and the devices paired through it, or null if none matches. */
   async revoke(id: string): Promise<{ revoked: PublicDevice; also: PublicDevice[] } | null> {
     const r = await this.call('POST', '/_control/revoke', { id });

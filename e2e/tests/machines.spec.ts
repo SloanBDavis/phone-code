@@ -5,6 +5,7 @@
  * and everything about it (subscribing, sending, approvals, images) goes
  * through the hub as if it were local.
  */
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { Chat } from '../lib/chat.ts';
 import { Daemon, REPO } from '../lib/daemon.ts';
@@ -134,3 +135,82 @@ test('in the app: link a computer from Settings, its chats in the sidebar, a cha
   expect(id).toContain('~');
   await waitTurn(phone, 1);
 });
+
+/** `wandr mcp` for chat `chat` of `d`: wandr's tools for agents, spoken to as an agent would. */
+function mcp(d: Daemon, chat: string) {
+  const proc = spawn('bun', [join(REPO, 'packages/daemon/src/cli.ts'), 'mcp'], {
+    env: { ...process.env, WANDR_HOME: d.home, WANDR_CHAT: chat },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const answers = new Map<number, Record<string, unknown>>();
+  let buf = '';
+  proc.stdout.on('data', (chunk: Buffer) => {
+    buf += chunk.toString();
+    for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+      const msg = record(JSON.parse(buf.slice(0, nl)));
+      buf = buf.slice(nl + 1);
+      answers.set(Number(msg['id']), msg);
+    }
+  });
+  let next = 0;
+  const ask = async (
+    method: string,
+    params: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> => {
+    next += 1;
+    const id = next;
+    proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    await expect.poll(() => answers.has(id), { timeout: 100_000 }).toBe(true);
+    return record(answers.get(id));
+  };
+  /** A tool's text answer. */
+  const tool = async (name: string, args: Record<string, unknown>): Promise<string> => {
+    const r = record((await ask('tools/call', { name, arguments: args }))['result']);
+    return list(r['content'])
+      .map((c) => String(c['text']))
+      .join('\n');
+  };
+  return { ask, tool, close: () => proc.kill() };
+}
+
+test('an agent delegates through wandr mcp: to a chat here, and to one on a linked computer', async ({
+  daemon,
+}) => {
+  const box = await otherComputer();
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const { pairUrl } = await box.newPairCode();
+  const linked = record(await call(ws, { t: 'machines.link', url: pairUrl }));
+
+  const caller = await Chat.open(daemon, 'claude', 'delegator');
+  const tools = mcp(daemon, caller.id);
+  const init = record((await tools.ask('initialize', { protocolVersion: '2025-06-18' }))['result']);
+  expect(record(init['serverInfo'])['name']).toBe('wandr');
+  const names = list(record((await tools.ask('tools/list'))['result'])['tools']).map((t) => t['name']);
+  expect(names).toEqual(['computers', 'delegate', 'wait']);
+  expect(await tools.tool('computers', {})).toContain(`${String(linked['id'])}: ${String(linked['name'])}`);
+
+  // Here: a chat of its own in the caller's folder, which answers.
+  const started = await tools.tool('delegate', { task: 'hello' });
+  const chat = /chat (\S+)\./.exec(started)?.[1] ?? '';
+  expect(chat).not.toBe('');
+  await expect.poll(() => listedIds(ws)).toContain(chat);
+  const done = await tools.tool('wait', { chat, seconds: 60 });
+  expect(done).toMatch(/^done\n\n.*fake Claude/s);
+
+  // On the linked computer: through the hub, and its answer comes back.
+  const far = await tools.tool('delegate', { task: 'hello', computer: String(linked['name']) });
+  const farChat = /chat (\S+)\./.exec(far)?.[1] ?? '';
+  expect(farChat.startsWith(`${String(linked['id'])}~`)).toBe(true);
+  expect(await tools.tool('wait', { chat: farChat, seconds: 60 })).toMatch(/^done/);
+
+  // Nonsense is said plainly.
+  expect(await tools.tool('delegate', { task: 'x', computer: 'nowhere' })).toContain(
+    'No linked computer "nowhere"',
+  );
+  tools.close();
+  await call(ws, { t: 'machines.unlink', machine: String(linked['id']) });
+  ws.close();
+});
+
+const listedIds = (ws: WsClient): unknown[] =>
+  list(ws.frames.findLast((f) => f.t === 'sessions')?.['sessions']).map((s) => s['id']);
