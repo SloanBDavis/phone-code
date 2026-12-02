@@ -9,6 +9,7 @@ import { picsOf, type Pic } from '../../lib/images';
 import { Icon } from '../../ui/icons';
 import { toast } from '../../ui/overlay';
 import { Thumbs } from '../../ui/thumbs';
+import { TurnChangesChip } from './changes';
 import { Markdown } from './md';
 
 const srcPics = (urls: string[]): Pic[] => urls.map((src, i) => ({ key: `${i}:${src.slice(-24)}`, src }));
@@ -143,7 +144,13 @@ export function NoticeRow({ item }: { item: Signal<ChatItem> }): JSX.Element | n
   );
 }
 
-export function TurnFooter({ item }: { item: Signal<ChatItem> }): JSX.Element | null {
+export function TurnFooter({
+  item,
+  sessionId,
+}: {
+  item: Signal<ChatItem>;
+  sessionId: string;
+}): JSX.Element | null {
   const t = item.value;
   if (t.kind !== 'turn') return null;
   const parts: string[] = [];
@@ -157,7 +164,7 @@ export function TurnFooter({ item }: { item: Signal<ChatItem> }): JSX.Element | 
       ? Math.min(100, Math.round((t.contextTokens / t.contextWindow) * 100))
       : 0;
   if (full > 0) parts.push(`context ${full}%`);
-  return (
+  const footer = (
     <div class={`turn turn-${t.outcome}`} data-testid="chat-item-turn" data-outcome={t.outcome}>
       <span class="turn-line" />
       <span class="turn-text">
@@ -170,5 +177,12 @@ export function TurnFooter({ item }: { item: Signal<ChatItem> }): JSX.Element | 
       </span>
       <span class="turn-line" />
     </div>
+  );
+  if (!t.changes) return footer;
+  return (
+    <>
+      <TurnChangesChip sessionId={sessionId} changes={t.changes} />
+      {footer}
+    </>
   );
 }

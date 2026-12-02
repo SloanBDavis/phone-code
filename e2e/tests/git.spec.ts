@@ -98,3 +98,43 @@ test('deleting a chat removes its snapshots from the repository', async ({ daemo
   await call(chat.ws, { t: 'session.delete', sessionId: chat.id });
   expect(refs()).toBe('');
 });
+
+test('the Changes view: a turn’s changes from its chip, everything not committed from the menu', async ({
+  newPhone,
+}) => {
+  const phone = await newPhone();
+  await phone.page.goto('/?demo=1#/s/demo-vite');
+  const chip = phone.testId('turn-changes');
+  await expect(chip).toContainText('Changed 3 files');
+  await expect(chip).toContainText('+4');
+  await chip.click();
+  const view = phone.testId('changes-view');
+  await expect(view).toHaveAttribute('data-view', 'turn');
+  await expect(phone.testId('git-branch')).toContainText('vite-6');
+  const files = phone.testId('git-file');
+  await expect(files).toHaveCount(3);
+  // A file opens to its diff.
+  await files.nth(1).locator('button').click();
+  await expect(files.nth(1).getByTestId('diff-view')).toContainText('preprocessorOptions');
+  await phone.testId('changes-close').click();
+  await expect(phone.testId('changes-sheet')).toHaveCount(0);
+
+  // From the chat's menu, in another repository: everything not committed, a new file too.
+  await phone.page.goto('/?demo=1#/s/demo-auth');
+  await phone.testId('chat-title').click();
+  await phone.testId('menu-changes').click();
+  await expect(view).toHaveAttribute('data-view', 'worktree');
+  await expect(phone.testId('changes-turn')).toHaveCount(0);
+  await expect(files).toHaveCount(3);
+  await expect(files.last()).toHaveAttribute('data-path', 'docs/clock-skew.md');
+  await expect(phone.testId('changes-summary')).toContainText('3 files');
+});
+
+test('the Changes view outside a repository says so', async ({ newPhone }) => {
+  const phone = await newPhone();
+  // The demo's notes chat is in a folder that is not a repository.
+  await phone.page.goto('/?demo=1#/s/demo-notes');
+  await phone.testId('chat-title').click();
+  await phone.testId('menu-changes').click();
+  await expect(phone.testId('changes-view').getByRole('alert')).toHaveText('not in a git repository');
+});

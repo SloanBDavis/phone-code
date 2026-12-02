@@ -22,6 +22,7 @@ import { basename, copyText, haptic, soon, tildify } from '../../lib/util';
 import { TopBar } from '../../ui/chrome';
 import { usePaneButtons } from '../../ui/drawer';
 import { GlassButton, GlassSurface } from '../../ui/glass';
+import { openChanges } from './changes';
 import { Glyph } from '../../ui/glyph';
 import { Icon, Spinner } from '../../ui/icons';
 import { openMenu, toast } from '../../ui/overlay';
@@ -258,6 +259,13 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
                   },
                 ]
               : []),
+            {
+              label: 'Changes',
+              icon: 'diff',
+              hint: 'not committed',
+              onSelect: () => openChanges(s.id),
+              testid: 'menu-changes',
+            },
             {
               label: 'Copy last response',
               icon: 'copy',

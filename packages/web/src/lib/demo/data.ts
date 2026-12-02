@@ -576,6 +576,8 @@ export function buildDemo(now = Date.now()): DemoSession[] {
       costUsd: 0.41,
       inputTokens: 48_211,
       outputTokens: 5_904,
+      // demo/git.ts has these changes, in the site repository.
+      changes: { files: 3, added: 4, removed: 8, checkpoint: 'demo-site' },
     },
   ];
 
