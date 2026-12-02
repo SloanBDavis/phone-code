@@ -11,8 +11,9 @@ import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GitChangeKind, GitDiff, GitDiffFile } from '@wandr/protocol';
-import type { Repo } from './repo.ts';
+import { emptyTree, type Repo } from './repo.ts';
 import { git, GitError, gitText, safeRev } from './run.ts';
+import { parseNumstat } from './status.ts';
 
 /** A file's hunks longer than this are left out (`tooLarge`). */
 const MAX_FILE_PATCH = 128 * 1024;
@@ -155,7 +156,8 @@ function summarize(files: GitDiffFile[]): GitDiff {
 }
 
 async function runDiff(repo: Repo, revs: string[], path: string | undefined, env?: Record<string, string>) {
-  const args = [...DIFF_ARGS, ...revs, '--', ...(path === undefined ? [] : [`:(literal)${path}`])];
+  const pathspec = path === undefined ? [] : [`:(literal)${path}`];
+  const args = [...DIFF_ARGS, ...revs, '--', ...pathspec];
   try {
     const out = await git(repo.root, args, {
       maxBytes: MAX_OUTPUT,
@@ -166,20 +168,26 @@ async function runDiff(repo: Repo, revs: string[], path: string | undefined, env
   } catch (err) {
     if (err instanceof GitError && err.message.endsWith('output too large')) {
       // Too big to show: the files and their sizes, without hunks.
-      const stat = await gitText(repo.root, [...DIFF_ARGS, '--numstat', ...revs, '--'], env ? { env } : {});
-      const files: GitDiffFile[] = stat
-        .split('\n')
-        .filter(Boolean)
-        .map((l) => {
-          const [a, r, ...p] = l.split('\t');
-          const f: GitDiffFile = { path: unquote(p.join('\t')), kind: 'modified', tooLarge: true };
-          if (a === '-') f.binary = true;
-          else {
-            f.added = Number(a);
-            f.removed = Number(r);
-          }
-          return f;
-        });
+      const stat = await gitText(
+        repo.root,
+        [...DIFF_ARGS, '--numstat', '-z', ...revs, '--', ...pathspec],
+        env ? { env } : {},
+      );
+      const files: GitDiffFile[] = [];
+      for (const [p, n] of parseNumstat(stat)) {
+        const f: GitDiffFile = {
+          path: p,
+          kind: n.from === undefined ? 'modified' : 'renamed',
+          ...(n.from === undefined ? {} : { from: n.from }),
+          tooLarge: true,
+        };
+        if (n.binary === true) f.binary = true;
+        else {
+          f.added = n.added ?? 0;
+          f.removed = n.removed ?? 0;
+        }
+        files.push(f);
+      }
       return { ...summarize(files), truncated: true };
     }
     throw err;
@@ -207,9 +215,7 @@ export async function diffWorktree(repo: Repo, path?: string): Promise<GitDiff> 
       // An index git cannot copy (a split index, say): the tracked files only, read from the real one.
       env = undefined;
     }
-    const base = repo.hasHead
-      ? 'HEAD'
-      : (await gitText(repo.root, ['hash-object', '-t', 'tree', '--stdin'], { stdin: '' })).trim();
+    const base = repo.hasHead ? 'HEAD' : await emptyTree(repo);
     return await runDiff(repo, [base], path, env);
   } finally {
     await rm(dir, { recursive: true, force: true });

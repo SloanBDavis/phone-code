@@ -1,5 +1,5 @@
 /**
- * The one way the daemon runs git (docs/design/git.md, "run.ts").
+ * The one way the daemon runs git.
  *
  * - Never takes optional locks (status would otherwise grab index.lock from
  *   under the agent), never prompts for credentials, never starts a gc.
@@ -9,6 +9,7 @@
  *   whole group is killed: a hung ssh or credential helper under it would
  *   otherwise keep its output open, and the call waiting, after git is gone.
  */
+import { stat } from 'node:fs/promises';
 import { UserError } from '../util/errors.ts';
 
 /** git failed in a way worth showing (its own message, trimmed). */
@@ -58,6 +59,8 @@ const DROP = new Set([
   'GIT_PREFIX',
 ]);
 
+const decoder = new TextDecoder();
+
 let running = 0;
 const waiting: Array<() => void> = [];
 
@@ -85,13 +88,32 @@ function baseEnv(extra: Record<string, string> | undefined): Record<string, stri
   };
 }
 
-/** The first line of what git said, without its "fatal: " prefix. */
-function messageOf(stderr: string, args: readonly string[]): string {
-  const line = stderr
+const meaningful = (text: string): string[] =>
+  text
     .split('\n')
     .map((l) => l.trim())
-    .find((l) => l !== '' && !l.startsWith('hint:'));
+    .filter((l) => l !== '' && !l.startsWith('hint:'));
+
+/**
+ * The first line of what git said, without its "fatal: " prefix. Hooks print
+ * on stdout: with nothing on stderr, the last line there says why.
+ */
+function messageOf(stderr: string, stdout: string, args: readonly string[]): string {
+  const line = meaningful(stderr)[0] ?? meaningful(stdout).at(-1);
   return line?.replace(/^(fatal|error): /, '') ?? `git ${args[0] ?? ''} failed`;
+}
+
+/** Why git could not be started: no git at all, or no such folder (both are ENOENT). */
+async function spawnError(err: unknown, cwd: string): Promise<GitError> {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : '';
+  if (code !== 'ENOENT') return new GitError(`could not run git in ${cwd}`, null, '');
+  let there = false;
+  try {
+    there = (await stat(cwd)).isDirectory();
+  } catch {
+    // Not there: said below.
+  }
+  return new GitError(there ? 'git is not installed' : `${cwd} does not exist`, null, '');
 }
 
 /** Runs `git <args>` in `cwd`. Fails with GitError on a non-zero exit (except okCodes). */
@@ -110,12 +132,7 @@ export async function git(cwd: string, args: readonly string[], opts: GitOptions
         detached: true,
       });
     } catch (err) {
-      const code = typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : '';
-      throw new GitError(
-        code === 'ENOENT' ? 'git is not installed' : `could not run git in ${cwd}`,
-        null,
-        '',
-      );
+      throw await spawnError(err, cwd);
     }
     const group = proc.pid;
     const killGroup = (): void => {
@@ -150,22 +167,20 @@ export async function git(cwd: string, args: readonly string[], opts: GitOptions
     ]).finally(() => clearTimeout(timer));
     if (stopped.why === 'size') throw new GitError(`git ${args[0] ?? ''}: output too large`, null, '');
     if (stopped.why === 'timeout') throw new GitError(`git ${args[0] ?? ''} took too long`, null, stderr);
-    if (code !== 0 && !(opts.okCodes ?? []).includes(code)) {
-      throw new GitError(messageOf(stderr, args), code, stderr);
-    }
     const stdout = new Uint8Array(size);
     let at = 0;
     for (const c of chunks) {
       stdout.set(c, at);
       at += c.byteLength;
     }
+    if (code !== 0 && !(opts.okCodes ?? []).includes(code)) {
+      throw new GitError(messageOf(stderr, decoder.decode(stdout), args), code, stderr);
+    }
     return { stdout, code };
   } finally {
     release();
   }
 }
-
-const decoder = new TextDecoder();
 
 /** stdout as text. */
 export async function gitText(cwd: string, args: readonly string[], opts?: GitOptions): Promise<string> {
@@ -181,7 +196,7 @@ export function splitZ(text: string): string[] {
 
 /** A ref or revision from outside: never an option, never anything odd. */
 export function safeRev(rev: string): string {
-  if (rev === '' || rev.startsWith('-') || /[\s\0~^:?*[\\]/.test(rev.replace(/\^\{tree\}$/, ''))) {
+  if (rev === '' || rev.startsWith('-') || /[\s\0~^:?*[\\]/.test(rev)) {
     throw new GitError(`not a revision: ${rev}`, null, '');
   }
   return rev;

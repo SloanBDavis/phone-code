@@ -2,10 +2,11 @@
  * A repository's status: branch, upstream, and the changed files with lines
  * added and removed. Read-only and lock-free (run.ts).
  */
-import { open } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { GitChangeKind, GitFileChange, GitStatus } from '@wandr/protocol';
-import type { Repo } from './repo.ts';
+import { emptyTree, type Repo } from './repo.ts';
 import { gitText, splitZ } from './run.ts';
 
 /** Files listed at most; more sets `truncated`. */
@@ -90,23 +91,38 @@ export function parsePorcelainV2(text: string): { branch: Branch; entries: Entry
   return { branch, entries };
 }
 
+interface Numstat {
+  added?: number;
+  removed?: number;
+  binary?: boolean;
+  /** A rename's old path. */
+  from?: string;
+}
+
 /** `git diff --numstat -z`, by path: lines added and removed, or binary. */
-export function parseNumstat(
-  text: string,
-): Map<string, { added?: number; removed?: number; binary?: boolean }> {
-  const out = new Map<string, { added?: number; removed?: number; binary?: boolean }>();
+export function parseNumstat(text: string): Map<string, Numstat> {
+  const out = new Map<string, Numstat>();
   const records = splitZ(text);
   for (let i = 0; i < records.length; i++) {
-    const [a, r, path] = (records[i] ?? '').split('\t');
-    if (a === undefined || r === undefined) continue;
+    // Only the first two tabs: a path may have tabs of its own.
+    const rec = records[i] ?? '';
+    const t1 = rec.indexOf('\t');
+    const t2 = t1 < 0 ? -1 : rec.indexOf('\t', t1 + 1);
+    if (t2 < 0) continue;
+    const a = rec.slice(0, t1);
+    const r = rec.slice(t1 + 1, t2);
+    const path = rec.slice(t2 + 1);
     // A rename: "a\tr\t" NUL from NUL to.
-    let target = path;
+    let target: string | undefined = path;
+    let from: string | undefined;
     if (target === '') {
-      i++;
+      from = records[++i];
       target = records[++i];
     }
     if (target === undefined) continue;
-    out.set(target, a === '-' ? { binary: true } : { added: Number(a), removed: Number(r) });
+    const n: Numstat = a === '-' ? { binary: true } : { added: Number(a), removed: Number(r) };
+    if (from !== undefined) n.from = from;
+    out.set(target, n);
   }
   return out;
 }
@@ -115,7 +131,10 @@ export function parseNumstat(
 async function countLines(path: string): Promise<{ added: number } | { binary: true } | undefined> {
   let fh;
   try {
-    fh = await open(path, 'r');
+    // Regular files only, never through a symlink: opening a FIFO would block (a threadpool
+    // thread with it) for good. The flags cover a file swapped between the two calls.
+    if (!(await lstat(path)).isFile()) return undefined;
+    fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const st = await fh.stat();
     if (!st.isFile() || st.size > COUNT_UNTRACKED_BYTES) return undefined;
     const buf = new Uint8Array(st.size);
@@ -130,11 +149,6 @@ async function countLines(path: string): Promise<{ added: number } | { binary: t
   } finally {
     await fh?.close();
   }
-}
-
-/** The empty tree's id in this repository's hash (sha1 or sha256). */
-async function emptyTree(repo: Repo): Promise<string> {
-  return (await gitText(repo.root, ['hash-object', '-t', 'tree', '--stdin'], { stdin: '' })).trim();
 }
 
 export async function readStatus(repo: Repo): Promise<GitStatus> {
