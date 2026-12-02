@@ -9,16 +9,22 @@
  * `git for-each-ref refs/wandr` lists them, and deleting the chat removes them.
  *
  * A snapshot that takes longer than its budget is given up: that turn shows no
- * changes rather than holding up the agent.
+ * changes rather than holding up the agent. Untracked files over MAX_UNTRACKED_BYTES
+ * are left out: every snapshot would otherwise copy them into the user's object
+ * store again, kept there by the refs for KEEP_TURNS turns.
+ *
+ * A message the agent takes in the middle of a turn becomes the next turn: it
+ * follows the one that runs, and starts from that one's end snapshot.
  */
-import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, lstat, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GitDiff, TurnChanges } from '@wandr/protocol';
 import { log } from '../log.ts';
 import { diffRevs } from './diff.ts';
 import { findRepo, type Repo } from './repo.ts';
-import { git, gitText, splitZ } from './run.ts';
+import { git, GitError, gitText, splitZ } from './run.ts';
+import { parseNumstat } from './status.ts';
 
 const PREFIX = 'refs/wandr/checkpoints';
 /** How long the snapshot at the start of a turn may hold up the message. */
@@ -28,6 +34,13 @@ const END_BUDGET_MS = 15_000;
 const REUSE_END_MS = 2000;
 /** Turns whose snapshots a chat keeps. */
 const KEEP_TURNS = 100;
+/** Untracked files bigger than this stay out of snapshots (a dataset, a build left lying around). */
+const MAX_UNTRACKED_BYTES = 20 * 1024 * 1024;
+/**
+ * What listing the untracked files may print. More means a repository with no
+ * .gitignore for its dependencies: the snapshot is given up, not made of them all.
+ */
+const MAX_UNTRACKED_LIST = 2 * 1024 * 1024;
 
 /** Who made a snapshot: not the user (who may have no identity configured). */
 const IDENTITY = {
@@ -39,7 +52,32 @@ const IDENTITY = {
 
 const SAFE = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** A commit of the working tree as it is now (ignored files left out). */
+/** Untracked files (not ignored) too big to snapshot, relative to the top level. */
+async function bigUntracked(repo: Repo, timeoutMs: number): Promise<string[]> {
+  let out: string;
+  try {
+    out = await gitText(repo.root, ['ls-files', '--others', '--exclude-standard', '-z'], {
+      timeoutMs,
+      maxBytes: MAX_UNTRACKED_LIST,
+    });
+  } catch (err) {
+    if (err instanceof GitError && err.message.endsWith('output too large'))
+      throw new GitError('too many untracked files to snapshot', null, '');
+    throw err;
+  }
+  const paths = splitZ(out);
+  const sizes = await Promise.all(
+    paths.map((p) =>
+      lstat(join(repo.root, p)).then(
+        (st) => (st.isFile() ? st.size : 0),
+        () => 0,
+      ),
+    ),
+  );
+  return paths.filter((_, i) => (sizes[i] ?? 0) > MAX_UNTRACKED_BYTES);
+}
+
+/** A commit of the working tree as it is now (ignored files and big untracked ones left out). */
 export async function snapshot(repo: Repo, budgetMs: number): Promise<string> {
   const deadline = Date.now() + budgetMs;
   const left = (): number => Math.max(500, deadline - Date.now());
@@ -49,7 +87,14 @@ export async function snapshot(repo: Repo, budgetMs: number): Promise<string> {
     // A copy of the real index: its stat data spares reading files that did not change.
     await copyFile(join(repo.gitDir, 'index'), index).catch(() => undefined);
     const env = { GIT_INDEX_FILE: index, ...IDENTITY };
-    await git(repo.root, ['add', '--all', '--ignore-errors', '--', '.'], { env, timeoutMs: left() });
+    const big = await bigUntracked(repo, left());
+    // The pathspecs on stdin: there may be more big files than a command line holds.
+    const spec = ['.', ...big.map((p) => `:(exclude,literal)${p}`)];
+    await git(
+      repo.root,
+      ['add', '--all', '--ignore-errors', '--pathspec-from-file=-', '--pathspec-file-nul'],
+      { env, timeoutMs: left(), stdin: `${spec.join('\0')}\0` },
+    );
     const tree = (await gitText(repo.root, ['write-tree'], { env, timeoutMs: left() })).trim();
     const parent = repo.hasHead ? ['-p', 'HEAD'] : [];
     const commit = await gitText(
@@ -74,6 +119,8 @@ export class Checkpoints {
   private started: { turn: string; commit: string } | undefined;
   /** The last turn's end: the next turn, sent right after it, starts from it. */
   private lastEnd: { commit: string; at: number } | undefined;
+  /** Messages the agent took in the middle of a turn, oldest first: each is the turn after. */
+  private followers: string[] = [];
   /**
    * One snapshot at a time, in order: a message queued behind a turn goes out as
    * that turn ends, and its start must not be taken before the end it follows.
@@ -104,6 +151,8 @@ export class Checkpoints {
   start(turn: string): Promise<void> {
     return this.serial(async () => {
       this.started = undefined;
+      // A turn that starts afresh: whatever was taken in the middle of the last one is past.
+      this.followers = [];
       if (!SAFE.test(this.chatId) || !SAFE.test(turn)) return;
       const last = this.lastEnd;
       this.lastEnd = undefined;
@@ -123,6 +172,38 @@ export class Checkpoints {
     });
   }
 
+  /** Turn `turn` (a user message id) was taken in the middle of the turn that runs: it comes after it. */
+  follow(turn: string): Promise<void> {
+    return this.serial(() => {
+      if (!SAFE.test(turn)) return Promise.resolve();
+      const last = this.lastEnd;
+      // The turn it was sent in ended already: it starts from that end.
+      if (this.started === undefined && last !== undefined && Date.now() - last.at < REUSE_END_MS) {
+        this.lastEnd = undefined;
+        this.started = { turn, commit: last.commit };
+      } else {
+        this.followers.push(turn);
+      }
+      return Promise.resolve();
+    });
+  }
+
+  /** It was not sent after all (the agent failed to take it). */
+  unfollow(turn: string): Promise<void> {
+    return this.serial(() => {
+      this.followers = this.followers.filter((t) => t !== turn);
+      return Promise.resolve();
+    });
+  }
+
+  /** `start` was taken for a message that did not go out after all (taken back, stopped). */
+  cancel(turn: string): Promise<void> {
+    return this.serial(() => {
+      if (this.started?.turn === turn) this.started = undefined;
+      return Promise.resolve();
+    });
+  }
+
   /** After the turn that `start` began: what it changed, or undefined (nothing, or no snapshot). */
   end(): Promise<TurnChanges | undefined> {
     return this.serial(() => this.finish());
@@ -131,40 +212,32 @@ export class Checkpoints {
   private async finish(): Promise<TurnChanges | undefined> {
     const started = this.started;
     this.started = undefined;
+    const follower = this.followers.shift();
     const repo = this.repo;
-    if (started === undefined || repo === undefined) return undefined;
+    if (repo === undefined || (started === undefined && follower === undefined)) return undefined;
     try {
       const commit = await snapshot(repo, END_BUDGET_MS);
       this.lastEnd = { commit, at: Date.now() };
+      // The next turn was sent during this one: it starts where this one ends.
+      if (follower !== undefined) this.started = { turn: follower, commit };
+      if (started === undefined) return undefined;
       const { turn } = started;
       await git(repo.root, ['update-ref', '--stdin'], {
         stdin:
           `update ${refOf(this.chatId, turn, 'start')} ${started.commit}\n` +
           `update ${refOf(this.chatId, turn, 'end')} ${commit}\n`,
       });
-      const stat = await gitText(repo.root, [
-        'diff',
-        '--numstat',
-        '-z',
-        '--find-renames',
-        started.commit,
-        commit,
-        '--',
-      ]);
-      let files = 0;
+      const stat = parseNumstat(
+        await gitText(repo.root, ['diff', '--numstat', '-z', '--find-renames', started.commit, commit, '--']),
+      );
       let added = 0;
       let removed = 0;
-      const records = splitZ(stat);
-      for (let i = 0; i < records.length; i++) {
-        const [a, r, path] = (records[i] ?? '').split('\t');
-        if (a === undefined || r === undefined) continue;
-        if (path === '') i += 2; // a rename: from and to follow
-        files++;
-        added += a === '-' ? 0 : Number(a);
-        removed += r === '-' ? 0 : Number(r);
+      for (const n of stat.values()) {
+        added += n.added ?? 0;
+        removed += n.removed ?? 0;
       }
       void this.prune(repo);
-      return files === 0 ? undefined : { files, added, removed, checkpoint: turn };
+      return stat.size === 0 ? undefined : { files: stat.size, added, removed, checkpoint: turn };
     } catch (err) {
       log.debug(`no checkpoint at the end of a turn in ${this.chatId}`, err);
       return undefined;

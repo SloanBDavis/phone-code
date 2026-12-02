@@ -123,3 +123,77 @@ describe('PrWatcher', () => {
     expect(c.events).toEqual([]);
   });
 });
+
+describe('PrWatcher, one pull request after another', () => {
+  test('a chat that opens another pull request starts over with it: its comments so far are not news', async () => {
+    let next = snap({}, 2);
+    const c = chat('a', PR);
+    const w = new PrWatcher(
+      () => [c],
+      60_000,
+      () => Promise.resolve(next),
+    );
+    await w.sweep();
+    c.info.pr = { ...PR, number: 13 };
+    next = snap({ number: 13 }, 7);
+    await w.sweep();
+    expect(c.events).toEqual([]);
+  });
+
+  test('a chat that is gone is forgotten: back again, its first read is a baseline', async () => {
+    let next = snap({}, 2);
+    const c = chat('a', PR);
+    let chats = [c];
+    const w = new PrWatcher(
+      () => chats,
+      60_000,
+      () => Promise.resolve(next),
+    );
+    await w.sweep();
+    chats = [];
+    await w.sweep();
+    chats = [c];
+    next = snap({}, 5);
+    await w.sweep();
+    expect(c.events).toEqual([]);
+  });
+
+  test('the pull request is set again only when it changed', async () => {
+    let sets = 0;
+    let next = snap({}, 0);
+    const c = chat('a', PR);
+    c.setPr = (p) => {
+      sets += 1;
+      c.info.pr = p;
+    };
+    const w = new PrWatcher(
+      () => [c],
+      60_000,
+      () => Promise.resolve(next),
+    );
+    await w.sweep();
+    await w.sweep();
+    expect(sets).toBe(0);
+    next = snap({ checks: 'passing' }, 0);
+    await w.sweep();
+    await w.sweep();
+    expect(sets).toBe(1);
+  });
+
+  test('a read that comes back after the chat got another pull request changes nothing', async () => {
+    const c = chat('a', PR);
+    const opened: GitPr = { ...PR, number: 13, url: 'https://github.com/o/r/pull/13' };
+    const w = new PrWatcher(
+      () => [c],
+      60_000,
+      () => {
+        // While #12 is read, #13 is opened from the app.
+        c.info.pr = opened;
+        return Promise.resolve(snap({ checks: 'failing' }, 3));
+      },
+    );
+    await w.sweep();
+    expect(c.info.pr).toBe(opened);
+    expect(c.events).toEqual([]);
+  });
+});

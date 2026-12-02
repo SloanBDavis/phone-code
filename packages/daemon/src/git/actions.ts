@@ -7,6 +7,7 @@
  * to one repository go one at a time.
  */
 import type { GitPr, GitPrState } from '@wandr/protocol';
+import { log } from '../log.ts';
 import { UserError } from '../util/errors.ts';
 import { isRecord } from '../util/guards.ts';
 import type { Repo } from './repo.ts';
@@ -34,23 +35,67 @@ function serial<T>(repo: Repo, op: () => Promise<T>): Promise<T> {
 /**
  * Commits what is not committed: every change, or only `paths` (relative to
  * the top level). Untracked files are added; ignored ones never are.
+ *
+ * Everything goes through the user's own index. When the commit fails (a hook
+ * says no) the index is put back as it was, not left with everything staged.
  */
 export async function commit(repo: Repo, message: string, paths?: readonly string[]): Promise<void> {
   const msg = message.trim();
   if (msg === '') throw new UserError('A commit needs a message.');
+  if (paths !== undefined && paths.length === 0) throw new UserError('No files to commit.');
   await serial(repo, async () => {
-    const spec = paths === undefined ? ['.'] : paths.map((p) => `:(literal)${p}`);
-    if (spec.length === 0) throw new UserError('No files to commit.');
-    await git(repo.root, ['add', '--all', '--', ...spec], { timeoutMs: 60_000 });
-    // git says "nothing to commit" on stdout, and its failure would say nothing useful.
-    const staged = await git(repo.root, ['diff', '--cached', '--quiet', '--', ...spec], { okCodes: [1] });
-    if (staged.code === 0) throw new UserError('Nothing to commit: those files have no changes.');
-    // Only these paths: what else is staged stays staged, out of this commit.
-    await git(repo.root, ['commit', '--file=-', '--', ...spec], {
-      stdin: `${msg}\n`,
-      timeoutMs: COMMIT_TIMEOUT_MS,
-    });
+    // Every change: no pathspec at all, which a commit that ends a merge needs (git refuses
+    // "a partial commit during a merge", and a pathspec makes one partial).
+    const spec = paths === undefined ? [] : ['--', ...paths.map((p) => `:(literal)${p}`)];
+    // An index with conflicts in it has no tree: there is nothing to put back then.
+    const saved = await gitText(repo.root, ['write-tree']).then(
+      (t) => t.trim(),
+      () => undefined,
+    );
+    try {
+      await git(repo.root, ['add', '--all', ...spec], { timeoutMs: 60_000 });
+      // git says "nothing to commit" on stdout, and its failure would say nothing useful.
+      // A merge is committed even when it brings no change.
+      const staged = await git(repo.root, ['diff', '--cached', '--quiet', ...spec], { okCodes: [1] });
+      if (staged.code === 0 && !(await merging(repo)))
+        throw new UserError('Nothing to commit: those files have no changes.');
+      // Only these paths: what else is staged stays staged, out of this commit.
+      try {
+        await git(repo.root, ['commit', '--file=-', ...spec], {
+          stdin: `${msg}\n`,
+          timeoutMs: COMMIT_TIMEOUT_MS,
+        });
+      } catch (err) {
+        throw hookError(err);
+      }
+    } catch (err) {
+      if (saved !== undefined)
+        await git(repo.root, ['read-tree', saved]).catch((e: unknown) =>
+          log.warn('could not restore the index', e),
+        );
+      throw err;
+    }
   });
+}
+
+/**
+ * A commit a hook turned down: git passes on what the hook printed (on stderr)
+ * and adds nothing of its own, and a hook's verdict is its last line, not its first.
+ */
+function hookError(err: unknown): unknown {
+  if (!(err instanceof GitError)) return err;
+  const lines = err.stderr
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '' && !l.startsWith('hint:'));
+  if (lines.length === 0 || lines.some((l) => /^(fatal|error):/.test(l))) return err;
+  return new GitError(lines.at(-1) ?? err.message, err.code, err.stderr);
+}
+
+/** A merge waits to be committed. */
+async function merging(repo: Repo): Promise<boolean> {
+  const head = await git(repo.root, ['rev-parse', '--quiet', '--verify', 'MERGE_HEAD'], { okCodes: [1] });
+  return head.code === 0;
 }
 
 /** The remote to push a branch with no upstream to: origin, else the only one. */
@@ -86,9 +131,23 @@ export function push(repo: Repo): Promise<void> {
     try {
       await git(repo.root, args, { timeoutMs: PUSH_TIMEOUT_MS });
     } catch (err) {
-      if (err instanceof GitError && /rejected|non-fast-forward|fetch first/i.test(err.stderr)) {
+      if (!(err instanceof GitError)) throw err;
+      // Behind the remote: pulling is the answer.
+      if (/non-fast-forward|fetch first/i.test(err.stderr)) {
         throw new UserError(
           'The remote has commits this branch does not: pull them first (or ask the agent to).',
+        );
+      }
+      // The remote itself said no (a hook, a protected branch): what it said, not a pull.
+      const declined = /\[remote rejected\][^\n]*\(([^)\n]*)\)/.exec(err.stderr);
+      if (declined !== null) {
+        const said = err.stderr
+          .split('\n')
+          .filter((l) => l.startsWith('remote:'))
+          .map((l) => l.slice('remote:'.length).trim())
+          .findLast((l) => l !== '');
+        throw new UserError(
+          `The remote turned the push down (${declined[1] ?? 'rejected'})${said === undefined ? '' : `: ${said}`}`,
         );
       }
       throw err;
@@ -122,7 +181,8 @@ async function gh(repo: Repo, args: string[], stdin?: string): Promise<string> {
     if (/auth login|not logged in|authentication/i.test(err)) {
       throw new GhUnavailable('GitHub CLI (gh) is not signed in: run `gh auth login` on this computer.');
     }
-    throw new GhError(err.trim().split('\n').at(-1) ?? `gh ${args[0] ?? ''} failed`, err);
+    const last = err.trim().split('\n').at(-1)?.trim() ?? '';
+    throw new GhError(last === '' ? `gh ${args[0] ?? ''} failed` : last, err);
   }
   return out;
 }
@@ -216,16 +276,44 @@ function asPr(v: unknown): GitPr | undefined {
   };
 }
 
-const count = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
+/**
+ * Comments and reviews on a pull request (gh's `comments` and `reviews`), but
+ * for those by `me`: the user's own, and the agent's, which comments as them.
+ */
+export function activityOf(raw: Record<string, unknown>, me: string | undefined): number {
+  const byOthers = (v: unknown): number =>
+    Array.isArray(v)
+      ? v.filter(
+          (c) => me === undefined || !isRecord(c) || !isRecord(c['author']) || c['author']['login'] !== me,
+        ).length
+      : 0;
+  return byOthers(raw['comments']) + byOthers(raw['reviews']);
+}
 
-/** A pull request as the watcher reads it: and how much was said on it (comments and reviews). */
+/** Who gh is signed in as; asked once (again after a failure). */
+let login: Promise<string> | undefined;
+
+async function signedIn(repo: Repo): Promise<string | undefined> {
+  login ??= gh(repo, ['api', 'user', '--jq', '.login']).then((out) => out.trim());
+  try {
+    const me = await login;
+    return me === '' ? undefined : me;
+  } catch {
+    login = undefined;
+    return undefined;
+  }
+}
+
+/** A pull request as the watcher reads it: and how much others said on it (comments and reviews). */
 export async function watchPr(repo: Repo, n: number): Promise<{ pr: GitPr; activity: number }> {
-  const raw: unknown = JSON.parse(
-    await gh(repo, ['pr', 'view', String(n), '--json', `${PR_FIELDS},comments,reviews`]),
-  );
+  const [out, me] = await Promise.all([
+    gh(repo, ['pr', 'view', String(n), '--json', `${PR_FIELDS},comments,reviews`]),
+    signedIn(repo),
+  ]);
+  const raw: unknown = JSON.parse(out);
   const pr = asPr(raw);
   if (pr === undefined || !isRecord(raw)) throw new UserError(`GitHub did not describe #${n}.`);
-  return { pr, activity: count(raw['comments']) + count(raw['reviews']) };
+  return { pr, activity: activityOf(raw, me) };
 }
 
 /** The pull request of the branch checked out, if it has one. */
