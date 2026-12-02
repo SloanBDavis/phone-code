@@ -349,4 +349,5 @@ A stand-in for GitHub's `gh`, for pull requests (`tests/git.spec.ts`): put `e2e/
 first on the daemon's `PATH` and set `FAKE_GH_DIR`. Its one pull request is
 `$FAKE_GH_DIR/pr.json`, in the shape of `gh pr view --json`; a test edits it to make checks
 fail, comments arrive or the pull request merge. `gh pr create` writes it (#7, a check
-running); with no file, `gh pr view` says the branch has none.
+running); with no file, `gh pr view` says the branch has none. `gh api user` says it is
+signed in as `wandr-tester`: comments by that author are the agent's own.

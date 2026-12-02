@@ -24,7 +24,7 @@ import { JsonWriter, randomId, readJson } from '../util/files.ts';
 import { isRecord } from '../util/guards.ts';
 import { ChatSession, type ChatDeps } from './chat.ts';
 import { TerminalSession, type TerminalDeps } from './terminal.ts';
-import type { ChangeKind, PersistedSession, SessionHost } from './types.ts';
+import type { AttentionReason, ChangeKind, PersistedSession, SessionHost } from './types.ts';
 
 const STRUCTURE_DEBOUNCE_MS = 30;
 const ACTIVITY_DEBOUNCE_MS = 1000;
@@ -37,7 +37,7 @@ export type AnySession = ChatSession | TerminalSession;
 export interface ManagerEvents {
   /** Session list changed (already debounced). */
   sessions(list: SessionInfo[]): void;
-  attention(session: SessionInfo, reason: 'waiting' | 'turn'): void;
+  attention(session: SessionInfo, reason: AttentionReason): void;
 }
 
 function isPersisted(v: unknown): v is PersistedSession {
@@ -140,7 +140,7 @@ export class SessionManager implements SessionHost {
     }
   }
 
-  attention(session: SessionInfo, reason: 'waiting' | 'turn'): void {
+  attention(session: SessionInfo, reason: AttentionReason): void {
     this.events.attention(session, reason);
   }
 
@@ -275,7 +275,8 @@ export class SessionManager implements SessionHost {
         // It writes text: nothing in the folder may change.
         ...(modes.includes('plan') ? { permissionMode: 'plan' as const } : {}),
       },
-      { ...this.chatDeps(), host: quiet },
+      // Nobody sees its turns: no snapshots of the repository for them.
+      { ...this.chatDeps(), host: quiet, checkpoints: false },
       { parentId, fork },
     );
     try {

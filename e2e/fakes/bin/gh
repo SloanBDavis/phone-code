@@ -5,6 +5,7 @@
 //
 //   gh pr view [n] --json fields       prints pr.json (or "no pull requests found", exit 1)
 //   gh pr create --title t --body-file - [--draft]   writes pr.json, prints its URL
+//   gh api user --jq .login            prints who it is signed in as: wandr-tester
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -45,6 +46,8 @@ if (cmd === 'pr' && sub === 'view') {
   };
   fs.writeFileSync(file, JSON.stringify(pr));
   console.log(pr.url);
+} else if (cmd === 'api' && sub === 'user') {
+  console.log('wandr-tester');
 } else {
   console.error(`fake gh: ${process.argv.slice(2).join(' ')} is not scripted`);
   process.exit(2);
