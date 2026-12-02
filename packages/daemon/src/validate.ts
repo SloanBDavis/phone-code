@@ -162,6 +162,20 @@ function parseObject(o: Obj): ClientMessage {
     case 'cursor.disconnect':
     case 'host.info':
       return { t, id: str(o, 'id', ID_MAX, 1) };
+    case 'git.status':
+      return { t, id: str(o, 'id', ID_MAX, 1), sessionId: str(o, 'sessionId', ID_MAX, 1) };
+    case 'git.diff': {
+      const scope = obj(o['scope'], 'scope');
+      const kind = oneOf(scope, 'kind', ['worktree', 'turn'] as const);
+      const path = optStr(o, 'path', 4096);
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        sessionId: str(o, 'sessionId', ID_MAX, 1),
+        scope: kind === 'turn' ? { kind, checkpoint: str(scope, 'checkpoint', 64, 1) } : { kind },
+        ...(path === undefined ? {} : { path }),
+      };
+    }
     case 'fs.list': {
       const path = optStr(o, 'path', 4096);
       return { t, id: str(o, 'id', ID_MAX, 1), ...(path === undefined ? {} : { path }) };

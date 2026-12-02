@@ -6,6 +6,7 @@ import {
   type Attachment,
   type ChatItem,
   type CreateSessionParams,
+  type GitDiff,
   type ImageRef,
   type NoticeItem,
   type PermissionDecision,
@@ -23,6 +24,7 @@ import {
   type AgentEvents,
   type AgentSession,
 } from '../agents/types.ts';
+import { Checkpoints } from '../git/checkpoints.ts';
 import { imagePathsIn } from '../images/markdown.ts';
 import { sniffImage } from '../images/sniff.ts';
 import type { ImageStore } from '../images/store.ts';
@@ -129,6 +131,8 @@ export class ChatSession implements LiveSession {
   private readonly sentKeys = new Map<string, string>();
   /** The user was already called for the question or permission that waits now. */
   private alerted = false;
+  /** Snapshots of the chat's repository around each turn: what the turn changed (git/checkpoints.ts). */
+  private readonly checkpoints: Checkpoints;
 
   private constructor(
     private readonly deps: ChatDeps,
@@ -147,6 +151,7 @@ export class ChatSession implements LiveSession {
     this.autoTitle = !titleLocked;
     this.nativeSessionId = nativeSessionId;
     this.fork = fork;
+    this.checkpoints = new Checkpoints(info.cwd, info.id);
   }
 
   static create(
@@ -436,12 +441,38 @@ export class ChatSession implements LiveSession {
       this.info.context = { tokens: item.contextTokens, window: item.contextWindow };
       this.deps.host.changed('structure');
     }
+    // What the turn changed in the repository; the turn is sent again with it (amend).
+    if (item.kind === 'turn' && item.changes === undefined) void this.recordChanges(item.id);
     if (item.kind === 'turn' && this.fork !== undefined && 'from' in this.fork) {
       // The fork has a conversation of its own now: from here on it resumes that.
       this.fork = undefined;
       this.deps.host.changed('structure');
     }
     this.scanImages(item);
+  }
+
+  /** A turn's changes, once its end snapshot is taken: the turn item again, with them. */
+  private async recordChanges(turnId: string): Promise<void> {
+    const changes = await this.checkpoints.end();
+    if (changes === undefined || this.disposed) return;
+    const at = this.index.get(turnId);
+    const item = at === undefined ? undefined : this.items[at];
+    if (item?.kind !== 'turn') return;
+    this.amend({ ...item, changes });
+  }
+
+  /** Replace an item without what upsert does for news (attention, previews, the queue). */
+  private amend(item: ChatItem): void {
+    this.flushDelta();
+    this.place(item);
+    this.seq += 1;
+    this.emit({ t: 'chat.item', sessionId: this.info.id, seq: this.seq, item });
+    this.file.touch(item);
+  }
+
+  /** What a turn changed, file by file (`TurnChanges.checkpoint`). */
+  turnDiff(checkpoint: string, path?: string): Promise<GitDiff> {
+    return this.checkpoints.diff(checkpoint, path);
   }
 
   private delta(itemId: string, text: string): void {
@@ -721,17 +752,20 @@ export class ChatSession implements LiveSession {
           ...(next.files === undefined ? {} : { attachments: next.files }),
         });
         // oxlint-disable-next-line no-await-in-loop -- see above
-        await this.deliver(next.text, attachments);
+        await this.deliver(next.id, next.text, attachments);
       }
     } finally {
       this.pumping = false;
     }
   }
 
-  private async deliver(text: string, attachments: AgentAttachment[]): Promise<void> {
+  private async deliver(id: string, text: string, attachments: AgentAttachment[]): Promise<void> {
     // No await when the agent runs: it said it can take the message now, not later.
     const agent = this.agent ?? (await this.ensureAgent());
     if (agent === undefined) return;
+    // A message that starts a turn (not one the agent takes in the middle of its turn):
+    // the repository as it is before the agent touches it.
+    const startsTurn = this.info.status !== 'running' && this.info.status !== 'waiting';
     // A pending permission / question keeps the session `waiting`: the adapter only
     // reports status changes, so it would not correct an overwrite here.
     if (this.info.status !== 'waiting') this.setStatus('running');
@@ -742,6 +776,7 @@ export class ChatSession implements LiveSession {
       this.deps.host.changed('structure');
     }
     try {
+      if (startsTurn) await this.checkpoints.start(id);
       await agent.send(body, attachments.length > 0 ? attachments : undefined);
     } catch (err) {
       this.notice('error', `Failed to send: ${err instanceof Error ? err.message : String(err)}`);
@@ -899,6 +934,7 @@ export class ChatSession implements LiveSession {
 
   async removeFiles(): Promise<void> {
     await Promise.all([
+      this.checkpoints.drop(),
       this.file.remove(),
       this.deps.images.removeSession(this.info.id),
       rm(this.uploadsDir(), { recursive: true, force: true }),

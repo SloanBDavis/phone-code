@@ -1,3 +1,4 @@
+import { demoGitDiff, demoGitStatus } from './git';
 import {
   DEFAULT_AGENT,
   PROTOCOL_VERSION,
@@ -804,6 +805,19 @@ export class DemoTransport implements Transport {
       case 'push.unsubscribe':
         this.ok(msg.id);
         return;
+      case 'git.status': {
+        const sim = this.sims.get(msg.sessionId);
+        if (!sim) this.fail(msg.id, 'session not found');
+        else this.ok(msg.id, demoGitStatus(sim.info.cwd));
+        return;
+      }
+      case 'git.diff': {
+        const sim = this.sims.get(msg.sessionId);
+        const d = sim ? demoGitDiff(sim.info.cwd, msg.scope, msg.path) : 'session not found';
+        if (typeof d === 'string') this.fail(msg.id, d);
+        else this.ok(msg.id, d);
+        return;
+      }
       default: {
         const never: never = msg;
         return never;

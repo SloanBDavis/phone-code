@@ -9,6 +9,9 @@ import {
 import type { DeviceRecord, DeviceStore } from './auth/devices.ts';
 import { connectCursor, cursorStatus, disconnectCursor } from './cursor/hooks.ts';
 import { listDirectory } from './fs-list.ts';
+import { diffWorktree } from './git/diff.ts';
+import { findRepo } from './git/repo.ts';
+import { readStatus } from './git/status.ts';
 import type { HostInfoProvider } from './host-info.ts';
 import { log } from './log.ts';
 import type { PushService } from './push.ts';
@@ -251,6 +254,13 @@ export class Connection implements Subscriber {
       );
   }
 
+  /** A session's folder, for the git requests. */
+  private sessionCwd(sessionId: string): string {
+    const s = this.ctx.manager.get(sessionId);
+    if (s === undefined) throw new RpcError('session not found');
+    return s.info.cwd;
+  }
+
   private chat(sessionId: string): ChatSession | undefined {
     const s = this.ctx.manager.get(sessionId);
     if (s instanceof ChatSession) return s;
@@ -288,6 +298,24 @@ export class Connection implements Subscriber {
         return;
       case 'fs.list':
         this.rpc(msg.id, () => listDirectory(msg.path));
+        return;
+      case 'git.status':
+        this.rpc(msg.id, async () => {
+          const repo = await findRepo(this.sessionCwd(msg.sessionId));
+          return repo === undefined ? null : readStatus(repo);
+        });
+        return;
+      case 'git.diff':
+        this.rpc(msg.id, async () => {
+          if (msg.scope.kind === 'turn') {
+            const s = manager.get(msg.sessionId);
+            if (!(s instanceof ChatSession)) throw new RpcError('no such chat');
+            return s.turnDiff(msg.scope.checkpoint, msg.path);
+          }
+          const repo = await findRepo(this.sessionCwd(msg.sessionId));
+          if (repo === undefined) throw new RpcError('not in a git repository');
+          return diffWorktree(repo, msg.path);
+        });
         return;
       case 'cursor.connect':
         this.rpc(msg.id, async () => {
