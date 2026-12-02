@@ -39,8 +39,10 @@ export async function deleteSession(s: SessionInfo): Promise<void> {
   const side = sideChatsOf(s.id);
   for (const c of [s, ...side]) closeSession(c.id);
   try {
-    await client.rpc({ t: 'session.delete', sessionId: s.id });
+    const res = await client.rpc({ t: 'session.delete', sessionId: s.id });
     for (const c of [s, ...side]) dropChat(c.id);
+    // The work in it is not lost: what was not committed stays where it was.
+    if (res?.worktreeKept) toast('Kept its worktree: it has changes not committed', 'branch');
   } catch (e) {
     toast(e instanceof Error ? e.message : 'Delete failed', 'warn');
   }

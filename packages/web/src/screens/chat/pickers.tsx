@@ -1,4 +1,5 @@
 import type { JSX } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
 import { DEFAULT_AGENT, type PermissionMode, type SessionInfo } from '@wandr/protocol';
 import {
   CLASSIC_MODES,
@@ -12,6 +13,7 @@ import { client } from '../../lib/client';
 import {
   agentInfo,
   draft,
+  draftWorktree,
   harnessList,
   openTerminal,
   pickFolder,
@@ -25,7 +27,7 @@ import {
 import { openNew } from '../../lib/nav';
 import { host } from '../../lib/state';
 import { setHarnessPrefs } from '../../lib/storage';
-import { basename, copyText } from '../../lib/util';
+import { basename, copyText, haptic } from '../../lib/util';
 import { Glyph, agentGlyph } from '../../ui/glyph';
 import { Icon, type IconName } from '../../ui/icons';
 import { lazy } from '../../ui/lazy';
@@ -361,6 +363,50 @@ export function openFolderPicker(start: string, onPick: (p: string) => void): vo
     label: 'Choose folder',
     large: true,
   });
+}
+
+/**
+ * A new chat in a git repository can have a worktree of its own: its own
+ * branch and checkout. Shown only when the folder is in a repository.
+ */
+export function WorktreeChip(): JSX.Element | null {
+  const cwd = draft.value.cwd;
+  const [repo, setRepo] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    setRepo(null);
+    const look = async (): Promise<void> => {
+      const inRepo = await client.rpc({ t: 'fs.list', path: cwd }).then(
+        (r) => r.repo === true,
+        () => false,
+      );
+      if (!live) return;
+      setRepo(inRepo);
+      if (!inRepo) draftWorktree.value = false;
+    };
+    void look();
+    return () => {
+      live = false;
+    };
+  }, [cwd]);
+  if (repo !== true) return null;
+  const on = draftWorktree.value;
+  return (
+    <button
+      type="button"
+      class={`chip worktree-chip ${on ? 'on' : ''}`}
+      aria-pressed={on}
+      data-testid="composer-worktree"
+      title={on ? 'This chat gets its own branch and checkout' : 'Work in this checkout'}
+      onClick={() => {
+        haptic('light');
+        draftWorktree.value = !on;
+      }}
+    >
+      <Icon name="branch" size={13} stroke={2.2} />
+      <span class="chip-text">{on ? 'New worktree' : 'Worktree'}</span>
+    </button>
+  );
 }
 
 /** Where a new chat runs: the last folder used with this harness, else home. */

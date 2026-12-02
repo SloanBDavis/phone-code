@@ -64,37 +64,43 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 
 ### Client to daemon (`ClientMessage`)
 
-| `t`                 | Fields                                                                                  | Notes                                                                                                                                                                                                                                                                               |
-| ------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`             | `v: number; token: string`                                                              |                                                                                                                                                                                                                                                                                     |
-| `ping`              |                                                                                         |                                                                                                                                                                                                                                                                                     |
-| `session.create`    | `id: string; params: CreateSessionParams`                                               |                                                                                                                                                                                                                                                                                     |
-| `session.rename`    | `id: string; sessionId: string; title: string`                                          |                                                                                                                                                                                                                                                                                     |
-| `session.delete`    | `id: string; sessionId: string`                                                         | Kills the process and removes the session.                                                                                                                                                                                                                                          |
-| `fs.list`           | `id: string; path?: string`                                                             | Directory listing for the "pick a folder" UI. Result: FsListResult                                                                                                                                                                                                                  |
-| `git.status`        | `id: string; sessionId: string`                                                         | The git repository a chat's folder is in: branch, upstream and the files changed against HEAD. Read-only. Result: GitStatus, or null when the folder is not in a repository.                                                                                                        |
-| `git.diff`          | `id: string; sessionId: string; scope: GitDiffScope; path?: string`                     | File by file, with hunks: the working tree against HEAD, or what one turn changed (`TurnChanges.checkpoint`). `path` limits it to one file. Result: GitDiff                                                                                                                         |
-| `cursor.connect`    | `id: string`                                                                            | Installs (or removes) wandr's hooks in Cursor's user hooks (~/.cursor/hooks.json, keeping every other hook). Answered with the new `HostInfo.cursor`.                                                                                                                               |
-| `cursor.disconnect` | `id: string`                                                                            |                                                                                                                                                                                                                                                                                     |
-| `host.info`         | `id: string`                                                                            | The host as it is now (what `ready` carried when the socket opened): looks for the agents again, at most every few seconds, so one installed or signed in to since the daemon started shows up without a restart. Result: HostInfo                                                  |
-| `history.list`      | `id: string; agent?: AgentId; query?: HistoryQuery`                                     | Past agent sessions found on the host that can be resumed. Result: ResumableSession[] With `query` (even `{}`): "All chats", see HistoryQuery. Without it: the older resume picker (native agents only unless `agent` is given, newest 50).                                         |
-| `session.archive`   | `id: string; sessionId: string; archived: boolean`                                      | Hide a session from the sidebar (or bring it back). Result: SessionInfo                                                                                                                                                                                                             |
-| `session.commands`  | `id: string; sessionId: string`                                                         | Slash commands available in a session right now. Result: SlashCommand[]                                                                                                                                                                                                             |
-| `sub`               | `sessionId: string; afterSeq?: number`                                                  |                                                                                                                                                                                                                                                                                     |
-| `unsub`             | `sessionId: string`                                                                     |                                                                                                                                                                                                                                                                                     |
-| `chat.send`         | `id: string; sessionId: string; text: string; attachments?: Attachment[]; key?: string` | Send a message. While the agent cannot take one it joins `SessionInfo.queued` instead of the transcript. `key` (any string the client makes up) makes a retry safe: a second send with the same key in the same session is answered with the first one's item id and sends nothing. |
-| `chat.unqueue`      | `sessionId: string; itemId: string`                                                     | Take a message out of `SessionInfo.queued` before it goes out.                                                                                                                                                                                                                      |
-| `chat.sendQueued`   | `sessionId: string`                                                                     | Send what waits in `SessionInfo.queued` after a turn that was stopped or failed.                                                                                                                                                                                                    |
-| `chat.interrupt`    | `sessionId: string`                                                                     |                                                                                                                                                                                                                                                                                     |
-| `chat.permission`   | `sessionId: string; itemId: string; decision: PermissionDecision; message?: string`     |                                                                                                                                                                                                                                                                                     |
-| `chat.answer`       | `sessionId: string; itemId: string; answers: Record<string, string>`                    |                                                                                                                                                                                                                                                                                     |
-| `chat.setMode`      | `sessionId: string; permissionMode: PermissionMode`                                     |                                                                                                                                                                                                                                                                                     |
-| `chat.setModel`     | `sessionId: string; model: string`                                                      |                                                                                                                                                                                                                                                                                     |
-| `chat.setEffort`    | `sessionId: string; effort: string`                                                     | Thinking level. Claude Code applies it at once, Codex from the next turn, ACP agents through their `thought_level` option. The session's `effort` follows.                                                                                                                          |
-| `term.input`        | `sessionId: string; data: string`                                                       |                                                                                                                                                                                                                                                                                     |
-| `term.resize`       | `sessionId: string; cols: number; rows: number`                                         |                                                                                                                                                                                                                                                                                     |
-| `push.subscribe`    | `id: string; subscription: unknown`                                                     |                                                                                                                                                                                                                                                                                     |
-| `push.unsubscribe`  | `id: string; endpoint: string`                                                          |                                                                                                                                                                                                                                                                                     |
+| `t`                 | Fields                                                                                  | Notes                                                                                                                                                                                                                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `hello`             | `v: number; token: string`                                                              |                                                                                                                                                                                                                                                                                                        |
+| `ping`              |                                                                                         |                                                                                                                                                                                                                                                                                                        |
+| `session.create`    | `id: string; params: CreateSessionParams`                                               |                                                                                                                                                                                                                                                                                                        |
+| `session.rename`    | `id: string; sessionId: string; title: string`                                          |                                                                                                                                                                                                                                                                                                        |
+| `session.delete`    | `id: string; sessionId: string`                                                         | Kills the process and removes the session.                                                                                                                                                                                                                                                             |
+| `fs.list`           | `id: string; path?: string`                                                             | Directory listing for the "pick a folder" UI. Result: FsListResult                                                                                                                                                                                                                                     |
+| `git.status`        | `id: string; sessionId: string`                                                         | The git repository a chat's folder is in: branch, upstream and the files changed against HEAD. Read-only. Result: GitStatus, or null when the folder is not in a repository.                                                                                                                           |
+| `git.diff`          | `id: string; sessionId: string; scope: GitDiffScope; path?: string`                     | File by file, with hunks: the working tree against HEAD, or what one turn changed (`TurnChanges.checkpoint`). `path` limits it to one file. Result: GitDiff                                                                                                                                            |
+| `git.commit`        | `id: string; sessionId: string; message: string; paths?: string[]`                      | Commits what is not committed in the chat's repository: every change, or only `paths` (relative to the top level). The user's identity, hooks and signing apply. Result: GitStatus (after the commit)                                                                                                  |
+| `git.push`          | `id: string; sessionId: string`                                                         | Pushes the branch checked out (setting its upstream the first time). Result: GitStatus                                                                                                                                                                                                                 |
+| `git.draft`         | `id: string; sessionId: string; kind: 'commit' \| 'pr'`                                 | The chat's agent drafts a commit message (for what is not committed) or a pull request (for the branch's commits), in a side chat no one sees that is removed after. Nothing is committed or opened. Result: { text: string } (for a PR: the title on the first line, then a blank line and the body). |
+| `git.pr`            | `id: string; sessionId: string`                                                         | The pull request of the branch checked out, through GitHub's `gh`. Result: GitPrInfo                                                                                                                                                                                                                   |
+| `git.watch`         | `id: string; sessionId: string; mode: PrWatch`                                          | How the chat's pull request is watched (SessionInfo.prWatch). Result: SessionInfo                                                                                                                                                                                                                      |
+| `git.createPr`      | `id: string; sessionId: string; title: string; body: string; draft?: boolean`           | Opens a pull request for the branch checked out, pushing it first. Result: GitPr                                                                                                                                                                                                                       |
+| `cursor.connect`    | `id: string`                                                                            | Installs (or removes) wandr's hooks in Cursor's user hooks (~/.cursor/hooks.json, keeping every other hook). Answered with the new `HostInfo.cursor`.                                                                                                                                                  |
+| `cursor.disconnect` | `id: string`                                                                            |                                                                                                                                                                                                                                                                                                        |
+| `host.info`         | `id: string`                                                                            | The host as it is now (what `ready` carried when the socket opened): looks for the agents again, at most every few seconds, so one installed or signed in to since the daemon started shows up without a restart. Result: HostInfo                                                                     |
+| `history.list`      | `id: string; agent?: AgentId; query?: HistoryQuery`                                     | Past agent sessions found on the host that can be resumed. Result: ResumableSession[] With `query` (even `{}`): "All chats", see HistoryQuery. Without it: the older resume picker (native agents only unless `agent` is given, newest 50).                                                            |
+| `session.archive`   | `id: string; sessionId: string; archived: boolean`                                      | Hide a session from the sidebar (or bring it back). Result: SessionInfo                                                                                                                                                                                                                                |
+| `session.commands`  | `id: string; sessionId: string`                                                         | Slash commands available in a session right now. Result: SlashCommand[]                                                                                                                                                                                                                                |
+| `sub`               | `sessionId: string; afterSeq?: number`                                                  |                                                                                                                                                                                                                                                                                                        |
+| `unsub`             | `sessionId: string`                                                                     |                                                                                                                                                                                                                                                                                                        |
+| `chat.send`         | `id: string; sessionId: string; text: string; attachments?: Attachment[]; key?: string` | Send a message. While the agent cannot take one it joins `SessionInfo.queued` instead of the transcript. `key` (any string the client makes up) makes a retry safe: a second send with the same key in the same session is answered with the first one's item id and sends nothing.                    |
+| `chat.unqueue`      | `sessionId: string; itemId: string`                                                     | Take a message out of `SessionInfo.queued` before it goes out.                                                                                                                                                                                                                                         |
+| `chat.sendQueued`   | `sessionId: string`                                                                     | Send what waits in `SessionInfo.queued` after a turn that was stopped or failed.                                                                                                                                                                                                                       |
+| `chat.interrupt`    | `sessionId: string`                                                                     |                                                                                                                                                                                                                                                                                                        |
+| `chat.permission`   | `sessionId: string; itemId: string; decision: PermissionDecision; message?: string`     |                                                                                                                                                                                                                                                                                                        |
+| `chat.answer`       | `sessionId: string; itemId: string; answers: Record<string, string>`                    |                                                                                                                                                                                                                                                                                                        |
+| `chat.setMode`      | `sessionId: string; permissionMode: PermissionMode`                                     |                                                                                                                                                                                                                                                                                                        |
+| `chat.setModel`     | `sessionId: string; model: string`                                                      |                                                                                                                                                                                                                                                                                                        |
+| `chat.setEffort`    | `sessionId: string; effort: string`                                                     | Thinking level. Claude Code applies it at once, Codex from the next turn, ACP agents through their `thought_level` option. The session's `effort` follows.                                                                                                                                             |
+| `term.input`        | `sessionId: string; data: string`                                                       |                                                                                                                                                                                                                                                                                                        |
+| `term.resize`       | `sessionId: string; cols: number; rows: number`                                         |                                                                                                                                                                                                                                                                                                        |
+| `push.subscribe`    | `id: string; subscription: unknown`                                                     |                                                                                                                                                                                                                                                                                                        |
+| `push.unsubscribe`  | `id: string; endpoint: string`                                                          |                                                                                                                                                                                                                                                                                                        |
 
 ### Daemon to client (`ServerMessage`)
 
@@ -319,6 +325,16 @@ export interface SessionInfo {
    * same to its side chats.
    */
   parentId?: string;
+  /** The chat's own git worktree (CreateSessionParams.worktree); its folder is in it. */
+  worktree?: SessionWorktree;
+  /**
+   * The pull request of the chat's branch, once one was opened or looked up
+   * from the chat (git.createPr, git.pr), as last seen. While it is open the
+   * daemon watches it (`prWatch`).
+   */
+  pr?: GitPr;
+  /** How the chat's pull request is watched; absent means `notify`. */
+  prWatch?: PrWatch;
   /**
    * Messages sent while the agent could not take one, oldest first. Each goes
    * out as soon as the agent can take it: for most agents when the turn before
@@ -616,6 +632,27 @@ export type ClientMessage =
    */
   | { t: 'git.diff'; id: string; sessionId: string; scope: GitDiffScope; path?: string }
   /**
+   * Commits what is not committed in the chat's repository: every change, or
+   * only `paths` (relative to the top level). The user's identity, hooks and
+   * signing apply. Result: GitStatus (after the commit)
+   */
+  | { t: 'git.commit'; id: string; sessionId: string; message: string; paths?: string[] }
+  /** Pushes the branch checked out (setting its upstream the first time). Result: GitStatus */
+  | { t: 'git.push'; id: string; sessionId: string }
+  /**
+   * The chat's agent drafts a commit message (for what is not committed) or a
+   * pull request (for the branch's commits), in a side chat no one sees that is
+   * removed after. Nothing is committed or opened. Result: { text: string }
+   * (for a PR: the title on the first line, then a blank line and the body).
+   */
+  | { t: 'git.draft'; id: string; sessionId: string; kind: 'commit' | 'pr' }
+  /** The pull request of the branch checked out, through GitHub's `gh`. Result: GitPrInfo */
+  | { t: 'git.pr'; id: string; sessionId: string }
+  /** How the chat's pull request is watched (SessionInfo.prWatch). Result: SessionInfo */
+  | { t: 'git.watch'; id: string; sessionId: string; mode: PrWatch }
+  /** Opens a pull request for the branch checked out, pushing it first. Result: GitPr */
+  | { t: 'git.createPr'; id: string; sessionId: string; title: string; body: string; draft?: boolean }
+  /**
    * Installs (or removes) wandr's hooks in Cursor's user hooks
    * (~/.cursor/hooks.json, keeping every other hook). Answered with the new
    * `HostInfo.cursor`.
@@ -704,6 +741,13 @@ export interface CreateSessionParams {
    * the first message. Ignores `agent`, `cwd` and `resumeId`.
    */
   forkOf?: string;
+  /**
+   * Agent only: the chat works in a git worktree of its own, on a new branch
+   * (`wandr/<name>`, from what `cwd`'s repository has checked out), so it does
+   * not touch that checkout. `name` (e.g. the first message) names the branch.
+   * Fails when `cwd` is not in a repository.
+   */
+  worktree?: { name?: string };
   /** Terminal only: initial size. */
   cols?: number;
   rows?: number;
@@ -711,9 +755,21 @@ export interface CreateSessionParams {
   command?: string;
 }
 
+/** A chat's own worktree. */
+export interface SessionWorktree {
+  /** Its branch, e.g. `wandr/fix-the-tests`. */
+  branch: string;
+  /** Where it is checked out. */
+  path: string;
+  /** The checkout it was made from (its top level). */
+  repo: string;
+}
+
 export interface FsListResult {
   path: string; // absolute, resolved
   parent?: string;
+  /** `path` is in a git repository (so a chat there can have a worktree). Absent from older daemons. */
+  repo?: boolean;
   entries: Array<{ name: string; dir: boolean; hidden: boolean }>;
 }
 
@@ -779,6 +835,44 @@ export interface GitDiffFile {
   tooLarge?: boolean;
   /** Left out: the hunks of the files before it already fill what one answer carries. */
   omitted?: boolean;
+}
+
+export type GitPrState = 'open' | 'closed' | 'merged';
+
+/** A pull request on GitHub, as `gh` reports it. */
+export interface GitPr {
+  number: number;
+  url: string;
+  title: string;
+  state: GitPrState;
+  draft: boolean;
+  /** The branch it merges into. */
+  base?: string;
+  /** Its checks, rolled up; `none` when it has none. */
+  checks: 'pending' | 'passing' | 'failing' | 'none';
+  /** A review decision, when there is one. */
+  review?: 'approved' | 'changes';
+  /** It cannot be merged as it is: it conflicts with its base. */
+  conflicts?: boolean;
+  /** The names of the checks that failed, when `checks` is `failing`. */
+  failing?: string[];
+}
+
+/**
+ * What happens when a chat's open pull request needs attention (checks fail,
+ * changes are requested, new comments, a conflict, merged or closed):
+ * notify  a notice in the chat and a notification
+ * agent   the same, and the agent is told, as a queued message, to deal with it
+ * off     nothing; the pull request is not watched
+ */
+export type PrWatch = 'notify' | 'agent' | 'off';
+
+/** What `git.pr` answers. */
+export interface GitPrInfo {
+  /** The branch's open (or last) pull request; absent when it has none. */
+  pr?: GitPr;
+  /** Why pull requests cannot be used here (gh missing or signed out); absent when they can. */
+  unavailable?: string;
 }
 
 /** What `git.diff` compares. */
@@ -892,10 +986,17 @@ export interface HandoffResponse {
 export interface RpcResults {
   'session.create': SessionInfo;
   'session.rename': SessionInfo;
-  'session.delete': undefined;
+  /** `worktreeKept`: the chat's worktree had uncommitted changes, so it is still at this path. */
+  'session.delete': { worktreeKept?: string } | undefined;
   'fs.list': FsListResult;
   'git.status': GitStatus | null;
   'git.diff': GitDiff;
+  'git.commit': GitStatus;
+  'git.push': GitStatus;
+  'git.draft': { text: string };
+  'git.pr': GitPrInfo;
+  'git.createPr': GitPr;
+  'git.watch': SessionInfo;
   'history.list': ResumableSession[];
   'session.archive': SessionInfo;
   'session.commands': SlashCommand[];

@@ -1,11 +1,14 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { commit, push, rollUp } from './actions.ts';
 import { Checkpoints, snapshot } from './checkpoints.ts';
+import { cleanDraft, commitPrompt } from './drafts.ts';
 import { diffRevs, diffWorktree, unquote } from './diff.ts';
 import { findRepo, type Repo } from './repo.ts';
-import { GitError, git, gitText, safeRev } from './run.ts';
+import { createWorktree, removeWorktree, slugify } from './worktrees.ts';
+import { git, gitText, safeRev } from './run.ts';
 import { parseNumstat, parsePorcelainV2, readStatus } from './status.ts';
 
 const made: string[] = [];
@@ -34,13 +37,13 @@ async function repoOf(dir: string): Promise<Repo> {
   return r;
 }
 
-/** The GitError a call fails with. */
-async function failure(p: Promise<unknown>): Promise<GitError> {
+/** The error a call fails with (a GitError, or a UserError worth showing). */
+async function failure(p: Promise<unknown>): Promise<Error> {
   const err = await p.then(
     () => undefined,
     (e: unknown) => e,
   );
-  if (!(err instanceof GitError)) throw new Error('expected a GitError');
+  if (!(err instanceof Error)) throw new Error('expected it to fail');
   return err;
 }
 
@@ -357,6 +360,184 @@ describe('checkpoints', () => {
     await cp.start('u_t');
     expect(await cp.end()).toBeUndefined();
     expect(await gitText(dir, ['for-each-ref', 'refs/wandr'])).toBe('');
+  });
+});
+
+describe('actions', () => {
+  test('commit everything, untracked files and deletions included; the hooks run', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    write(dir, 'gone.txt', 'x\n');
+    await commitAll(dir);
+    write(dir, 'a.txt', '2\n');
+    rmSync(join(dir, 'gone.txt'));
+    write(dir, 'new.txt', 'n\n');
+    write(dir, '.git/hooks/commit-msg', '#!/bin/sh\necho "$(cat "$1") [hooked]" > "$1"\n');
+    chmodSync(join(dir, '.git/hooks/commit-msg'), 0o755);
+    await commit(await repoOf(dir), '  Change things  \n');
+    expect((await gitText(dir, ['log', '-1', '--format=%s'])).trim()).toBe('Change things [hooked]');
+    expect((await readStatus(await repoOf(dir))).files).toEqual([]);
+  });
+
+  test('commit only some files: the rest, staged or not, stays out', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    write(dir, 'b.txt', '1\n');
+    await commitAll(dir);
+    write(dir, 'a.txt', '2\n');
+    write(dir, 'b.txt', '2\n');
+    await gitText(dir, ['add', 'b.txt']);
+    write(dir, 'c.txt', 'new\n');
+    await commit(await repoOf(dir), 'Only a and c', ['a.txt', 'c.txt']);
+    expect((await gitText(dir, ['show', '--name-only', '--format=', 'HEAD'])).trim().split('\n')).toEqual([
+      'a.txt',
+      'c.txt',
+    ]);
+    const s = await readStatus(await repoOf(dir));
+    expect(s.files).toEqual([expect.objectContaining({ path: 'b.txt', staged: true })]);
+  });
+
+  test('nothing to commit, and no message, are said plainly', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    expect((await failure(commit(await repoOf(dir), 'msg'))).message).toMatch(/Nothing to commit/);
+    expect((await failure(commit(await repoOf(dir), '   '))).message).toBe('A commit needs a message.');
+  });
+
+  test('push: the first time it sets the upstream; a rejected push says to pull', async () => {
+    const remote = mkdtempSync(join(tmpdir(), 'wandr-remote-'));
+    made.push(remote);
+    await gitText(remote, ['init', '-q', '--bare', '-b', 'main']);
+    const dir = await repo();
+    await gitText(dir, ['remote', 'add', 'origin', remote]);
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    await gitText(dir, ['checkout', '-q', '-b', 'feature']);
+    write(dir, 'a.txt', '2\n');
+    await commitAll(dir);
+    await push(await repoOf(dir));
+    expect((await gitText(dir, ['rev-parse', '--abbrev-ref', '@{upstream}'])).trim()).toBe('origin/feature');
+    expect((await gitText(remote, ['rev-parse', 'feature'])).trim()).toBe(
+      (await gitText(dir, ['rev-parse', 'HEAD'])).trim(),
+    );
+
+    // Someone else pushes to the branch.
+    const other = await repo();
+    await gitText(other, ['fetch', '-q', remote, 'feature']);
+    await gitText(other, ['checkout', '-q', '-b', 'feature', 'FETCH_HEAD']);
+    write(other, 'b.txt', 'theirs\n');
+    await commitAll(other);
+    await gitText(other, ['push', '-q', remote, 'feature']);
+    write(dir, 'a.txt', '3\n');
+    await commitAll(dir);
+    expect((await failure(push(await repoOf(dir)))).message).toMatch(/pull them first/);
+  });
+
+  test('push needs a branch and a remote', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    expect((await failure(push(await repoOf(dir)))).message).toBe(
+      'This repository has no remote to push to.',
+    );
+    await gitText(dir, ['checkout', '-q', '--detach']);
+    expect((await failure(push(await repoOf(dir)))).message).toMatch(/Not on a branch/);
+  });
+
+  test('checks roll up: any failure fails, anything running is pending', () => {
+    expect(rollUp([])).toBe('none');
+    expect(rollUp([{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { state: 'SUCCESS' }])).toBe('passing');
+    expect(rollUp([{ status: 'IN_PROGRESS' }, { status: 'COMPLETED', conclusion: 'SUCCESS' }])).toBe(
+      'pending',
+    );
+    expect(rollUp([{ state: 'PENDING' }])).toBe('pending');
+    expect(rollUp([{ status: 'IN_PROGRESS' }, { status: 'COMPLETED', conclusion: 'FAILURE' }])).toBe(
+      'failing',
+    );
+    expect(rollUp([{ state: 'ERROR' }])).toBe('failing');
+  });
+
+  test('the commit prompt carries the changes and the style; drafts lose a code fence', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir, 'feat: first');
+    write(dir, 'a.txt', '2\n');
+    const prompt = await commitPrompt(await repoOf(dir));
+    expect(prompt).toContain('feat: first');
+    expect(prompt).toContain('--- modified a.txt (+1 -1)');
+    expect(prompt).toContain('+2');
+    expect(cleanDraft('```\nFix it\n\nBody\n```')).toBe('Fix it\n\nBody');
+    expect(cleanDraft('  Fix it  ')).toBe('Fix it');
+  });
+});
+
+/** A throwaway state folder (where worktrees go). */
+function stateDir(): string {
+  const d = mkdtempSync(join(tmpdir(), 'wandr-state-'));
+  made.push(d);
+  return d;
+}
+
+describe('worktrees', () => {
+  test('slugify', () => {
+    expect(slugify('Fix the flaky auth test!')).toBe('fix-the-flaky-auth-test');
+    expect(slugify('  Café — déjà vu  ')).toBe('cafe-deja-vu');
+    expect(slugify('!!!')).toBe('chat');
+    expect(slugify('a'.repeat(80))).toHaveLength(40);
+  });
+
+  test("a chat's worktree: its own branch and checkout, the same subfolder, a free name", async () => {
+    const dir = await repo();
+    write(dir, 'src/a.txt', '1\n');
+    await commitAll(dir);
+    write(dir, 'src/a.txt', 'not committed\n');
+    const root = stateDir();
+    const one = await createWorktree(root, join(dir, 'src'), 'Fix the tests');
+    expect(one.worktree.branch).toBe('wandr/fix-the-tests');
+    expect(one.cwd).toBe(join(one.worktree.path, 'src'));
+    expect(one.worktree.path.startsWith(join(root, 'worktrees'))).toBe(true);
+    // From what is committed: the uncommitted edit stays in the original checkout.
+    expect(await Bun.file(join(one.cwd, 'a.txt')).text()).toBe('1\n');
+    expect((await gitText(one.cwd, ['branch', '--show-current'])).trim()).toBe('wandr/fix-the-tests');
+    const two = await createWorktree(root, dir, 'Fix the tests');
+    expect(two.worktree.branch).toBe('wandr/fix-the-tests-2');
+    // The original checkout is as it was.
+    expect((await gitText(dir, ['branch', '--show-current'])).trim()).toBe('main');
+  });
+
+  test('removed when clean; kept with uncommitted work; the branch always stays', async () => {
+    const dir = await repo();
+    write(dir, 'a.txt', '1\n');
+    await commitAll(dir);
+    const root = stateDir();
+    const clean = await createWorktree(root, dir, 'clean');
+    write(clean.cwd, 'a.txt', 'committed in the worktree\n');
+    await commitAll(clean.cwd, 'work');
+    expect(await removeWorktree(clean.worktree)).toBe('removed');
+    expect(await Bun.file(join(clean.worktree.path, 'a.txt')).exists()).toBe(false);
+    expect((await gitText(dir, ['log', '-1', '--format=%s', 'wandr/clean'])).trim()).toBe('work');
+
+    const dirty = await createWorktree(root, dir, 'dirty');
+    write(dirty.cwd, 'new.txt', 'not committed\n');
+    expect(await removeWorktree(dirty.worktree)).toBe('kept');
+    expect(await Bun.file(join(dirty.cwd, 'new.txt')).exists()).toBe(true);
+
+    const gone = await createWorktree(root, dir, 'gone');
+    rmSync(gone.worktree.path, { recursive: true });
+    expect(await removeWorktree(gone.worktree)).toBe('gone');
+    expect(await gitText(dir, ['worktree', 'list'])).not.toContain(gone.worktree.path);
+  });
+
+  test('needs a repository with a commit', async () => {
+    const plain = mkdtempSync(join(tmpdir(), 'wandr-nogit-'));
+    made.push(plain);
+    expect((await failure(createWorktree(stateDir(), plain, 'x'))).message).toBe(
+      'A worktree needs a folder in a git repository.',
+    );
+    expect((await failure(createWorktree(stateDir(), await repo(), 'x'))).message).toBe(
+      'A worktree needs a repository with at least one commit.',
+    );
   });
 });
 

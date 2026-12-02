@@ -9,10 +9,12 @@ import {
   type ResumableSession,
   type SessionInfo,
   type SlashCommand,
+  type SessionWorktree,
 } from '@wandr/protocol';
 import { agentDisplayName, listAdapters, type AdapterRegistry } from '../agents/types.ts';
 import type { StatePaths } from '../config.ts';
 import { assertDirectory, expandPath } from '../fs-list.ts';
+import { createWorktree, removeWorktree } from '../git/worktrees.ts';
 import { HistoryService, type KnownSession } from '../history/service.ts';
 import { userShell } from '../host-info.ts';
 import { ImageStore } from '../images/store.ts';
@@ -175,14 +177,19 @@ export class SessionManager implements SessionHost {
         return existing.info;
       }
     }
-    const cwd = expandPath(params.cwd);
+    let cwd = expandPath(params.cwd);
     await assertDirectory(cwd);
     const id = randomId(9);
     let session: AnySession;
     if (params.kind === 'agent') {
       const agent: AgentId = params.agent ?? DEFAULT_AGENT;
       if (this.adapters[agent] === undefined) throw new Error(`Unknown agent "${agent}"`);
+      let worktree: SessionWorktree | undefined;
+      if (params.worktree !== undefined) {
+        ({ cwd, worktree } = await createWorktree(this.paths.root, cwd, params.worktree.name));
+      }
       session = ChatSession.create(id, agent, cwd, params, this.chatDeps());
+      if (worktree !== undefined) session.info.worktree = worktree;
     } else {
       const shell = userShell();
       const loginArgs = LOGIN_SHELLS.has(basename(shell)) ? ['-l'] : [];
@@ -236,6 +243,44 @@ export class SessionManager implements SessionHost {
     return session.info;
   }
 
+  /**
+   * Asks `parentId`'s agent one thing in a side chat nobody sees: never listed,
+   * never notifying, removed once it has answered. Its answer (the agent's last
+   * message). Used to draft commit messages and pull requests.
+   */
+  async askAside(parentId: string, prompt: string, timeoutMs = 3 * 60_000): Promise<string> {
+    const parent = this.sessions.get(parentId);
+    if (!(parent instanceof ChatSession)) throw new UserError('That chat is not here any more.');
+    const agent: AgentId = parent.info.agent ?? DEFAULT_AGENT;
+    const adapter = this.adapters[agent];
+    if (adapter === undefined || adapter.external === true)
+      throw new UserError(`${parent.info.agentName ?? agent} cannot be asked from here.`);
+    const modes = parent.info.permissionModes ?? DEFAULT_MODES;
+    const quiet: SessionHost = { changed: () => undefined, attention: () => undefined };
+    const fork = await parent.forkStart(adapter.canFork === true);
+    const aside = ChatSession.create(
+      randomId(9),
+      agent,
+      parent.info.cwd,
+      {
+        kind: 'agent',
+        title: 'Draft',
+        ...(parent.info.model === undefined ? {} : { model: parent.info.model }),
+        ...(parent.info.effort === undefined ? {} : { effort: parent.info.effort }),
+        // It writes text: nothing in the folder may change.
+        ...(modes.includes('plan') ? { permissionMode: 'plan' as const } : {}),
+      },
+      { ...this.chatDeps(), host: quiet },
+      { parentId, fork },
+    );
+    try {
+      return await aside.ask(prompt, timeoutMs);
+    } finally {
+      await aside.dispose().catch(() => undefined);
+      await aside.removeFiles().catch(() => undefined);
+    }
+  }
+
   /** Side chats of a session. */
   private sideChats(id: string): AnySession[] {
     return [...this.sessions.values()].filter((s) => s.info.parentId === id);
@@ -270,7 +315,8 @@ export class SessionManager implements SessionHost {
     return s.agentCommands ?? (await this.catalogCommands(s.info.agent ?? DEFAULT_AGENT)) ?? [];
   }
 
-  async delete(id: string): Promise<boolean> {
+  /** False when there is no such session; else whether its worktree had to be kept (uncommitted work). */
+  async delete(id: string): Promise<false | { worktreeKept?: string }> {
     const s = this.sessions.get(id);
     if (s === undefined) return false;
     await Promise.all(this.sideChats(id).map((c) => this.delete(c.info.id)));
@@ -278,7 +324,13 @@ export class SessionManager implements SessionHost {
     this.changed('structure');
     await s.dispose();
     await s.removeFiles();
-    return true;
+    const w = s.info.worktree;
+    if (w === undefined) return {};
+    const outcome = await removeWorktree(w).catch((err: unknown) => {
+      log.warn(`could not remove the worktree at ${w.path}`, err);
+      return 'kept' as const;
+    });
+    return outcome === 'kept' ? { worktreeKept: w.path } : {};
   }
 
   private known(): KnownSession[] {

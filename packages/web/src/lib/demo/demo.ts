@@ -1,4 +1,4 @@
-import { demoGitDiff, demoGitStatus } from './git';
+import { demoGitAct, demoGitDiff, demoGitStatus, demoWorktree } from './git';
 import {
   DEFAULT_AGENT,
   PROTOCOL_VERSION,
@@ -595,6 +595,9 @@ export class DemoTransport implements Transport {
           updatedAt: Date.now(),
           status: 'idle',
           ...(parent ? { parentId: parent.id } : {}),
+          ...(p.worktree && demoGitStatus(cwd) !== null
+            ? { worktree: demoWorktree(cwd, p.worktree.name) }
+            : {}),
           ...(p.kind === 'agent'
             ? {
                 model: p.model ?? demoHost.agentCatalog?.find((a) => a.id === p.agent)?.models?.[0],
@@ -641,9 +644,11 @@ export class DemoTransport implements Transport {
         this.ok(msg.id);
         return;
       }
-      case 'fs.list':
-        this.ok(msg.id, fsList(msg.path));
+      case 'fs.list': {
+        const list = fsList(msg.path);
+        this.ok(msg.id, demoGitStatus(list.path) === null ? list : { ...list, repo: true });
         return;
+      }
       // The demo computer has Cursor; connecting only flips the flag.
       case 'cursor.connect':
       case 'cursor.disconnect':
@@ -809,6 +814,30 @@ export class DemoTransport implements Transport {
         const sim = this.sims.get(msg.sessionId);
         if (!sim) this.fail(msg.id, 'session not found');
         else this.ok(msg.id, demoGitStatus(sim.info.cwd));
+        return;
+      }
+      case 'git.watch': {
+        const sim = this.sims.get(msg.sessionId);
+        if (!sim) {
+          this.fail(msg.id, 'session not found');
+          return;
+        }
+        const { prWatch: _old, ...rest } = sim.info;
+        sim.info = msg.mode === 'notify' ? rest : { ...rest, prWatch: msg.mode };
+        this.pushSessions();
+        this.ok(msg.id, sim.info);
+        return;
+      }
+      case 'git.commit':
+      case 'git.push':
+      case 'git.draft':
+      case 'git.pr':
+      case 'git.createPr': {
+        const sim = this.sims.get(msg.sessionId);
+        const r = sim ? demoGitAct(sim.info.cwd, msg) : 'session not found';
+        if (typeof r === 'string') this.fail(msg.id, r);
+        else if (msg.t === 'git.draft') setTimeout(() => this.ok(msg.id, r), 1200);
+        else this.ok(msg.id, r);
         return;
       }
       case 'git.diff': {

@@ -5,13 +5,15 @@
  * "edit file" writes notes.md in the chat's folder.
  */
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Chat } from '../lib/chat.ts';
 import type { Daemon } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { record } from '../lib/json.ts';
 import { call, list } from '../lib/protocol.ts';
+import { currentId, newChat, pickFolder, send } from '../lib/ui.ts';
+import { WsClient } from '../lib/ws.ts';
 
 /** `HOME/<name>` as a repository with one commit. */
 function repo(daemon: Daemon, name: string): string {
@@ -26,6 +28,24 @@ function repo(daemon: Daemon, name: string): string {
   git('commit', '-q', '-m', 'first');
   return folder;
 }
+
+/** The ids of the sessions in the last list this connection got. */
+const latestIds = (chat: Chat): string[] => {
+  const lists = chat.ws.frames.filter((f) => f.t === 'sessions');
+  return list(lists.at(-1)?.['sessions'])
+    .map((s) => String(s['id']))
+    .toSorted();
+};
+
+/** Every session id any list on this connection ever had. */
+const seenIds = (chat: Chat): string[] =>
+  [
+    ...new Set(
+      chat.ws.frames
+        .filter((f) => f.t === 'sessions')
+        .flatMap((f) => list(f['sessions']).map((s) => String(s['id']))),
+    ),
+  ].toSorted();
 
 /** A Claude chat in `folder` that edits without asking. */
 const openIn = (daemon: Daemon, folder: string): Promise<Chat> =>
@@ -137,4 +157,138 @@ test('the Changes view outside a repository says so', async ({ newPhone }) => {
   await phone.testId('chat-title').click();
   await phone.testId('menu-changes').click();
   await expect(phone.testId('changes-view').getByRole('alert')).toHaveText('not in a git repository');
+});
+
+test('commit and push over the websocket; the agent drafts in a side chat no one sees', async ({
+  daemon,
+}) => {
+  const folder = repo(daemon, 'git-commit');
+  const dir = join(daemon.userHome, folder);
+  const remote = join(daemon.userHome, 'remote.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+  execFileSync('git', ['remote', 'add', 'origin', remote], { cwd: dir });
+  const chat = await openIn(daemon, folder);
+  expect(await chat.turn('edit file')).toBe('completed');
+
+  // The draft comes from a side chat that is never listed (the fake answers with one of its scripts).
+  const sessionsBefore = latestIds(chat);
+  const draft = record(await call(chat.ws, { t: 'git.draft', sessionId: chat.id, kind: 'commit' }));
+  expect(String(draft['text']).length).toBeGreaterThan(0);
+  expect(latestIds(chat)).toEqual(sessionsBefore);
+  expect(seenIds(chat)).toEqual(sessionsBefore);
+
+  const status = record(await call(chat.ws, { t: 'git.commit', sessionId: chat.id, message: 'Add notes' }));
+  expect(status['files']).toEqual([]);
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  expect(git('log', '-1', '--format=%s')).toBe('Add notes');
+  expect(git('show', '--name-only', '--format=', 'HEAD')).toBe('notes.md');
+
+  const pushed = record(await call(chat.ws, { t: 'git.push', sessionId: chat.id }));
+  expect(pushed).toMatchObject({ branch: 'main', upstream: 'origin/main', ahead: 0 });
+  expect(execFileSync('git', ['rev-parse', 'main'], { cwd: remote, encoding: 'utf8' }).trim()).toBe(
+    git('rev-parse', 'HEAD'),
+  );
+
+  // Nothing left to commit: said plainly.
+  const err = await call(chat.ws, { t: 'git.commit', sessionId: chat.id, message: 'again' }).catch(
+    (e: unknown) => e,
+  );
+  expect(String(err)).toContain('Nothing to commit');
+});
+
+test('the Changes view: write the message, commit, push, open a pull request', async ({ newPhone }) => {
+  const phone = await newPhone();
+  await phone.page.goto('/?demo=1#/s/demo-vite');
+  await phone.testId('turn-changes').click();
+  await phone.testId('changes-worktree').click();
+  await phone.testId('commit-draft').click();
+  await expect(phone.testId('commit-message')).toHaveValue(/^Move the site to Vite 6/);
+  await phone.testId('commit-submit').click();
+  await expect(phone.testId('changes-empty')).toBeVisible();
+  await expect(phone.testId('git-push')).toHaveText(/Push vite-6/);
+  await phone.testId('pr-open-form').click();
+  await phone.testId('pr-draft').click();
+  await expect(phone.testId('pr-title')).toHaveValue('Move the site to Vite 6');
+  await phone.testId('pr-submit').click();
+  await expect(phone.testId('git-pr')).toContainText('#52');
+  await expect(phone.testId('git-pr')).toContainText('Checks running');
+  // Opening the pull request pushed the branch.
+  await expect(phone.testId('git-push')).toHaveCount(0);
+
+  // A branch whose pull request exists shows it, checks and all.
+  await phone.testId('changes-close').click();
+  await phone.page.goto('/?demo=1#/s/demo-auth');
+  await phone.testId('chat-title').click();
+  await phone.testId('menu-changes').click();
+  await expect(phone.testId('git-pr')).toHaveAttribute('data-checks', 'failing');
+  await expect(phone.testId('git-pr')).toContainText('Checks failed');
+  // What happens when it needs attention: told to the user, by default; or to the agent.
+  await expect(phone.testId('pr-watch')).toHaveAttribute('data-mode', 'notify');
+  await phone.testId('pr-watch-agent').click();
+  await expect(phone.testId('pr-watch')).toHaveAttribute('data-mode', 'agent');
+});
+
+test('a chat in a worktree of its own: its own branch and checkout; deleting it keeps uncommitted work', async ({
+  daemon,
+}) => {
+  const folder = repo(daemon, 'git-worktree');
+  const original = join(daemon.userHome, folder);
+  const chat = await Chat.open(daemon, 'claude', folder, {
+    permissionMode: 'bypassPermissions',
+    worktree: { name: 'Edit the notes' },
+  });
+  const w = record(chat.info()['worktree']);
+  expect(w).toMatchObject({ branch: 'wandr/edit-the-notes', repo: original });
+  expect(chat.info()['cwd']).toBe(w['path']);
+
+  expect(await chat.turn('edit file')).toBe('completed');
+  // The agent's edit is in the worktree, not in the checkout it came from.
+  expect(existsSync(join(String(w['path']), 'notes.md'))).toBe(true);
+  expect(existsSync(join(original, 'notes.md'))).toBe(false);
+  const status = record(await call(chat.ws, { t: 'git.status', sessionId: chat.id }));
+  expect(status).toMatchObject({ branch: 'wandr/edit-the-notes', root: w['path'] });
+
+  // notes.md is not committed: the worktree stays, and the answer says where.
+  const res = record(await call(chat.ws, { t: 'session.delete', sessionId: chat.id }));
+  expect(res['worktreeKept']).toBe(w['path']);
+  expect(existsSync(String(w['path']))).toBe(true);
+
+  // A clean one goes with its chat; its branch stays.
+  const clean = await Chat.open(daemon, 'claude', folder, { worktree: { name: 'Nothing' } });
+  const cw = record(clean.info()['worktree']);
+  expect(await call(clean.ws, { t: 'session.delete', sessionId: clean.id })).toBeUndefined();
+  expect(existsSync(String(cw['path']))).toBe(false);
+  expect(
+    execFileSync('git', ['branch', '--list', 'wandr/nothing'], { cwd: original, encoding: 'utf8' }),
+  ).toContain('wandr/nothing');
+});
+
+test('a worktree needs a repository', async ({ daemon }) => {
+  const err = await Chat.open(daemon, 'claude', daemon.folder('plain'), { worktree: {} }).catch(
+    (e: unknown) => e,
+  );
+  expect(String(err)).toContain('A worktree needs a folder in a git repository.');
+});
+
+test('the new chat bar: Worktree in a repository gives the chat its own branch, named from the message', async ({
+  daemon,
+  phone,
+}) => {
+  // Not offered outside a repository.
+  await newChat(phone, 'claude', { folder: daemon.folder('git-ui-plain') });
+  await expect(phone.testId('composer-folder')).toContainText('git-ui-plain');
+  await expect(phone.testId('composer-worktree')).toHaveCount(0);
+
+  await pickFolder(phone, repo(daemon, 'git-ui'));
+  const chip = phone.testId('composer-worktree');
+  await expect(chip).toHaveAttribute('aria-pressed', 'false');
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await send(phone, 'Fix the login page');
+  await expect(phone.testId('chat-branch')).toHaveText('wandr/fix-the-login-page');
+  const id = await currentId(phone);
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const info = record((await call(ws, { t: 'session.rename', sessionId: id, title: 'Login' })) ?? {});
+  expect(record(info['worktree'])['branch']).toBe('wandr/fix-the-login-page');
+  ws.close();
 });

@@ -5,6 +5,7 @@ import type { AdapterRegistry } from './agents/types.ts';
 import { DeviceStore, publicDevice } from './auth/devices.ts';
 import { PairingCodes } from './auth/pairing.ts';
 import { DEFAULT_PORT, stateDir, statePaths } from './config.ts';
+import { PrWatcher } from './git/pr-watch.ts';
 import { HostInfoProvider } from './host-info.ts';
 import { startServer } from './http/server.ts';
 import { WebAssets } from './http/web-assets.ts';
@@ -17,6 +18,7 @@ import {
   type UrlSource,
 } from './net/url.ts';
 import { PushService } from './push.ts';
+import { ChatSession } from './sessions/chat.ts';
 import { SessionManager } from './sessions/manager.ts';
 import { ScreenWorker } from './sessions/screen.ts';
 import { writeFileAtomic } from './util/files.ts';
@@ -123,6 +125,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   await manager.ensureDirs();
 
   cursor.attachManager(manager);
+  // Chats' open pull requests, read every couple of minutes (git/pr-watch.ts).
+  const prWatcher = new PrWatcher(() =>
+    manager.list().flatMap((info) => {
+      const s = manager.get(info.id);
+      return s instanceof ChatSession ? [s] : [];
+    }),
+  );
+  prWatcher.start();
   // A Cursor connected by an older wandr: its hook script and timeout follow this version.
   void refreshCursor().catch((err: unknown) => log.warn('could not update the Cursor hooks', err));
   const host = new HostInfoProvider(adapters);
@@ -216,6 +226,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
       await server.stop(true);
       proxy.stop();
       assets.close();
+      prWatcher.stop();
       await manager.shutdown();
       ScreenWorker.shared().terminate();
       await devices.flush();

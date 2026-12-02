@@ -200,6 +200,16 @@ export interface SessionInfo {
    * same to its side chats.
    */
   parentId?: string;
+  /** The chat's own git worktree (CreateSessionParams.worktree); its folder is in it. */
+  worktree?: SessionWorktree;
+  /**
+   * The pull request of the chat's branch, once one was opened or looked up
+   * from the chat (git.createPr, git.pr), as last seen. While it is open the
+   * daemon watches it (`prWatch`).
+   */
+  pr?: GitPr;
+  /** How the chat's pull request is watched; absent means `notify`. */
+  prWatch?: PrWatch;
   /**
    * Messages sent while the agent could not take one, oldest first. Each goes
    * out as soon as the agent can take it: for most agents when the turn before
@@ -497,6 +507,27 @@ export type ClientMessage =
    */
   | { t: 'git.diff'; id: string; sessionId: string; scope: GitDiffScope; path?: string }
   /**
+   * Commits what is not committed in the chat's repository: every change, or
+   * only `paths` (relative to the top level). The user's identity, hooks and
+   * signing apply. Result: GitStatus (after the commit)
+   */
+  | { t: 'git.commit'; id: string; sessionId: string; message: string; paths?: string[] }
+  /** Pushes the branch checked out (setting its upstream the first time). Result: GitStatus */
+  | { t: 'git.push'; id: string; sessionId: string }
+  /**
+   * The chat's agent drafts a commit message (for what is not committed) or a
+   * pull request (for the branch's commits), in a side chat no one sees that is
+   * removed after. Nothing is committed or opened. Result: { text: string }
+   * (for a PR: the title on the first line, then a blank line and the body).
+   */
+  | { t: 'git.draft'; id: string; sessionId: string; kind: 'commit' | 'pr' }
+  /** The pull request of the branch checked out, through GitHub's `gh`. Result: GitPrInfo */
+  | { t: 'git.pr'; id: string; sessionId: string }
+  /** How the chat's pull request is watched (SessionInfo.prWatch). Result: SessionInfo */
+  | { t: 'git.watch'; id: string; sessionId: string; mode: PrWatch }
+  /** Opens a pull request for the branch checked out, pushing it first. Result: GitPr */
+  | { t: 'git.createPr'; id: string; sessionId: string; title: string; body: string; draft?: boolean }
+  /**
    * Installs (or removes) wandr's hooks in Cursor's user hooks
    * (~/.cursor/hooks.json, keeping every other hook). Answered with the new
    * `HostInfo.cursor`.
@@ -585,6 +616,13 @@ export interface CreateSessionParams {
    * the first message. Ignores `agent`, `cwd` and `resumeId`.
    */
   forkOf?: string;
+  /**
+   * Agent only: the chat works in a git worktree of its own, on a new branch
+   * (`wandr/<name>`, from what `cwd`'s repository has checked out), so it does
+   * not touch that checkout. `name` (e.g. the first message) names the branch.
+   * Fails when `cwd` is not in a repository.
+   */
+  worktree?: { name?: string };
   /** Terminal only: initial size. */
   cols?: number;
   rows?: number;
@@ -592,9 +630,21 @@ export interface CreateSessionParams {
   command?: string;
 }
 
+/** A chat's own worktree. */
+export interface SessionWorktree {
+  /** Its branch, e.g. `wandr/fix-the-tests`. */
+  branch: string;
+  /** Where it is checked out. */
+  path: string;
+  /** The checkout it was made from (its top level). */
+  repo: string;
+}
+
 export interface FsListResult {
   path: string; // absolute, resolved
   parent?: string;
+  /** `path` is in a git repository (so a chat there can have a worktree). Absent from older daemons. */
+  repo?: boolean;
   entries: Array<{ name: string; dir: boolean; hidden: boolean }>;
 }
 
@@ -660,6 +710,44 @@ export interface GitDiffFile {
   tooLarge?: boolean;
   /** Left out: the hunks of the files before it already fill what one answer carries. */
   omitted?: boolean;
+}
+
+export type GitPrState = 'open' | 'closed' | 'merged';
+
+/** A pull request on GitHub, as `gh` reports it. */
+export interface GitPr {
+  number: number;
+  url: string;
+  title: string;
+  state: GitPrState;
+  draft: boolean;
+  /** The branch it merges into. */
+  base?: string;
+  /** Its checks, rolled up; `none` when it has none. */
+  checks: 'pending' | 'passing' | 'failing' | 'none';
+  /** A review decision, when there is one. */
+  review?: 'approved' | 'changes';
+  /** It cannot be merged as it is: it conflicts with its base. */
+  conflicts?: boolean;
+  /** The names of the checks that failed, when `checks` is `failing`. */
+  failing?: string[];
+}
+
+/**
+ * What happens when a chat's open pull request needs attention (checks fail,
+ * changes are requested, new comments, a conflict, merged or closed):
+ * notify  a notice in the chat and a notification
+ * agent   the same, and the agent is told, as a queued message, to deal with it
+ * off     nothing; the pull request is not watched
+ */
+export type PrWatch = 'notify' | 'agent' | 'off';
+
+/** What `git.pr` answers. */
+export interface GitPrInfo {
+  /** The branch's open (or last) pull request; absent when it has none. */
+  pr?: GitPr;
+  /** Why pull requests cannot be used here (gh missing or signed out); absent when they can. */
+  unavailable?: string;
 }
 
 /** What `git.diff` compares. */
@@ -773,10 +861,17 @@ export interface HandoffResponse {
 export interface RpcResults {
   'session.create': SessionInfo;
   'session.rename': SessionInfo;
-  'session.delete': undefined;
+  /** `worktreeKept`: the chat's worktree had uncommitted changes, so it is still at this path. */
+  'session.delete': { worktreeKept?: string } | undefined;
   'fs.list': FsListResult;
   'git.status': GitStatus | null;
   'git.diff': GitDiff;
+  'git.commit': GitStatus;
+  'git.push': GitStatus;
+  'git.draft': { text: string };
+  'git.pr': GitPrInfo;
+  'git.createPr': GitPr;
+  'git.watch': SessionInfo;
   'history.list': ResumableSession[];
   'session.archive': SessionInfo;
   'session.commands': SlashCommand[];

@@ -123,6 +123,11 @@ function createParams(v: unknown): CreateSessionParams {
   if (cwd !== undefined) out.cwd = cwd;
   const title = optStr(p, 'title', 200);
   if (title !== undefined) out.title = title;
+  if (p['worktree'] !== undefined) {
+    const w = obj(p['worktree'], 'worktree');
+    const name = optStr(w, 'name', 2000);
+    out.worktree = name === undefined ? {} : { name };
+  }
   const model = optStr(p, 'model', 200);
   if (model !== undefined) out.model = model;
   const effort = optStr(p, 'effort', 64);
@@ -163,7 +168,53 @@ function parseObject(o: Obj): ClientMessage {
     case 'host.info':
       return { t, id: str(o, 'id', ID_MAX, 1) };
     case 'git.status':
+    case 'git.push':
+    case 'git.pr':
       return { t, id: str(o, 'id', ID_MAX, 1), sessionId: str(o, 'sessionId', ID_MAX, 1) };
+    case 'git.commit': {
+      const raw = o['paths'];
+      let paths: string[] | undefined;
+      if (raw !== undefined) {
+        if (!Array.isArray(raw) || raw.length === 0 || raw.length > 1000) {
+          throw new Invalid('paths must be a list of 1 to 1000 paths');
+        }
+        paths = raw.map((p) => {
+          if (typeof p !== 'string' || p === '' || p.length > 4096)
+            throw new Invalid('a path must be a string');
+          return p;
+        });
+      }
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        sessionId: str(o, 'sessionId', ID_MAX, 1),
+        message: str(o, 'message', 20_000, 1),
+        ...(paths === undefined ? {} : { paths }),
+      };
+    }
+    case 'git.watch':
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        sessionId: str(o, 'sessionId', ID_MAX, 1),
+        mode: oneOf(o, 'mode', ['notify', 'agent', 'off'] as const),
+      };
+    case 'git.draft':
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        sessionId: str(o, 'sessionId', ID_MAX, 1),
+        kind: oneOf(o, 'kind', ['commit', 'pr'] as const),
+      };
+    case 'git.createPr':
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        sessionId: str(o, 'sessionId', ID_MAX, 1),
+        title: str(o, 'title', 300, 1),
+        body: str(o, 'body', 60_000),
+        ...(o['draft'] === true ? { draft: true } : {}),
+      };
     case 'git.diff': {
       const scope = obj(o['scope'], 'scope');
       const kind = oneOf(scope, 'kind', ['worktree', 'turn'] as const);

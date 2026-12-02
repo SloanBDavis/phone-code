@@ -16,11 +16,13 @@ export interface Subscriber {
 
 export type ChangeKind = 'structure' | 'activity';
 
+export type AttentionReason = 'waiting' | 'turn' | 'pr';
+
 /** What a session needs from the manager. */
 export interface SessionHost {
   changed(kind: ChangeKind): void;
-  /** The session needs the user (permission / question) or finished a turn. */
-  attention(session: SessionInfo, reason: 'waiting' | 'turn'): void;
+  /** The session needs the user (permission / question), finished a turn, or its pull request needs a look. */
+  attention(session: SessionInfo, reason: AttentionReason): void;
 }
 
 export interface PersistedSession {

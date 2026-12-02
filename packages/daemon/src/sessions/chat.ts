@@ -7,15 +7,18 @@ import {
   type ChatItem,
   type CreateSessionParams,
   type GitDiff,
+  type GitPr,
   type ImageRef,
   type NoticeItem,
   type PermissionDecision,
   type PermissionMode,
+  type PrWatch,
   type QueuedMessage,
   type ServerMessage,
   type SessionInfo,
   type SessionStatus,
   type SlashCommand,
+  type TurnItem,
 } from '@wandr/protocol';
 import {
   agentDisplayName,
@@ -25,6 +28,7 @@ import {
   type AgentSession,
 } from '../agents/types.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
+import type { PrEvent } from '../git/pr-watch.ts';
 import { imagePathsIn } from '../images/markdown.ts';
 import { sniffImage } from '../images/sniff.ts';
 import type { ImageStore } from '../images/store.ts';
@@ -133,6 +137,8 @@ export class ChatSession implements LiveSession {
   private alerted = false;
   /** Snapshots of the chat's repository around each turn: what the turn changed (git/checkpoints.ts). */
   private readonly checkpoints: Checkpoints;
+  /** Waiting for the next turn to end (nextAnswer). */
+  private readonly turnWaiters = new Set<(turn: TurnItem) => void>();
 
   private constructor(
     private readonly deps: ChatDeps,
@@ -441,6 +447,7 @@ export class ChatSession implements LiveSession {
       this.info.context = { tokens: item.contextTokens, window: item.contextWindow };
       this.deps.host.changed('structure');
     }
+    if (item.kind === 'turn') for (const w of this.turnWaiters) w(item);
     // What the turn changed in the repository; the turn is sent again with it (amend).
     if (item.kind === 'turn' && item.changes === undefined) void this.recordChanges(item.id);
     if (item.kind === 'turn' && this.fork !== undefined && 'from' in this.fork) {
@@ -449,6 +456,34 @@ export class ChatSession implements LiveSession {
       this.deps.host.changed('structure');
     }
     this.scanImages(item);
+  }
+
+  /**
+   * Sends `text` and resolves with the agent's answer once the turn ends (its
+   * last message of the turn). Fails if the turn does not complete in time.
+   */
+  async ask(text: string, timeoutMs: number): Promise<string> {
+    const ended = new Promise<TurnItem>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.turnWaiters.delete(done);
+        reject(new UserError('The agent took too long to answer.'));
+      }, timeoutMs);
+      const done = (turn: TurnItem): void => {
+        clearTimeout(timer);
+        this.turnWaiters.delete(done);
+        resolve(turn);
+      };
+      this.turnWaiters.add(done);
+    });
+    const asked = await this.send(text, undefined);
+    const turn = await ended;
+    if (turn.outcome !== 'completed') throw new UserError(turn.error ?? 'The agent did not answer.');
+    const at = this.index.get(asked) ?? 0;
+    const answer = this.items
+      .slice(at + 1)
+      .findLast((i) => i.kind === 'text' && i.parentId === undefined && i.text.trim() !== '');
+    if (answer?.kind !== 'text') throw new UserError('The agent did not answer.');
+    return answer.text.trim();
   }
 
   /** A turn's changes, once its end snapshot is taken: the turn item again, with them. */
@@ -468,6 +503,30 @@ export class ChatSession implements LiveSession {
     this.seq += 1;
     this.emit({ t: 'chat.item', sessionId: this.info.id, seq: this.seq, item });
     this.file.touch(item);
+  }
+
+  /** The pull request of the chat's branch, as last seen (git.pr, git.createPr, the watcher). */
+  setPr(pr: GitPr | undefined): void {
+    if (pr === undefined) delete this.info.pr;
+    else this.info.pr = pr;
+    this.deps.host.changed('structure');
+  }
+
+  setPrWatch(mode: PrWatch): void {
+    if (mode === 'notify') delete this.info.prWatch;
+    else this.info.prWatch = mode;
+    this.deps.host.changed('structure');
+  }
+
+  /**
+   * Something happened on the chat's pull request: a notice, and a
+   * notification; or, when the chat hands these to its agent, a message it
+   * gets as soon as it can take one.
+   */
+  prEvent(event: PrEvent): void {
+    this.notice('info', event.text);
+    if (this.info.prWatch === 'agent' && event.agent !== undefined) void this.send(event.agent, undefined);
+    else this.deps.host.attention(this.info, 'pr');
   }
 
   /** What a turn changed, file by file (`TurnChanges.checkpoint`). */
