@@ -29,7 +29,7 @@ import { LinkStore, type MachineLink } from './links.ts';
 import { RemoteMachine, type SessionFrame } from './remote.ts';
 
 /** Between a machine's id and its own session id in the ids shown here. */
-export const SEP = '~';
+const SEP = '~';
 
 export function splitId(id: string): { machine: string; id: string } | undefined {
   const at = id.indexOf(SEP);

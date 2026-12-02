@@ -32,9 +32,14 @@ import { haptic } from './util';
  */
 export type Harness = AgentId | 'terminal';
 
-/** Every harness the host reports, ready ones first (the terminal is always ready). */
-export function harnessList(): Array<{ id: Harness; info?: AgentInfo; available: boolean }> {
-  const agents = agentCatalog(draftHost.value).map((a) => ({
+/**
+ * Every harness a host reports, ready ones first (the terminal is always ready):
+ * by default the one new chats start on.
+ */
+export function harnessList(
+  on: HostInfo | null = draftHost.value,
+): Array<{ id: Harness; info?: AgentInfo; available: boolean }> {
+  const agents = agentCatalog(on).map((a) => ({
     id: a.id,
     info: a,
     available: a.available,
@@ -43,10 +48,12 @@ export function harnessList(): Array<{ id: Harness; info?: AgentInfo; available:
   return [...all.filter((x) => x.available), ...all.filter((x) => !x.available)];
 }
 
-export function agentInfo(id: Harness | undefined): AgentInfo | undefined {
-  return id === undefined || id === 'terminal'
-    ? undefined
-    : agentCatalog(draftHost.value).find((a) => a.id === id);
+/** An agent as a host describes it: by default the one new chats start on (a chat's own: hostOf). */
+export function agentInfo(
+  id: Harness | undefined,
+  on: HostInfo | null = draftHost.value,
+): AgentInfo | undefined {
+  return id === undefined || id === 'terminal' ? undefined : agentCatalog(on).find((a) => a.id === id);
 }
 
 /** The computer a new chat starts on: a linked one (MachineInfo id), or null for this one. */
@@ -56,7 +63,7 @@ const machineHosts = signal<Record<string, HostInfo>>({});
 /** The folder picked for new chats on each linked computer (paths are each computer's own). */
 const machineCwd = signal<Record<string, string>>({});
 
-/** What a computer says about itself: this one (null), or a linked one once it answered. */
+/** What a computer says about itself: this one (null), or a linked one (its id) once it answered. */
 export function hostOf(machine: string | null): HostInfo | null {
   return machine === null ? host.value : (machineHosts.value[machine] ?? null);
 }
@@ -65,7 +72,7 @@ export function hostOf(machine: string | null): HostInfo | null {
 export const draftHost = computed<HostInfo | null>(() => hostOf(draftMachine.value));
 
 /** Start new chats on a linked computer (its id), or on this one (null). */
-export function pickMachine(id: string | null): void {
+function pickMachine(id: string | null): void {
   draftMachine.value = id;
   if (id !== null) askMachine(id);
 }

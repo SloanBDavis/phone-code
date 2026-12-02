@@ -5,7 +5,7 @@ import { agentShortLabel, isCursorChat } from '../../lib/agents';
 import { client } from '../../lib/client';
 import { groupCommands, sessionCommands, SOURCE_LABEL, type PaletteCommand } from '../../lib/commands';
 import { BTW, btwQuestion, canSideChat, startSideChat } from '../../lib/side';
-import { agentInfo, draft, draftRepo, startChat, starting } from '../../lib/harness';
+import { agentInfo, draft, draftRepo, hostOf, startChat, starting } from '../../lib/harness';
 import { downscaleImage } from '../../lib/image';
 import { chatOf, host, sessionById, unqueueLocally } from '../../lib/state';
 import { loadDraft, saveDraft } from '../../lib/storage';
@@ -223,7 +223,9 @@ export function Composer({
   const fromSession = session ? sessionCommands(session.id).value : null;
   const agentCommands =
     (fromSession?.length ? fromSession : null) ??
-    (isDraft ? d.info?.commands : agentInfo(session.agent ?? DEFAULT_AGENT)?.commands) ??
+    (isDraft
+      ? d.info?.commands
+      : agentInfo(session.agent ?? DEFAULT_AGENT, hostOf(session.machine?.id ?? null))?.commands) ??
     [];
   // wandr's own (/btw) first; an agent command of the same name is shadowed.
   const side = canSideChat(session);

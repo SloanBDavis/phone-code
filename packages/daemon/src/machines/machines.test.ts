@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatItem } from '@wandr/protocol';
-import { delegateResult, turnAfter } from './delegate.ts';
+import { turnAfter } from '../sessions/turn-result.ts';
+import { delegateResult } from './delegate.ts';
 import { parsePairLink, splitId } from './hub.ts';
 import { protocolVersion } from './mcp.ts';
 

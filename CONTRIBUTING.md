@@ -12,7 +12,7 @@ You need [Bun](https://bun.sh) (the version in `packageManager` in `package.json
 bun install
 ```
 
-`bun install` also installs git hooks with [lefthook](https://lefthook.dev) (skipped when `CI` is set): a format check and lint on staged files before each commit, and `bun run test` (the checks and the end-to-end suite, about four minutes) before each push. That hook is the gate: CI only repeats it on main. Skip a hook once with `LEFTHOOK=0 git commit ...` or `LEFTHOOK=0 git push`.
+`bun install` also installs git hooks with [lefthook](https://lefthook.dev) (skipped when `CI` is set): a format check and lint on staged files before each commit, and `bun run test` (the checks, the unit tests and the end-to-end suite, about four minutes) before each push. That hook is the gate: CI only repeats it on main. Skip a hook once with `LEFTHOOK=0 git commit ...` or `LEFTHOOK=0 git push`.
 
 ## Layout
 
@@ -42,12 +42,13 @@ Without Tailscale the daemon only listens on this computer; open the URL it prin
 
 ```sh
 bun run check   # oxfmt --check, oxlint --type-aware, typecheck, knip
+bun run unit    # the daemon's unit tests (bun test)
 bun run e2e     # Playwright (needs Chromium: cd e2e && bunx playwright install chromium)
-bun run test    # both: what the pre-push hook runs
+bun run test    # all three: what the pre-push hook runs
 bash formal/check.sh   # if you touched chat sync or pairing logic (needs Java 11+)
 ```
 
-CI runs all three on every push and pull request, plus a build and a smoke test of the compiled binary.
+CI runs these on every push and pull request, plus a build and a smoke test of the compiled binary.
 
 - **Format:** `bun run format` (oxfmt) fixes it.
 - **Lint:** oxlint with type-aware rules, configured in `.oxlintrc.json`. Warnings fail the build. Fix the code rather than disabling a rule inline; if a rule is wrong for the codebase, change the config in its own commit and say why.

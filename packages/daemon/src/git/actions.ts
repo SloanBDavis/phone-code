@@ -10,6 +10,7 @@ import type { GitPr, GitPrState } from '@wandr/protocol';
 import { log } from '../log.ts';
 import { UserError } from '../util/errors.ts';
 import { isRecord } from '../util/guards.ts';
+import { Serial } from '../util/serial.ts';
 import type { Repo } from './repo.ts';
 import { git, GitError, gitText } from './run.ts';
 
@@ -18,18 +19,17 @@ const COMMIT_TIMEOUT_MS = 5 * 60_000;
 const PUSH_TIMEOUT_MS = 2 * 60_000;
 const GH_TIMEOUT_MS = 30_000;
 
-const queues = new Map<string, Promise<unknown>>();
+/** One per repository ever written to: a handful. */
+const queues = new Map<string, Serial>();
 
 /** Writes to one repository (by its common dir), in order. */
 function serial<T>(repo: Repo, op: () => Promise<T>): Promise<T> {
-  const prev = queues.get(repo.commonDir) ?? Promise.resolve();
-  const next = prev.then(op, op);
-  // One entry per repository ever written to: a handful.
-  queues.set(
-    repo.commonDir,
-    next.catch(() => undefined),
-  );
-  return next;
+  let queue = queues.get(repo.commonDir);
+  if (queue === undefined) {
+    queue = new Serial();
+    queues.set(repo.commonDir, queue);
+  }
+  return queue.run(op);
 }
 
 /**

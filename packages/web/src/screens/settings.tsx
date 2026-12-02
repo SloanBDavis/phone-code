@@ -531,7 +531,7 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
           <section class="section">
             <h2 class="section-head">What you can use</h2>
             <div class="list">
-              {harnessList().map((a) => (
+              {harnessList(h).map((a) => (
                 <div
                   class={`cell static ${a.available ? '' : 'off'}`}
                   key={a.id}

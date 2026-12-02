@@ -1,5 +1,12 @@
 import { batch } from '@preact/signals';
-import type { Attachment, ChatItem, ClientMessage, RpcResults, ServerMessage } from '@wandr/protocol';
+import {
+  answerWithinMs,
+  type Attachment,
+  type ChatItem,
+  type ClientMessage,
+  type RpcResults,
+  type ServerMessage,
+} from '@wandr/protocol';
 import {
   applySessions,
   appendDelta,
@@ -144,19 +151,22 @@ class Client {
 
   rpc<R extends RpcRequest>(req: R): Promise<RpcResults[R['t']]> {
     const id = uid('r');
+    // A long one (a commit running its hooks) gets its own time, and the usual on top: a
+    // linked computer's session is asked through this one, which may wait to reach it.
+    const wait = (answerWithinMs(req) ?? 0) + RPC_TIMEOUT;
     return new Promise<RpcResults[R['t']]>((resolve, reject) => {
       const expire = (): void => {
         // Still going out (photos on a slow link): the host has had nothing to answer
         // yet. Its time starts when the bytes have left.
         if ((this.transport?.buffered() ?? 0) > 0) {
-          pending.timer = window.setTimeout(expire, RPC_TIMEOUT);
+          pending.timer = window.setTimeout(expire, wait);
           return;
         }
         this.rpcs.delete(id);
         this.outbox = this.outbox.filter((m) => !('id' in m) || m.id !== id);
         reject(new Error('The host did not answer in time'));
       };
-      const pending = { resolve, reject, timer: window.setTimeout(expire, RPC_TIMEOUT) };
+      const pending = { resolve, reject, timer: window.setTimeout(expire, wait) };
       this.rpcs.set(id, pending);
       this.send({ ...req, id });
     });
