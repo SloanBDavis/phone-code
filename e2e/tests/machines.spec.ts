@@ -6,14 +6,15 @@
  * through the hub as if it were local.
  */
 import { spawn } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Chat } from '../lib/chat.ts';
 import { Daemon, REPO } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { record } from '../lib/json.ts';
-import { call, list, newChat as newChatOver } from '../lib/protocol.ts';
+import { call, callFails, list, newChat as newChatOver } from '../lib/protocol.ts';
 import { closeSidebar, currentId, newChat, openComputer, send, waitTurn } from '../lib/ui.ts';
-import { WsClient } from '../lib/ws.ts';
+import { tokenWorks, WsClient } from '../lib/ws.ts';
 
 const ACP = join(REPO, 'e2e/fakes/fake-acp.mjs');
 test.use({ daemonOptions: { env: { WANDR_GEMINI_BIN: ACP } } });
@@ -214,3 +215,209 @@ test('an agent delegates through wandr mcp: to a chat here, and to one on a link
 
 const listedIds = (ws: WsClient): unknown[] =>
   list(ws.frames.findLast((f) => f.t === 'sessions')?.['sessions']).map((s) => s['id']);
+
+/** Links `to` from `ws`'s daemon; its machine id there. */
+async function linkFrom(ws: WsClient, to: Daemon): Promise<string> {
+  const { pairUrl } = await to.newPairCode();
+  return String(record(await call(ws, { t: 'machines.link', url: pairUrl }))['id']);
+}
+
+/** The links a daemon keeps (links.json). */
+function linksOf(d: Daemon): Array<Record<string, unknown>> {
+  return list(record(JSON.parse(readFileSync(join(d.home, 'links.json'), 'utf8')))['links']);
+}
+
+const sessionFrames = (ws: WsClient): number => ws.frames.filter((f) => f.t === 'sessions').length;
+
+/** The same address by its other loopback name (localhost and 127.0.0.1). */
+const otherName = (url: string): string =>
+  url.includes('//localhost')
+    ? url.replace('//localhost', '//127.0.0.1')
+    : url.replace('//127.0.0.1', '//localhost');
+
+test('two computers linked both ways do not echo their lists; a link back to itself is refused', async ({
+  daemon,
+}) => {
+  const box = await otherComputer();
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const back = await WsClient.connect(box, await box.pairToken());
+  const there = await linkFrom(ws, box);
+  const here = await linkFrom(back, daemon);
+  await expect
+    .poll(async () => list(record(await call(back, { t: 'host.info' }))['machines']).map((m) => m['online']))
+    .toEqual([true]);
+  await new Promise((r) => setTimeout(r, 500));
+  const before = sessionFrames(ws);
+  await new Promise((r) => setTimeout(r, 2000));
+  // Idle: nothing changed, so (next to) nothing is sent; it used to be tens of thousands a second.
+  expect(sessionFrames(ws) - before).toBeLessThan(5);
+  // Each lists the other's own chats, not its own back through the other.
+  const chat = await Chat.open(box, 'claude', 'both-ways');
+  await expect.poll(() => listedIds(ws)).toContain(`${there}~${chat.id}`);
+  expect(listedIds(back)).not.toContain(`${here}~${there}~${chat.id}`);
+  chat.close();
+
+  // The same daemon under another name (127.0.0.1 for localhost): known by its instance id.
+  const { pairUrl } = await daemon.newPairCode();
+  const self = otherName(pairUrl);
+  expect(self).not.toBe(pairUrl);
+  expect(await callFails(ws, { t: 'machines.link', url: self })).toContain('That is this computer');
+  // The other computer under another name: already linked.
+  const { pairUrl: again } = await box.newPairCode();
+  expect(await callFails(ws, { t: 'machines.link', url: otherName(again) })).toContain('already linked');
+
+  await call(back, { t: 'machines.unlink', machine: here });
+  await call(ws, { t: 'machines.unlink', machine: there });
+  ws.close();
+  back.close();
+});
+
+test('linking again signs out the old token; unlinking an offline computer says how to revoke it there', async ({
+  daemon,
+}) => {
+  const box = await otherComputer();
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const id = await linkFrom(ws, box);
+  const first = String(linksOf(daemon).find((l) => l['id'] === id)?.['token']);
+  expect(await linkFrom(ws, box)).toBe(id);
+  const second = String(linksOf(daemon).find((l) => l['id'] === id)?.['token']);
+  expect(second).not.toBe(first);
+  expect(await tokenWorks(box, first)).toBe(false);
+  expect(await tokenWorks(box, second)).toBe(true);
+  expect((await box.devices()).filter((d) => d.name.startsWith('wandr on'))).toHaveLength(1);
+
+  // Unlinked while it is off: forgotten here, and the CLI says plainly that it is still signed in there.
+  await box.stop();
+  try {
+    const out = await daemon.cli('unlink', id);
+    expect(out.code).toBe(1);
+    expect(out.out).toContain('could not be signed out');
+    expect(out.out).toMatch(/wandr revoke \S+/);
+    expect(linksOf(daemon).some((l) => l['id'] === id)).toBe(false);
+  } finally {
+    await box.restart();
+  }
+  expect(await tokenWorks(box, second)).toBe(true);
+  // Reachable: signed out there.
+  const again = await linkFrom(ws, box);
+  const token = String(linksOf(daemon).find((l) => l['id'] === again)?.['token']);
+  expect(record(await call(ws, { t: 'machines.unlink', machine: again }))).toEqual({ signedOut: true });
+  expect(await tokenWorks(box, token)).toBe(false);
+  ws.close();
+});
+
+test("subscriptions to a linked computer's chats outlive a local delete and the computer's restart", async ({
+  daemon,
+}) => {
+  const box = await otherComputer();
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const id = await linkFrom(ws, box);
+  const params = { kind: 'terminal', cwd: box.project, machine: id };
+  const term = String(record(await call(ws, { t: 'session.create', params }))['id']);
+  ws.send({ t: 'sub', sessionId: term });
+  await ws.waitFor((f) => f.t === 'term.snapshot' && f['sessionId'] === term);
+  // A local session deleted: the subscription there stays.
+  const local = record(
+    await call(ws, { t: 'session.create', params: { kind: 'terminal', cwd: daemon.project } }),
+  );
+  await call(ws, { t: 'session.delete', sessionId: String(local['id']) });
+  const from = ws.frames.length;
+  await box.restart();
+  // Back: subscribed again, with a fresh snapshot.
+  await ws.until(
+    () => ws.frames.slice(from).some((f) => f.t === 'term.snapshot' && f['sessionId'] === term),
+    30_000,
+  );
+  await call(ws, { t: 'machines.unlink', machine: id });
+  ws.close();
+});
+
+test("a side chat of a linked computer's chat starts there", async ({ daemon }) => {
+  const box = await otherComputer();
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const id = await linkFrom(ws, box);
+  const there = await Chat.open(box, 'claude', 'side-there');
+  expect(await there.turn('hello')).toBe('completed');
+  const parent = `${id}~${there.id}`;
+  const side = record(await call(ws, { t: 'session.create', params: { kind: 'agent', forkOf: parent } }));
+  expect(String(side['id']).startsWith(`${id}~`)).toBe(true);
+  expect(side['parentId']).toBe(parent);
+  there.close();
+  await call(ws, { t: 'machines.unlink', machine: id });
+  ws.close();
+});
+
+/** Delegates with `tools`; the new chat's id. */
+async function delegated(tools: ReturnType<typeof mcp>, args: Record<string, unknown>): Promise<string> {
+  const r = await tools.tool('delegate', args);
+  const chat = /chat (\S+)\./.exec(r)?.[1];
+  if (chat === undefined) throw new Error(r);
+  return chat;
+}
+
+test('delegated chats: failures end, waiting for the user waits, depth and fan-out are bounded', async ({
+  daemon,
+}) => {
+  test.setTimeout(120_000);
+  const caller = await Chat.open(daemon, 'claude', 'delegate-limits');
+  const tools = mcp(daemon, caller.id);
+
+  // An agent that cannot start: failed, not running for ever.
+  const broken = daemon.folder('cannot-start');
+  writeFileSync(join(daemon.userHome, broken, 'fail-start'), '');
+  const dead = await delegated(tools, { task: 'hello', folder: join(daemon.userHome, broken) });
+  expect(await tools.tool('wait', { chat: dead, seconds: 30 })).toMatch(/^failed/);
+
+  // Waiting for an approval: wait waits its time, then says so.
+  const asks = await delegated(tools, { task: 'run tests' });
+  const t0 = Date.now();
+  expect(await tools.tool('wait', { chat: asks, seconds: 3 })).toMatch(/^needs-you/);
+  expect(Date.now() - t0).toBeGreaterThanOrEqual(2500);
+  // Seconds out of range are clamped, not an error.
+  expect(await tools.tool('wait', { chat: asks, seconds: -5 })).toMatch(/^needs-you/);
+
+  // Two levels down, and no further.
+  const child = await delegated(tools, { task: 'hello' });
+  const childTools = mcp(daemon, child);
+  const grandchild = await delegated(childTools, { task: 'hello' });
+  const grandTools = mcp(daemon, grandchild);
+  expect(await grandTools.tool('delegate', { task: 'hello' })).toContain('cannot delegate further');
+  childTools.close();
+  grandTools.close();
+
+  // At most six at work at a time for one chat.
+  const fan = await Chat.open(daemon, 'claude', 'delegate-fan');
+  const fanTools = mcp(daemon, fan.id);
+  for (let i = 0; i < 6; i++) {
+    // oxlint-disable-next-line no-await-in-loop -- one after another, as an agent would
+    await delegated(fanTools, { task: 'long' });
+  }
+  expect(await fanTools.tool('delegate', { task: 'long' })).toContain('still at work');
+  fanTools.close();
+  tools.close();
+  caller.close();
+  fan.close();
+});
+
+test("a delegated chat on a computer that went offline is 'offline', not running for ever", async ({
+  daemon,
+}) => {
+  test.setTimeout(90_000);
+  const box = await otherComputer();
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const id = await linkFrom(ws, box);
+  const caller = await Chat.open(daemon, 'claude', 'delegate-offline');
+  const tools = mcp(daemon, caller.id);
+  const chat = await delegated(tools, { task: 'long', computer: id });
+  expect(chat.startsWith(`${id}~`)).toBe(true);
+  await box.stop();
+  try {
+    expect(await tools.tool('wait', { chat, seconds: 2 })).toMatch(/^offline/);
+  } finally {
+    await box.restart();
+  }
+  tools.close();
+  caller.close();
+  await call(ws, { t: 'machines.unlink', machine: id });
+  ws.close();
+});

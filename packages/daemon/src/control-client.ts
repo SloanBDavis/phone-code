@@ -1,5 +1,5 @@
 /** CLI side of the local control endpoint (`wandr pair|devices|revoke`). */
-import type { MachineInfo } from '@wandr/protocol';
+import type { MachineInfo, UnlinkResult } from '@wandr/protocol';
 import type { PublicDevice } from './auth/devices.ts';
 import { statePaths } from './config.ts';
 import type { ControlFile, PairCode } from './daemon.ts';
@@ -16,6 +16,14 @@ function isPublicDevice(v: unknown): v is PublicDevice {
     typeof v['push'] === 'number' &&
     (v['parent'] === undefined || typeof v['parent'] === 'string')
   );
+}
+
+/**
+ * How long a delegated task's `wait` may wait, in seconds: 0 to 90, 60 when
+ * not given (the MCP tool, the control endpoint and Delegation all hold to it).
+ */
+export function waitSeconds(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(Math.max(v, 0), 90) : 60;
 }
 
 async function controlFile(home: string): Promise<ControlFile | undefined> {
@@ -102,9 +110,15 @@ export class ControlClient {
     );
   }
 
-  async unlink(id: string): Promise<void> {
+  /** Forgets a linked computer; the warning says how to revoke it there when it could not be signed out. */
+  async unlink(id: string): Promise<UnlinkResult> {
     const r = await this.call('POST', '/_control/unlink', { id }, 15_000);
-    if (isRecord(r) && typeof r['error'] === 'string') throw new Error(r['error']);
+    if (!isRecord(r)) throw new Error('the daemon did not unlink it');
+    if (typeof r['error'] === 'string') throw new Error(r['error']);
+    return {
+      signedOut: r['signedOut'] === true,
+      ...(typeof r['warning'] === 'string' ? { warning: r['warning'] } : {}),
+    };
   }
 
   // --- wandr's tools for agents (machines/mcp.ts)
@@ -135,12 +149,8 @@ export class ControlClient {
     chat: string,
     seconds: number,
   ): Promise<{ state: string; answer?: string; error?: string }> {
-    const r = await this.call(
-      'POST',
-      '/_control/agent/wait',
-      { chat, seconds },
-      (Math.min(seconds, 90) + 30) * 1000,
-    );
+    const wait = waitSeconds(seconds);
+    const r = await this.call('POST', '/_control/agent/wait', { chat, seconds: wait }, (wait + 30) * 1000);
     if (!isRecord(r)) throw new Error('wandr did not answer');
     if (typeof r['error'] === 'string' && typeof r['state'] !== 'string') throw new Error(r['error']);
     return {

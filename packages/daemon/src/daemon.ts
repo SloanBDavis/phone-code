@@ -29,7 +29,8 @@ import { PushService } from './push.ts';
 import { ChatSession } from './sessions/chat.ts';
 import { SessionManager } from './sessions/manager.ts';
 import { ScreenWorker } from './sessions/screen.ts';
-import { writeFileAtomic } from './util/files.ts';
+import { randomId, readJson, writeFileAtomic } from './util/files.ts';
+import { isRecord } from './util/guards.ts';
 import { CURSOR_APP, CursorBridge } from './agents/cursor-app/index.ts';
 import { refreshCursor } from './cursor/hooks.ts';
 import { ConnectionRegistry, SESSIONS_TOPIC, type ClientContext, type WsData } from './ws-client.ts';
@@ -101,6 +102,18 @@ async function loadWebAssets(): Promise<WebAssets> {
   return WebAssets.empty();
 }
 
+/**
+ * This daemon's instance id, made once and kept in the state folder: a
+ * computer linking another asks for it (/api/health) to know where a link leads.
+ */
+async function instanceId(path: string): Promise<string> {
+  const v = await readJson(path);
+  if (isRecord(v) && typeof v['id'] === 'string' && v['id'] !== '') return v['id'];
+  const id = randomId(12);
+  await writeFileAtomic(path, JSON.stringify({ id }));
+  return id;
+}
+
 export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   const home = opts.home ?? stateDir();
   const paths = statePaths(home);
@@ -115,7 +128,11 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   const starting: ControlFile = { pid: process.pid, port: 0, token: controlToken };
   await writeFileAtomic(paths.control, JSON.stringify(starting));
 
-  const [devices, assets] = await Promise.all([DeviceStore.load(paths.devices), loadWebAssets()]);
+  const [devices, assets, instance] = await Promise.all([
+    DeviceStore.load(paths.devices),
+    loadWebAssets(),
+    instanceId(join(paths.root, 'instance.json')),
+  ]);
   const push = await PushService.create(paths.vapid, devices);
   const serverRef: { current?: Bun.Server<WsData> } = {};
   // Cursor's desktop app, followed through its hooks: an adapter like the others,
@@ -141,10 +158,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     },
   });
   await manager.ensureDirs();
-  const hub = await Hub.load(join(paths.root, 'links.json'), {
-    changed: () => publishSessions(manager.list()),
-    attention: (session, reason) => push?.notify(session, reason),
-  });
+  const hub = await Hub.load(
+    join(paths.root, 'links.json'),
+    {
+      changed: () => publishSessions(manager.list()),
+      attention: (session, reason) => push?.notify(session, reason),
+    },
+    instance,
+  );
   hubRef.current = hub;
 
   cursor.attachManager(manager);
@@ -231,6 +252,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     host,
     client,
     insecure,
+    instance,
     publicUrl: () => (publicUrl === '' ? undefined : publicUrl),
     control: {
       token: controlToken,
