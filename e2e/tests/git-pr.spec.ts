@@ -124,7 +124,29 @@ test('opening one from the chat, then the watcher: a failing check, a comment, a
       expect.stringContaining('Pull request #7 has conflicts with main'),
     ]);
 
+  // Another chat's open pull request, read on every sweep: a clock for the one that merges.
+  const clockFolder = repo(daemon, 'git-pr-clock');
+  writeFileSync(
+    join(ghDir, `${clockFolder}.json`),
+    JSON.stringify({ ...record(JSON.parse(readFileSync(join(ghDir, 'pr.json'), 'utf8'))), number: 8 }),
+  );
+  const clock = await openIn(daemon, clockFolder);
+  expect(record(record(await call(clock.ws, { t: 'git.pr', sessionId: clock.id }))['pr'])['number']).toBe(8);
+  const reads = (folderName: string): number =>
+    readFileSync(join(ghDir, 'views.log'), 'utf8')
+      .split('\n')
+      .filter((l) => l === folderName).length;
+
   // Merged: told once, then no more reads.
   edit({ state: 'MERGED' });
   await expect.poll(() => chat.of('notice').map((n) => n['text'])).toContain('Pull request #7 was merged.');
+  const readsWhenMerged = reads(folder);
+  const ticks = reads(clockFolder);
+  await expect.poll(() => reads(clockFolder), { timeout: 15_000 }).toBeGreaterThanOrEqual(ticks + 3);
+  expect(reads(folder)).toBe(readsWhenMerged);
+  const notices = chat.of('notice').map((n) => n['text']);
+  expect(notices.filter((t) => t === 'Pull request #7 was merged.')).toHaveLength(1);
+  // The checks failed once and stayed failing through every read since: told once.
+  expect(notices.filter((t) => t === 'Checks failed on pull request #7: test.')).toHaveLength(1);
+  clock.close();
 });

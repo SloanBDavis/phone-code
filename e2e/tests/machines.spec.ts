@@ -64,6 +64,10 @@ test('link a computer, see its chats, start one there and talk to it through the
     name: machine['name'],
   });
 
+  // What can be resumed there names its chats as they are listed here.
+  const resumable = list(await call(ws, { t: 'history.list', agent: 'claude', machine: id }));
+  expect(resumable.map((r) => r['sessionId'])).toContain(`${id}~${there.id}`);
+
   // A chat started there from the hub: it runs on the other computer.
   const folder = box.folder('from-the-hub');
   const remoteId = await newChatOver(ws, 'claude', folder, { machine: id });
@@ -105,6 +109,16 @@ test('a bad link is refused with a reason', async ({ daemon }) => {
     (e: unknown) => e,
   );
   expect(String(wrong)).toContain('invalid or expired code');
+  // Plain http only to this same computer: anywhere else the token would cross the network in the clear.
+  for (const url of ['http://192.168.1.20:7777/#/pair?c=X', 'http://box.local/#/pair?c=X']) {
+    expect(await callFails(ws, { t: 'machines.link', url })).toContain('only an https link');
+  }
+  expect(await callFails(ws, { t: 'machines.link', url: 'ftp://box.example/#/pair?c=X' })).toContain(
+    'Only http(s)',
+  );
+  expect(await callFails(ws, { t: 'machines.link', url: 'https://box.example/#/pair' })).toContain(
+    'no pairing code',
+  );
   ws.close();
 });
 
@@ -212,6 +226,13 @@ test('an agent delegates through wandr mcp: to a chat here, and to one on a link
   const tools = mcp(daemon, caller.id);
   const init = record((await tools.ask('initialize', { protocolVersion: '2025-06-18' }))['result']);
   expect(record(init['serverInfo'])['name']).toBe('wandr');
+  // The client's protocol version when wandr speaks it, else wandr's newest.
+  const version = async (asked: string): Promise<unknown> =>
+    record((await tools.ask('initialize', { protocolVersion: asked }))['result'])['protocolVersion'];
+  expect(init['protocolVersion']).toBe('2025-06-18');
+  expect(await version('2024-11-05')).toBe('2024-11-05');
+  expect(await version('2025-03-26')).toBe('2025-03-26');
+  expect(await version('2099-01-01')).toBe('2025-06-18');
   const names = list(record((await tools.ask('tools/list'))['result'])['tools']).map((t) => t['name']);
   expect(names).toEqual(['computers', 'delegate', 'wait']);
   expect(await tools.tool('computers', {})).toContain(`${String(linked['id'])}: ${String(linked['name'])}`);
@@ -329,6 +350,32 @@ test('linking again signs out the old token; unlinking an offline computer says 
   const token = String(linksOf(daemon).find((l) => l['id'] === again)?.['token']);
   expect(record(await call(ws, { t: 'machines.unlink', machine: again }))).toEqual({ signedOut: true });
   expect(await tokenWorks(box, token)).toBe(false);
+  ws.close();
+});
+
+test('a computer that stops accepting this one is not asked again until it is linked again', async ({
+  daemon,
+}) => {
+  const box = await otherComputer();
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const id = await linkFrom(ws, box);
+  const machine = async (): Promise<Record<string, unknown>> =>
+    list(record(await call(ws, { t: 'host.info' }))['machines']).find((m) => m['id'] === id) ?? {};
+  await expect.poll(async () => (await machine())['online']).toBe(true);
+
+  // Revoked there: the socket closes with 4401, which says the token will never work again.
+  const device = String(linksOf(daemon).find((l) => l['id'] === id)?.['deviceId']);
+  expect((await box.cli('revoke', device)).code).toBe(0);
+  await expect
+    .poll(async () => (await machine())['error'])
+    .toBe('no longer accepting this computer: link it again');
+  expect((await machine())['online']).toBe(false);
+  expect(daemon.output).toContain('no longer accepts this computer; not retrying until it is linked again');
+
+  // Linked again: the same computer, connected.
+  expect(await linkFrom(ws, box)).toBe(id);
+  await expect.poll(async () => (await machine())['online']).toBe(true);
+  await call(ws, { t: 'machines.unlink', machine: id });
   ws.close();
 });
 

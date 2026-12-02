@@ -3,6 +3,7 @@
  * the daemon's proxy at /p/<port>/ serves it to the paired phone only, with
  * root-absolute URLs, modules and its WebSocket working inside the prefix.
  */
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -45,6 +46,11 @@ const server = Bun.serve({
       case '/packed': return new Response(Bun.gzipSync('<a id="x" href="/x">x</a>'), { headers: { 'content-type': 'text/html', 'content-encoding': 'gzip' } });
       case '/headers': return new Response('framable', { headers: { 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'; img-src *" } });
       case '/host-cookie': return new Response('set', { headers: { 'set-cookie': '__Host-sid=h1; Path=/; Secure; HttpOnly' } });
+      case '/nonce': return new Response('<html><head></head></html>', { headers: { 'content-type': 'text/html', 'content-security-policy': "script-src 'nonce-r4nd' 'strict-dynamic'" } });
+      // A page in Latin-1 that says so itself: its bytes must pass through as they are.
+      case '/latin1': return new Response(new Uint8Array([...new TextEncoder().encode('<meta charset="iso-8859-1"><a href="/x">caf'), 0xe9, ...new TextEncoder().encode('</a>')]), { headers: { 'content-type': 'text/html' } });
+      // 40 MB of zeros, packed into a few kB.
+      case '/bomb': return new Response(Bun.gzipSync(new Uint8Array(40 * 1024 * 1024)), { headers: { 'content-type': 'text/html', 'content-encoding': 'gzip' } });
       // A page whose policy allows only its own scripts, sent as two headers (one says no framing),
       // with its client on a scheme-relative address and a socket on a root-absolute one.
       case '/strict': return new Response(
@@ -237,6 +243,44 @@ test.describe('protocol and proxy', () => {
         await get(`/p/${port}/api/hello`, { cookie: `${cookie}; ${hostCookie.split(';')[0] ?? ''}` })
       ).text(),
     ).toBe('hello from the api __Host-sid=h1');
+    // A policy that wants a nonce on scripts gets it on the preview script.
+    expect(await (await get(`/p/${port}/nonce`, { 'sec-fetch-dest': 'iframe' })).text()).toContain(
+      `<script src="/p/${port}/__wandr/preview.js" nonce="r4nd"></script>`,
+    );
+    // The Content-Type is left as the app sent it (no charset added): the page says its own,
+    // and its bytes pass through as they are, rewritten links and all.
+    const latin1 = await get(`/p/${port}/latin1`);
+    expect(latin1.headers.get('content-type')).toBe('text/html');
+    expect(Buffer.from(await latin1.arrayBuffer()).toString('latin1')).toBe(
+      `<meta charset="iso-8859-1"><a href="/p/${port}/x">café</a>`,
+    );
+    // A page that unpacks past the limit is refused, not unpacked.
+    const bomb = await get(`/p/${port}/bomb`);
+    expect(bomb.status).toBe(502);
+    expect(await bomb.text()).toContain('too large to rewrite');
+
+    // The cookie names the device and the port, expires and is signed: edited, it opens nothing.
+    const [cookieName = '', value = ''] = cookie.split('=');
+    const [device, cookiePort, expires, mac = ''] = value.split('.');
+    for (const forged of [
+      `${device}x.${cookiePort}.${expires}.${mac}`,
+      `${device}.${cookiePort}.${Number(expires) + 999_999}.${mac}`,
+      `${device}.${cookiePort}.${expires}.${mac.startsWith('A') ? 'B' : 'A'}${mac.slice(1)}`,
+      `${device}.${cookiePort}.${expires}`,
+      '',
+    ]) {
+      const res = await fetch(`${origin}/p/${port}/`, { headers: { cookie: `${cookieName}=${forged}` } });
+      expect(res.status, forged).toBe(401);
+    }
+    // Moved to another port, with that port in it, it does not open that one either.
+    const moved = `${cookieName}=${device}.${port + 1}.${expires}.${mac}`;
+    expect((await fetch(`${origin}/p/${port + 1}/`, { headers: { cookie: moved } })).status).toBe(401);
+    // A ticket tried on another port is spent there, and opens nothing.
+    const spent = str(record(await call(ws, { t: 'preview.open', port })), 'url');
+    expect(
+      (await fetch(spent.replace(`/p/${port}/`, `/p/${port + 1}/`), { redirect: 'manual' })).status,
+    ).toBe(401);
+    expect((await fetch(spent, { redirect: 'manual' })).status).toBe(401);
     ws.close();
   });
 
@@ -277,6 +321,97 @@ test.describe('protocol and proxy', () => {
     await expect.poll(() => closed).toBe(true);
     expect((await fetch(`${origin}/p/${port}/`, { headers: { cookie } })).status).toBe(401);
   });
+});
+
+/**
+ * How to run a command as another user of this computer (nobody): as root, by
+ * uid; otherwise through sudo, when it asks for no password (as on CI runners).
+ */
+function asAnotherUser(): { prefix: string[]; uid?: number } | undefined {
+  if (process.platform !== 'linux') return undefined;
+  if (process.getuid?.() === 0) return { prefix: [], uid: 65534 };
+  return spawnSync('sudo', ['-n', '-u', 'nobody', 'true']).status === 0
+    ? { prefix: ['sudo', '-n', '-u', 'nobody'] }
+    : undefined;
+}
+
+/** Starts `cmd`, which prints `ready` once it listens. */
+async function started(cmd: string[], uid?: number): Promise<ChildProcess> {
+  const [bin = '', ...args] = cmd;
+  const proc = spawn(bin, args, {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    ...(uid === undefined ? {} : { uid, gid: uid }),
+  });
+  await new Promise<void>((ok, fail) => {
+    proc.stdout.on('data', (c: Buffer) => {
+      if (c.toString().includes('ready')) ok();
+    });
+    proc.once('exit', (code) => fail(new Error(`${bin} exited with ${code}`)));
+  });
+  return proc;
+}
+
+async function stopped(proc: ChildProcess): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  const exited = new Promise((ok) => proc.once('exit', ok));
+  proc.kill();
+  await exited;
+}
+
+/** A server that answers `theirs` on 127.0.0.1:<port>, in Python: run as nobody, it cannot read the test's files. */
+const THEIR_SERVER = `
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'theirs')
+    def log_message(self, *args):
+        pass
+s = http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H)
+print('ready', flush=True)
+s.serve_forever()
+`;
+
+test('a server of another user on the same port is never reached, and once it is theirs alone it is refused', async ({
+  daemon,
+}) => {
+  const other = asAnotherUser();
+  test.skip(
+    other === undefined,
+    'needs Linux, and root or sudo without a password, to run a server as another user',
+  );
+  if (other === undefined) return;
+  const port = await freePort();
+  // Theirs on 127.0.0.1, ours on 127.0.0.2 (loopback too): the same port.
+  const theirs = await started([...other.prefix, 'python3', '-c', THEIR_SERVER, String(port)], other.uid);
+  const mine = await started([
+    'bun',
+    '-e',
+    `Bun.serve({ hostname: '127.0.0.2', port: ${port}, fetch: () => new Response('mine') }); console.log('ready');`,
+  ]).catch(async (err: unknown) => {
+    await stopped(theirs);
+    throw err;
+  });
+  try {
+    const ws = await WsClient.connect(daemon, await daemon.pairToken());
+    const cookie = await cookieFor(ws, port);
+    const get = (): Promise<Response> => fetch(`${previewOrigin(ws)}/p/${port}/`, { headers: { cookie } });
+    expect(await (await get()).text()).toBe('mine');
+
+    // Checked on every request: ours stops, theirs is all that is left on the port.
+    await stopped(mine);
+    await expect.poll(async () => (await get()).status).toBe(403);
+    expect(await (await get()).text()).toContain(
+      'Another user of this computer runs the server on this port',
+    );
+    expect(await callFails(ws, { t: 'preview.open', port })).toContain('belongs to another user');
+    await stopped(theirs);
+    await expect.poll(async () => (await get()).status).toBe(502);
+    ws.close();
+  } finally {
+    await Promise.all([stopped(mine), stopped(theirs)]);
+  }
 });
 
 /** Opens the preview from its chip and waits for the fixture page in the frame. */

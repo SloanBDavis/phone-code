@@ -48,6 +48,8 @@ export interface DaemonOptions {
 export interface LaunchOptions {
   local?: boolean;
   env?: Record<string, string>;
+  /** More command-line options (e.g. `--url`). */
+  args?: string[];
 }
 
 export class Daemon {
@@ -118,7 +120,7 @@ export class Daemon {
   private async launch(opts: LaunchOptions = {}): Promise<void> {
     const mode =
       this.opts.insecure === true ? ['--insecure', '--no-qr'] : opts.local === false ? [] : ['--local'];
-    const proc = spawn('bun', [CLI, ...mode, '--port', String(this.port)], {
+    const proc = spawn('bun', [CLI, ...mode, '--port', String(this.port), ...(opts.args ?? [])], {
       cwd: this.userHome,
       env: { ...this.env(), ...opts.env },
       stdio: ['ignore', 'pipe', 'pipe'],
