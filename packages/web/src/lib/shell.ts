@@ -66,11 +66,16 @@ export async function pairedDevices(): Promise<PairedDevice[] | undefined> {
 /** Signs a device out (and any paired through it). */
 export const revokeDevice = (id: string): Promise<unknown> => ask({ type: 'revokeDevice', id });
 
+/** Which releases the Mac app is offered: stable ones only, or betas as well. */
+export type UpdateChannel = 'stable' | 'beta';
+
 /** The Mac app's version and its updates. */
 export interface AppUpdate {
   current: string;
   /** A release build, which replaces itself; one built from source shows the release instead. */
   selfUpdating: boolean;
+  /** Absent from apps before the beta channel: they only know stable. */
+  channel?: UpdateChannel;
   state: 'idle' | 'checking' | 'upToDate' | 'available' | 'installing' | 'failed';
   version?: string;
   message?: string;
@@ -91,6 +96,7 @@ function asUpdate(x: unknown): AppUpdate | undefined {
   return {
     current: x['current'],
     selfUpdating: x['selfUpdating'] === true,
+    ...(x['channel'] === 'stable' || x['channel'] === 'beta' ? { channel: x['channel'] } : {}),
     state,
     ...(isString(x['version']) ? { version: x['version'] } : {}),
     ...(isString(x['message']) ? { message: x['message'] } : {}),
@@ -100,6 +106,9 @@ function asUpdate(x: unknown): AppUpdate | undefined {
 export const appUpdate = async (): Promise<AppUpdate | undefined> => asUpdate(await ask({ type: 'update' }));
 export const checkForUpdates = async (): Promise<AppUpdate | undefined> =>
   asUpdate(await ask({ type: 'checkForUpdates' }));
+/** Switches the Mac app to `channel` and checks what it offers. */
+export const setUpdateChannel = async (channel: UpdateChannel): Promise<AppUpdate | undefined> =>
+  asUpdate(await ask({ type: 'setUpdateChannel', channel }));
 /** Downloads the new version, quits and opens it (a release build). */
 export const installUpdate = async (): Promise<AppUpdate | undefined> =>
   asUpdate(await ask({ type: 'installUpdate' }));

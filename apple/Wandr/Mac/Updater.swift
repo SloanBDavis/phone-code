@@ -2,10 +2,13 @@
   import AppKit
   import SwiftUI
 
-  /// Updating the Mac app from inside it. The latest version is read from
-  /// where GitHub sends `/releases/latest`; installing is install.sh (the
-  /// script a first install runs) with `--app`: it downloads the new app,
-  /// checks it, waits for this one to quit, swaps the bundle and opens it.
+  /// Updating the Mac app from inside it. On the stable channel the latest
+  /// version is read from where GitHub sends `/releases/latest`; on the beta
+  /// channel it is the newest of the recent releases GitHub's API lists, betas
+  /// (`X.Y.Z-beta.N`, pre-releases built from the `beta` branch) included.
+  /// Installing is install.sh (the script a first install runs) with `--app`:
+  /// it downloads the new app, checks it, waits for this one to quit, swaps the
+  /// bundle and opens it.
   ///
   /// Only a copy installed from a release updates itself (one in an
   /// Applications folder); a build from Xcode says where the new version is.
@@ -35,37 +38,153 @@
     }
 
     static let latestURL = URL(string: "https://github.com/SloanBDavis/wandr/releases/latest")!
+    /// Newest first; drafts are not listed to anyone without push access.
+    static let releasesURL = URL(string: "https://api.github.com/repos/SloanBDavis/wandr/releases?per_page=30")!
     static let scriptURL = URL(string: "https://raw.githubusercontent.com/SloanBDavis/wandr/main/install.sh")!
 
-    var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
+    /// Stable releases only, or betas as well.
+    enum Channel: String {
+      case stable, beta
+    }
+
+    /// The full version (a beta's included), from Info.plist's WandrVersion; the
+    /// short version for a build that has none.
+    nonisolated static var currentVersion: String {
+      let info = Bundle.main.infoDictionary
+      if let full = info?["WandrVersion"] as? String, parse(full) != nil { return full }
+      return info?["CFBundleShortVersionString"] as? String ?? "0"
+    }
+
+    var current: String { Self.currentVersion }
+
+    private nonisolated static let channelKey = "updateChannel"
+
+    /// The channel chosen in Settings; when nobody chose one, the one this copy came from.
+    private(set) var channel: Channel = Updater.savedChannel()
+
+    private nonisolated static func savedChannel() -> Channel {
+      if let raw = UserDefaults.standard.string(forKey: channelKey), let c = Channel(rawValue: raw) { return c }
+      return isPrerelease(currentVersion) ? .beta : .stable
+    }
+
+    /// Switches channel; what was found on the other one no longer holds.
+    func setChannel(_ c: Channel) {
+      guard c != channel else { return }
+      channel = c
+      UserDefaults.standard.set(c.rawValue, forKey: Self.channelKey)
+      switch state {
+      case .installing, .checking: break
+      default: state = .idle
+      }
+    }
 
     /// Installed from a release: in /Applications or ~/Applications.
     var selfUpdating: Bool {
       Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent == "Applications"
     }
 
-    /// `1.2.3` as numbers; nil for anything else.
-    static func parse(_ v: String) -> [Int]? {
-      let parts = v.trimmingCharacters(in: .whitespaces).drop { $0 == "v" }.split(separator: ".", omittingEmptySubsequences: false)
-      let nums = parts.compactMap { Int($0) }
-      return parts.count == 3 && nums.count == 3 ? nums : nil
+    /// A version in Semantic Versioning's order (packages/daemon/src/version.ts is the
+    /// same): `0.7.0-beta.2` < `0.7.0-beta.10` < `0.7.0`.
+    struct Version: Comparable {
+      var core: [Int]
+      /// Pre-release identifiers: a number (`.number`) or a word; empty for a release.
+      var pre: [Ident]
+
+      enum Ident: Equatable {
+        case number(Int)
+        case word(String)
+      }
+
+      static func < (a: Version, b: Version) -> Bool {
+        if a.core != b.core { return a.core.lexicographicallyPrecedes(b.core) }
+        // A release is newer than any of its pre-releases.
+        if a.pre.isEmpty || b.pre.isEmpty { return !a.pre.isEmpty && b.pre.isEmpty }
+        for (x, y) in zip(a.pre, b.pre) where x != y {
+          switch (x, y) {
+          case (.number(let m), .number(let n)): return m < n
+          case (.number, .word): return true
+          case (.word, .number): return false
+          case (.word(let m), .word(let n)): return m < n
+          }
+        }
+        return a.pre.count < b.pre.count
+      }
     }
 
-    static func isNewer(_ candidate: String, than current: String) -> Bool {
+    /// `1.2.3`, `v1.2.3` or `1.2.3-beta.4`; nil for anything else.
+    nonisolated static func parse(_ v: String) -> Version? {
+      var text = Substring(v.trimmingCharacters(in: .whitespaces))
+      if text.first == "v" { text = text.dropFirst() }
+      let halves = text.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+      guard let coreText = halves.first else { return nil }
+      let parts = coreText.split(separator: ".", omittingEmptySubsequences: false)
+      let core = parts.compactMap { p in !p.isEmpty && p.allSatisfy({ $0.isASCII && $0.isNumber }) ? Int(p) : nil }
+      guard parts.count == 3, core.count == 3 else { return nil }
+      var pre: [Version.Ident] = []
+      if halves.count == 2 {
+        for part in halves[1].split(separator: ".", omittingEmptySubsequences: false) {
+          guard !part.isEmpty, part.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else {
+            return nil
+          }
+          if part.allSatisfy(\.isNumber), let n = Int(part) {
+            pre.append(.number(n))
+          } else {
+            pre.append(.word(String(part)))
+          }
+        }
+      }
+      return Version(core: core, pre: pre)
+    }
+
+    nonisolated static func isPrerelease(_ v: String) -> Bool { !(parse(v)?.pre.isEmpty ?? true) }
+
+    nonisolated static func isNewer(_ candidate: String, than current: String) -> Bool {
       guard let a = parse(candidate), let b = parse(current) else { return false }
-      for i in 0..<3 where a[i] != b[i] { return a[i] > b[i] }
-      return false
+      return a > b
     }
 
-    /// The latest release's version, without the `v`.
+    /// The newest version `channel` is offered, without the `v`.
     private func latest() async -> String? {
+      switch channel {
+      case .beta: return await latestBeta()
+      case .stable: return await latestStable()
+      }
+    }
+
+    /// The latest stable release, from where GitHub sends `/releases/latest`.
+    private func latestStable() async -> String? {
       var req = URLRequest(url: Self.latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
       req.httpMethod = "HEAD"
       guard let (_, response) = try? await URLSession.shared.data(for: req) else { return nil }
       // URLSession follows the redirect: the final address ends in /releases/tag/vX.Y.Z.
       guard let url = response.url, url.pathComponents.suffix(2).first == "tag" else { return nil }
       let version = String(url.lastPathComponent.drop { $0 == "v" })
-      return Self.parse(version) == nil ? nil : version
+      return Self.parse(version)?.pre.isEmpty == true ? version : nil
+    }
+
+    private struct Release: Decodable {
+      let tagName: String
+      let draft: Bool?
+
+      enum CodingKeys: String, CodingKey {
+        case tagName = "tag_name"
+        case draft
+      }
+    }
+
+    /// The newest of the recent releases, betas included.
+    private func latestBeta() async -> String? {
+      var req = URLRequest(url: Self.releasesURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+      req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+      guard let (data, response) = try? await URLSession.shared.data(for: req),
+        (response as? HTTPURLResponse)?.statusCode == 200,
+        let list = try? JSONDecoder().decode([Release].self, from: data)
+      else { return nil }
+      let versions = list.filter { $0.draft != true }.compactMap { r -> (String, Version)? in
+        guard let v = Self.parse(r.tagName) else { return nil }
+        return (String(r.tagName.drop { $0 == "v" }), v)
+      }
+      return versions.max { $0.1 < $1.1 }?.0
     }
 
     /// At launch (quiet unless there is something newer) and from the menu (always answers).

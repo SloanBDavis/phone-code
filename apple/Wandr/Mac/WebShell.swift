@@ -267,7 +267,8 @@
 
       /// `await webkit.messageHandlers.wandr.postMessage({ type, … })`: the QR code sheet
       /// (`pairPhone`), the devices paired with this Mac's wandr (`devices`,
-      /// `revokeDevice`), the app's updates (`update`, `checkForUpdates`, `installUpdate`),
+      /// `revokeDevice`), the app's updates (`update`, `checkForUpdates`, `installUpdate`,
+      /// `setUpdateChannel`),
       /// opening the app at login (`openAtLogin`, `setOpenAtLogin`).
       func userContentController(
         _ controller: WKUserContentController, didReceive message: WKScriptMessage
@@ -323,6 +324,15 @@
         case "installUpdate":
           if case .available(let version) = updater.state { updater.install(version) }
           return (Self.update(updater), nil)
+        case "setUpdateChannel":
+          guard let raw = body["channel"] as? String, let channel = Updater.Channel(rawValue: raw) else {
+            return (nil, "no such channel")
+          }
+          updater.setChannel(channel)
+          // What the new channel offers, answered on the page: no alert over it as well.
+          await updater.check(userAsked: true)
+          updater.alert = nil
+          return (Self.update(updater), nil)
         case "openAtLogin":
           return (LoginItem.shared.enabled, nil)
         case "setOpenAtLogin":
@@ -339,7 +349,9 @@
 
       /// The app's version and where its updates are, for the page.
       static func update(_ u: Updater) -> [String: Any] {
-        var out: [String: Any] = ["current": u.current, "selfUpdating": u.selfUpdating]
+        var out: [String: Any] = [
+          "current": u.current, "selfUpdating": u.selfUpdating, "channel": u.channel.rawValue,
+        ]
         switch u.state {
         case .idle: out["state"] = "idle"
         case .checking: out["state"] = "checking"

@@ -16,6 +16,7 @@ import {
   pairPhone,
   pairedDevices,
   revokeDevice,
+  setUpdateChannel,
   type AppUpdate,
   type PairedDevice,
 } from '../lib/shell';
@@ -259,6 +260,17 @@ function UpdatesSection(): JSX.Element | null {
       setU({ ...u, state: 'failed', message: 'Could not check' });
     }
   };
+  const beta = u.channel === 'beta';
+  const switchChannel = async (on: boolean): Promise<void> => {
+    haptic('light');
+    setU({ ...u, channel: on ? 'beta' : 'stable', state: 'checking' });
+    try {
+      const next = await setUpdateChannel(on ? 'beta' : 'stable');
+      if (next) setU(next);
+    } catch {
+      setU({ ...u, state: 'failed', message: 'Could not switch' });
+    }
+  };
   return (
     <section class="section" data-testid="app-updates">
       <h2 class="section-head">Updates</h2>
@@ -285,7 +297,30 @@ function UpdatesSection(): JSX.Element | null {
             </button>
           )}
         </div>
+        {u.channel !== undefined && (
+          <label class="cell">
+            <span class="cell-icon">
+              <Icon name="flask" size={17} stroke={2} />
+            </span>
+            <span class="cell-main cell-title">Beta versions</span>
+            <input
+              type="checkbox"
+              class="switch"
+              checked={beta}
+              disabled={busy}
+              data-testid="update-beta"
+              onChange={(e) => void switchChannel(e.currentTarget.checked)}
+            />
+          </label>
+        )}
       </div>
+      {u.channel !== undefined && (
+        <p class="footnote" data-testid="update-channel-note">
+          {beta
+            ? 'You get new features first, as betas, and each stable version too. Betas can have rough edges.'
+            : 'Turn on to get new features first, as betas, before they are in a stable version.'}
+        </p>
+      )}
     </section>
   );
 }
