@@ -81,8 +81,10 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `http-note`, `http-note-dismiss`                                                                               | plain-http note, shown once                                                                                |
 | `composer-harness`, `harness-menu`, `harness-<id>`                                                             | harness chip [`data-harness`], its menu, an entry (`terminal` included; unavailable ones have class `dim`) |
 | `setup-dialog`, `setup-dialog-confirm`                                                                         | how to set up an unavailable harness (copy the command)                                                    |
-| `composer-folder`                                                                                              | folder chip (new chats only)                                                                               |
+| `composer-folder` [`data-machine`]                                                                             | folder chip (new chats only); `data-machine`: the linked computer they start on, empty for this one        |
 | `folder-sheet`, `folder-picker`, `folder-close`, `folder-recent`, `folder-up`, `folder-entry`, `folder-choose` | folder picker                                                                                              |
+| `folder-machines`, `folder-machine` [`data-machine`, `aria-pressed`]                                           | folder picker: which computer (with computers linked); `data-machine` empty for this one                   |
+| `composer-pickers` [`data-repo`]                                                                               | the new chat bar: `yes`/`no` once it is known whether the folder is in a repository                        |
 | `composer-slash`, `slash-palette`, `slash-group` [`data-source`], `slash-item` [`data-command`]                | slash commands                                                                                             |
 
 ## This computer
@@ -116,7 +118,6 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `composer-worktree` [`aria-pressed`], `chat-branch`                                                                                     | new chat bar: a worktree of its own (in a repository); the chat's branch in its title |
 | `pr-watch` [`data-mode`], `pr-watch-notify`, `pr-watch-agent`, `pr-watch-off`                                                           | when the pull request needs attention: tell me, tell the agent, off                   |
 | `session-machine`, `chat-machine`                                                                                                       | the linked computer a chat runs on: in its sidebar row, in its title                  |
-| `composer-machine` [`data-machine`], `machine-menu`, `machine-here`, `machine-<id>`                                                     | new chat bar: the computer it starts on                                               |
 | `settings-machines`, `machine-row` [`data-machine`], `machine-status`, `machine-unlink`, `machine-link`, `link-dialog`, `unlink-dialog` | Settings: linked computers                                                            |
 | `commit-box`, `commit-message`, `commit-draft`, `commit-submit`, `commit-error`                                                         | commit: message, "Write it for me", Commit                                            |
 | `branch-actions`, `git-push`, `push-error`                                                                                              | push the branch                                                                       |

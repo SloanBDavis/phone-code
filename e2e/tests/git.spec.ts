@@ -133,6 +133,8 @@ test('the Changes view: a turn’s changes from its chip, everything not committ
   await expect(phone.testId('git-branch')).toContainText('vite-6');
   const files = phone.testId('git-file');
   await expect(files).toHaveCount(3);
+  // A screen reader hears the kind of change in words, not the badge's letter.
+  await expect(files.nth(1).locator('button').first()).toHaveAccessibleName(/^Modified: vite\.config\.ts/);
   // A file opens to its diff.
   await files.nth(1).locator('button').click();
   await expect(files.nth(1).getByTestId('diff-view')).toContainText('preprocessorOptions');
@@ -274,13 +276,25 @@ test('the new chat bar: Worktree in a repository gives the chat its own branch, 
   daemon,
   phone,
 }) => {
-  // Not offered outside a repository.
+  // Not offered outside a repository (once the bar knows: the chip is absent while it asks too).
+  const bar = phone.testId('composer-pickers');
   await newChat(phone, 'claude', { folder: daemon.folder('git-ui-plain') });
   await expect(phone.testId('composer-folder')).toContainText('git-ui-plain');
+  await expect(bar).toHaveAttribute('data-repo', 'no');
   await expect(phone.testId('composer-worktree')).toHaveCount(0);
 
-  await pickFolder(phone, repo(daemon, 'git-ui'));
+  const inRepo = repo(daemon, 'git-ui');
+  await pickFolder(phone, inRepo);
+  await expect(bar).toHaveAttribute('data-repo', 'yes');
   const chip = phone.testId('composer-worktree');
+  await expect(chip).toHaveAttribute('aria-pressed', 'false');
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  // Another folder: the choice does not carry over, there or back here.
+  await pickFolder(phone, daemon.folder('git-ui-plain'));
+  await expect(bar).toHaveAttribute('data-repo', 'no');
+  await pickFolder(phone, inRepo);
+  await expect(bar).toHaveAttribute('data-repo', 'yes');
   await expect(chip).toHaveAttribute('aria-pressed', 'false');
   await chip.click();
   await expect(chip).toHaveAttribute('aria-pressed', 'true');

@@ -122,14 +122,14 @@ test('in the app: link a computer from Settings, its chats in the sidebar, a cha
   await expect(row).toHaveCount(1);
   await expect(row.getByTestId('session-machine')).toHaveText(/.+/);
 
-  // A new chat there: pick the computer, send.
+  // A new chat there: pick the computer in the folder sheet (its home folder), send.
   await newChat(phone, 'claude', {});
-  await phone.testId('composer-machine').click();
-  await phone
-    .testId('machine-menu')
-    .locator('[data-testid^="machine-"]:not([data-testid="machine-here"])')
-    .click();
-  await expect(phone.testId('composer-machine')).toHaveAttribute('data-machine', /.+/);
+  await phone.testId('composer-folder').click();
+  const picker = phone.testId('folder-picker');
+  await picker.locator('[data-testid="folder-machine"]:not([data-machine=""])').click();
+  await expect(picker.locator('.crumb')).toHaveText('~');
+  await picker.getByTestId('folder-choose').click();
+  await expect(phone.testId('composer-folder')).toHaveAttribute('data-machine', /.+/);
   await send(phone, 'hello from the hub');
   await expect(phone.testId('chat-machine')).toBeVisible();
   const id = await currentId(phone);

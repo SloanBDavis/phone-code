@@ -9,9 +9,10 @@ import { haptic } from '../../lib/util';
 import { Icon } from '../../ui/icons';
 import { toast } from '../../ui/overlay';
 
-const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-function Counts({ added, removed }: { added: number; removed: number }): JSX.Element {
+/** Lines added and removed. */
+export function Counts({ added, removed }: { added: number; removed: number }): JSX.Element {
   return (
     <span class="git-counts">
       <span class="git-add">+{added}</span> <span class="git-del">−{removed}</span>

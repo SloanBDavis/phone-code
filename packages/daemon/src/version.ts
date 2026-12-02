@@ -13,7 +13,7 @@ export type Channel = 'stable' | 'beta';
 
 export const isChannel = (v: unknown): v is Channel => v === 'stable' || v === 'beta';
 
-export interface Version {
+interface Version {
   core: [number, number, number];
   /** The pre-release identifiers (`beta.3` is `['beta', 3]`); empty for a release. */
   pre: Array<string | number>;
@@ -45,7 +45,7 @@ export function parseVersion(v: string): Version | undefined {
 export const isPrerelease = (v: string): boolean => (parseVersion(v)?.pre.length ?? 0) > 0;
 
 /** Negative, zero or positive as `a` is older than, the same as or newer than `b`. */
-export function compareVersions(a: Version, b: Version): number {
+function compareVersions(a: Version, b: Version): number {
   for (let i = 0; i < 3; i++) {
     const d = (a.core[i] ?? 0) - (b.core[i] ?? 0);
     if (d !== 0) return d;
@@ -72,15 +72,14 @@ export function isNewer(candidate: string, current: string): boolean {
 }
 
 /**
- * The newest of `tags` that `channel` is offered: a stable channel only takes
- * releases, a beta channel takes both. Tags that are not versions are skipped.
- * Returns the version without its `v`.
+ * The newest version among `tags`, betas included (what the beta channel is
+ * offered). Tags that are not versions are skipped. Returns it without its `v`.
  */
-export function newestFor(channel: Channel, tags: readonly string[]): string | undefined {
+export function newest(tags: readonly string[]): string | undefined {
   let best: { text: string; v: Version } | undefined;
   for (const tag of tags) {
     const v = parseVersion(tag);
-    if (v === undefined || (channel === 'stable' && v.pre.length > 0)) continue;
+    if (v === undefined) continue;
     if (best === undefined || compareVersions(v, best.v) > 0)
       best = { text: tag.trim().replace(/^v/, ''), v };
   }

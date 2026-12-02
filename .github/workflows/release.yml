@@ -57,7 +57,20 @@ jobs:
             esac
             # A beta of a version that is not newer than the latest stable release would
             # sort below it: nobody would be offered it.
-            stable="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
+            # On an HTTP error gh prints the error's body where the tag would be: only
+            # its exit code and a version-shaped answer count. 404: nothing released yet.
+            err="$RUNNER_TEMP/latest-release.err"
+            if stable="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>"$err")"; then
+              if ! printf '%s\n' "$stable" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+$'; then
+                echo "::error::the latest release's tag is not a version: $stable"
+                exit 1
+              fi
+            elif grep -q 'HTTP 404' "$err"; then
+              stable=""
+            else
+              echo "::error::could not read the latest release: $(cat "$err")"
+              exit 1
+            fi
             stable="${stable#v}"
             if [ -n "$stable" ]; then
               newest="$(printf '%s\n%s\n' "$stable" "$base" | sort -V | tail -n 1)"

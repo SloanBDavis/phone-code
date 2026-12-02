@@ -6,6 +6,7 @@ import {
   type ResumableSession,
   type ChatItem,
   type ClientMessage,
+  type HostInfo,
   type QueuedMessage,
   type ServerMessage,
   type SessionInfo,
@@ -15,13 +16,13 @@ import {
 } from '@wandr/protocol';
 import type { Transport, TransportEvents } from '../transport';
 import {
+  boxHost,
   buildDemo,
   demoHost,
   demoSvg,
   fsList,
   history,
   HISTORY_TEXT,
-  HOME,
   longSession,
   SESSION_COMMANDS,
 } from './data';
@@ -74,6 +75,19 @@ export class DemoTransport implements Transport {
   private order: string[] = [];
   private replyN = 0;
   private live = false;
+  /** The computers linked to this one: Settings can unlink them. */
+  private machines = [...(demoHost.machines ?? [])];
+
+  private host(): HostInfo {
+    return { ...demoHost, machines: this.machines };
+  }
+
+  /** A linked computer's name, or why it cannot be used, like the daemon's hub. */
+  private linked(id: string): { name: string } | { error: string } {
+    const m = this.machines.find((x) => x.id === id);
+    if (m === undefined) return { error: 'That computer is not linked any more.' };
+    return m.online ? { name: m.name } : { error: `${m.name} is not connected.` };
+  }
 
   start(events: TransportEvents): void {
     this.events = events;
@@ -88,7 +102,7 @@ export class DemoTransport implements Transport {
     setTimeout(() => {
       if (!this.live) return;
       events.status('open');
-      this.emit({ t: 'ready', v: PROTOCOL_VERSION, host: demoHost, deviceId: 'demo-device' });
+      this.emit({ t: 'ready', v: PROTOCOL_VERSION, host: this.host(), deviceId: 'demo-device' });
       this.pushSessions();
       this.runBilling();
     }, 250);
@@ -577,8 +591,16 @@ export class DemoTransport implements Transport {
               permissionMode: msg.params.permissionMode ?? ('plan' as const),
             }
           : msg.params;
-        const id = this.nid('s');
-        const cwd = (p.cwd ?? HOME).replace(/^~/, HOME);
+        // On the linked box: its folders and agents, and the chat says where it runs.
+        const box = p.machine === undefined ? undefined : this.linked(p.machine);
+        if (box !== undefined && 'error' in box) return this.fail(msg.id, box.error);
+        const on = box === undefined ? demoHost : boxHost;
+        const cwd = (p.cwd ?? on.home).replace(/^~/, on.home);
+        // As the daemon: a worktree needs a repository (the box has none).
+        if (p.worktree && (box !== undefined || demoGitStatus(cwd) === null)) {
+          return this.fail(msg.id, 'A worktree needs a folder in a git repository.');
+        }
+        const id = box === undefined ? this.nid('s') : `${p.machine}~${this.nid('s')}`;
         const title =
           p.title ??
           (p.kind === 'terminal'
@@ -596,15 +618,16 @@ export class DemoTransport implements Transport {
           updatedAt: Date.now(),
           status: 'idle',
           ...(parent ? { parentId: parent.id } : {}),
-          ...(p.worktree && demoGitStatus(cwd) !== null
-            ? { worktree: demoWorktree(cwd, p.worktree.name) }
-            : {}),
+          ...(p.worktree ? { worktree: demoWorktree(cwd, p.worktree.name) } : {}),
+          ...(box === undefined || p.machine === undefined
+            ? {}
+            : { machine: { id: p.machine, name: box.name } }),
           ...(p.kind === 'agent'
             ? {
-                model: p.model ?? demoHost.agentCatalog?.find((a) => a.id === p.agent)?.models?.[0],
+                model: p.model ?? on.agentCatalog?.find((a) => a.id === p.agent)?.models?.[0],
                 ...(p.effort ? { effort: p.effort } : {}),
                 ...(p.agent
-                  ? { agentName: demoHost.agentCatalog?.find((a) => a.id === p.agent)?.name ?? p.agent }
+                  ? { agentName: on.agentCatalog?.find((a) => a.id === p.agent)?.name ?? p.agent }
                   : {}),
                 permissionMode: p.permissionMode ?? 'default',
               }
@@ -646,6 +669,12 @@ export class DemoTransport implements Transport {
         return;
       }
       case 'fs.list': {
+        if (msg.machine !== undefined) {
+          const box = this.linked(msg.machine);
+          if ('error' in box) return this.fail(msg.id, box.error);
+          // The box has no repositories.
+          return this.ok(msg.id, fsList(msg.path, true));
+        }
         const list = fsList(msg.path);
         this.ok(msg.id, demoGitStatus(list.path) === null ? list : { ...list, repo: true });
         return;
@@ -655,9 +684,13 @@ export class DemoTransport implements Transport {
       case 'cursor.disconnect':
         this.ok(msg.id, { installed: true, connected: msg.t === 'cursor.connect' });
         return;
-      case 'host.info':
-        this.ok(msg.id, demoHost);
+      case 'host.info': {
+        if (msg.machine === undefined) return this.ok(msg.id, this.host());
+        const box = this.linked(msg.machine);
+        if ('error' in box) return this.fail(msg.id, box.error);
+        this.ok(msg.id, boxHost);
         return;
+      }
       case 'history.list':
         this.ok(msg.id, this.search(msg.agent, msg.query ?? {}));
         return;
@@ -820,9 +853,22 @@ export class DemoTransport implements Transport {
       case 'machines.link':
         this.fail(msg.id, 'Linking computers is not part of the demo.');
         return;
-      case 'machines.unlink':
+      case 'machines.unlink': {
+        if (!this.machines.some((m) => m.id === msg.machine)) {
+          return this.fail(msg.id, 'That computer is not linked.');
+        }
+        // Gone with its chats, which were never this computer's.
+        this.machines = this.machines.filter((m) => m.id !== msg.machine);
+        for (const [id, sim] of this.sims) {
+          if (sim.info.machine?.id !== msg.machine) continue;
+          sim.abort?.();
+          this.sims.delete(id);
+        }
+        this.order = this.order.filter((id) => this.sims.has(id));
+        this.pushSessions();
         this.ok(msg.id, { signedOut: true });
         return;
+      }
       case 'git.watch': {
         const sim = this.sims.get(msg.sessionId);
         if (!sim) {

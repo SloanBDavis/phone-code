@@ -13,7 +13,15 @@ import {
 import { CURSOR_APP, agentShortLabel, isCursorChat } from '../../lib/agents';
 import { client } from '../../lib/client';
 import { awayLabel, connectionOf } from '../../lib/connection';
-import { draft, harnessList, openTerminal, refreshHost, retryStart, starting } from '../../lib/harness';
+import {
+  draft,
+  draftHost,
+  harnessList,
+  openTerminal,
+  refreshHost,
+  retryStart,
+  starting,
+} from '../../lib/harness';
 import { openChat } from '../../lib/nav';
 import { canSideChat, composerInsert, sendToMain, startSideChat } from '../../lib/side';
 import { chatOf, conn, host, isDemo, sessionById } from '../../lib/state';
@@ -135,7 +143,8 @@ function CursorSuggestion(): JSX.Element | null {
 /** A new chat before its first message: what it will run, a few ideas, or how to set up an agent. */
 function NewChatEmpty({ onStarter }: { onStarter: (t: string) => void }): JSX.Element {
   const d = draft.value;
-  const h = host.value;
+  // The computer it will run on: this one or a linked one.
+  const h = draftHost.value;
   const ready = harnessList().filter((x) => x.available && x.id !== 'terminal');
   const name = h?.name ?? 'your computer';
   if (h && ready.length === 0)
@@ -324,19 +333,20 @@ function TitleCapsule({ s }: { s?: SessionInfo }): JSX.Element {
           : awayLabel(conn.value.status)}{' '}
         ·{' '}
         {s.machine && (
-          <span class="title-machine" data-testid="chat-machine">
-            {s.machine.name} ·{' '}
-          </span>
+          <>
+            <span class="title-part title-machine" data-testid="chat-machine">
+              {s.machine.name}
+            </span>
+            ·
+          </>
         )}
         {s.worktree ? (
           <span class="title-branch" data-testid="chat-branch">
             <Icon name="branch" size={11} stroke={2.4} />
-            {s.worktree.branch}
+            <span class="title-part">{s.worktree.branch}</span>
           </span>
-        ) : s.cwd === host.value?.home ? (
-          '~'
         ) : (
-          basename(s.cwd) || s.cwd
+          <span class="title-part">{s.cwd === host.value?.home ? '~' : basename(s.cwd) || s.cwd}</span>
         )}
       </span>
     </GlassButton>

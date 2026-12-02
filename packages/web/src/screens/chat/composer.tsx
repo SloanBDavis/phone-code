@@ -5,7 +5,7 @@ import { agentShortLabel, isCursorChat } from '../../lib/agents';
 import { client } from '../../lib/client';
 import { groupCommands, sessionCommands, SOURCE_LABEL, type PaletteCommand } from '../../lib/commands';
 import { BTW, btwQuestion, canSideChat, startSideChat } from '../../lib/side';
-import { agentInfo, draft, startChat, starting } from '../../lib/harness';
+import { agentInfo, draft, draftRepo, startChat, starting } from '../../lib/harness';
 import { downscaleImage } from '../../lib/image';
 import { chatOf, host, sessionById, unqueueLocally } from '../../lib/state';
 import { loadDraft, saveDraft } from '../../lib/storage';
@@ -14,15 +14,7 @@ import { haptic } from '../../lib/util';
 import { GlassSurface } from '../../ui/glass';
 import { Icon } from '../../ui/icons';
 import { toast } from '../../ui/overlay';
-import {
-  EffortChip,
-  FolderChip,
-  HarnessChip,
-  ModeChip,
-  ModelChip,
-  WorktreeChip,
-  MachineChip,
-} from './pickers';
+import { EffortChip, FolderChip, HarnessChip, ModeChip, ModelChip, WorktreeChip } from './pickers';
 import { Queue } from './queue';
 
 export { MODES, modeInfo } from './pickers';
@@ -527,7 +519,12 @@ export function Composer({
             </button>
           )}
         </div>
-        <div class="composer-bar pickers" data-testid="composer-pickers">
+        {/* data-repo: a new chat's folder is in a repository (yes) or not (no); absent until known. */}
+        <div
+          class="composer-bar pickers"
+          data-testid="composer-pickers"
+          data-repo={isDraft && draftRepo.value !== null ? (draftRepo.value ? 'yes' : 'no') : undefined}
+        >
           {commands.length > 0 && (
             <button
               type="button"
@@ -550,7 +547,6 @@ export function Composer({
           {session?.kind !== 'terminal' && <ModelChip session={session} />}
           <EffortChip session={session} />
           <ModeChip session={session} />
-          {isDraft && <MachineChip />}
           {isDraft && <FolderChip />}
           {isDraft && <WorktreeChip />}
           {session && <ContextRing sessionId={session.id} />}

@@ -1,5 +1,17 @@
 import { expect, test } from '../lib/fixtures.ts';
-import { openChat, openComputer, openSidebar, row, searchAll, shot, unfold } from '../lib/ui.ts';
+import {
+  closeComputer,
+  closeSidebar,
+  openChat,
+  openComputer,
+  openSidebar,
+  row,
+  searchAll,
+  send,
+  shot,
+  startNewChat,
+  unfold,
+} from '../lib/ui.ts';
 
 test('demo mode: the main flows render without errors', async ({ newPhone }) => {
   const phone = await newPhone();
@@ -136,5 +148,75 @@ test('the caret and selected text take the app’s own colors, light and dark', 
       expect(await el.evaluate((e) => getComputedStyle(e).caretColor)).toBe(ink);
       expect(await el.evaluate((e) => getComputedStyle(e, '::selection').backgroundColor)).toBe(tint);
     }
+  }
+});
+
+test('demo mode: a linked computer, chosen with the folder; unlinked, its chats go and new chats start here', async ({
+  newPhone,
+}) => {
+  const phone = await newPhone();
+  await phone.page.goto('/?demo=1');
+  await expect(phone.testId('screen-chat')).toHaveAttribute('data-draft', 'true');
+  const folder = phone.testId('composer-folder');
+  await expect(folder).toHaveAttribute('data-machine', '');
+
+  // The computer is chosen in the folder sheet, with the folder: its own folders, from its own home.
+  await folder.click();
+  const picker = phone.testId('folder-picker');
+  const box = picker.locator('[data-testid="folder-machine"][data-machine="bx1"]');
+  await box.click();
+  await expect(box).toHaveAttribute('aria-pressed', 'true');
+  await expect(picker.locator('.crumb')).toHaveText('~');
+  await expect(picker.getByTestId('folder-entry').filter({ hasText: /^builds$/ })).toBeVisible();
+  await picker
+    .getByTestId('folder-entry')
+    .filter({ hasText: /^code$/ })
+    .click();
+  await picker.getByTestId('folder-entry').filter({ hasText: /^app$/ }).click();
+  await expect(picker.locator('.crumb')).toHaveText('~/code/app');
+  await picker.getByTestId('folder-choose').click();
+  await expect(folder).toHaveAttribute('data-machine', 'bx1');
+  await expect(folder).toContainText('build-box · app');
+  // The whole bar fits a phone: the folder chip is not pushed out of sight.
+  const width = phone.page.viewportSize()?.width ?? 0;
+  expect((await folder.boundingBox())?.x ?? width).toBeLessThan(width - 40);
+  // Not a repository there: no worktree.
+  await expect(phone.testId('composer-pickers')).toHaveAttribute('data-repo', 'no');
+  await expect(phone.testId('composer-worktree')).toHaveCount(0);
+
+  // A chat there says so.
+  await send(phone, 'Is the build green?');
+  await expect(phone.testId('chat-machine')).toHaveText('build-box');
+
+  // Unlinked: its chats leave the list, and new chats start on this computer again.
+  await startNewChat(phone);
+  await expect(folder).toHaveAttribute('data-machine', 'bx1');
+  await openSidebar(phone);
+  await expect(row(phone, 'demo-gemini')).toHaveCount(1);
+  await openComputer(phone);
+  await phone.testId('machine-unlink').click();
+  await phone.testId('unlink-dialog-confirm').click();
+  await expect(phone.testId('machine-row')).toHaveCount(0);
+  await closeComputer(phone);
+  await expect(row(phone, 'demo-gemini')).toHaveCount(0);
+  await expect(phone.page.getByTestId('session-machine')).toHaveCount(0);
+  await closeSidebar(phone);
+  await expect(folder).toHaveAttribute('data-machine', '');
+});
+
+test('the new chat bar and the folder sheet with a linked computer, light and dark', async ({ newPhone }) => {
+  for (const scheme of ['light', 'dark'] as const) {
+    const phone = await newPhone();
+    await phone.page.emulateMedia({ colorScheme: scheme });
+    await phone.page.goto('/?demo=1');
+    const folder = phone.testId('composer-folder');
+    await folder.click();
+    const picker = phone.testId('folder-picker');
+    await picker.locator('[data-testid="folder-machine"][data-machine="bx1"]').click();
+    await expect(picker.getByTestId('folder-entry').first()).toBeVisible();
+    await shot(phone, `linked-folder-sheet-${scheme}`);
+    await picker.getByTestId('folder-choose').click();
+    await expect(folder).toContainText('build-box');
+    await shot(phone, `linked-new-chat-${scheme}`);
   }
 });
