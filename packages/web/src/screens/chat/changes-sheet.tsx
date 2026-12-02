@@ -10,6 +10,8 @@ import type {
   GitDiff,
   GitDiffFile,
   GitDiffScope,
+  GitPr,
+  GitPrInfo,
   GitStatus,
   TurnChanges,
 } from '@wandr/protocol';
@@ -17,7 +19,7 @@ import { client } from '../../lib/client';
 import { haptic } from '../../lib/util';
 import { GlassButton } from '../../ui/glass';
 import { Icon, Spinner } from '../../ui/icons';
-import { openSheet } from '../../ui/overlay';
+import { openSheet, toast } from '../../ui/overlay';
 import { DiffView } from './tools';
 
 const BADGE: Record<GitChangeKind, { letter: string; label: string }> = {
@@ -114,6 +116,322 @@ function FileRow({
   );
 }
 
+const errorText = (err: unknown, fallback: string): string => (err instanceof Error ? err.message : fallback);
+
+/** Under what is not committed: a message (typed, or written by the agent) and Commit. */
+function CommitBox({
+  sessionId,
+  files,
+  done,
+}: {
+  sessionId: string;
+  files: number;
+  done: (status: GitStatus) => void;
+}): JSX.Element {
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState<'draft' | 'commit' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const draft = async (): Promise<void> => {
+    haptic('light');
+    setBusy('draft');
+    setError(null);
+    try {
+      setMessage((await client.rpc({ t: 'git.draft', sessionId, kind: 'commit' })).text);
+    } catch (err) {
+      setError(errorText(err, 'The agent could not write it'));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const commit = async (): Promise<void> => {
+    haptic('medium');
+    setBusy('commit');
+    setError(null);
+    try {
+      const status = await client.rpc({ t: 'git.commit', sessionId, message });
+      setMessage('');
+      toast('Committed', 'check');
+      done(status);
+    } catch (err) {
+      setError(errorText(err, 'Could not commit'));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section class="git-box" data-testid="commit-box">
+      <textarea
+        class="git-input"
+        rows={3}
+        placeholder="Commit message"
+        value={message}
+        disabled={busy !== null}
+        data-testid="commit-message"
+        onInput={(e) => setMessage(e.currentTarget.value)}
+      />
+      {error && (
+        <p class="git-error" role="alert" data-testid="commit-error">
+          {error}
+        </p>
+      )}
+      <div class="git-row">
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          disabled={busy !== null}
+          data-testid="commit-draft"
+          onClick={() => void draft()}
+        >
+          {busy === 'draft' ? <Spinner size={14} /> : <Icon name="pencil" size={14} stroke={2.2} />}
+          {busy === 'draft' ? 'Writing…' : 'Write it for me'}
+        </button>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          disabled={busy !== null || message.trim() === ''}
+          data-testid="commit-submit"
+          onClick={() => void commit()}
+        >
+          {busy === 'commit' ? <Spinner size={14} /> : null}
+          Commit {plural(files, 'file')}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+const CHECKS: Record<GitPr['checks'], string> = {
+  pending: 'Checks running',
+  passing: 'Checks passed',
+  failing: 'Checks failed',
+  none: 'No checks',
+};
+
+function PrRow({ pr }: { pr: GitPr }): JSX.Element {
+  const state =
+    pr.state === 'open' ? (pr.draft ? 'Draft' : 'Open') : pr.state === 'merged' ? 'Merged' : 'Closed';
+  const notes = [
+    state,
+    pr.state === 'open' ? CHECKS[pr.checks] : '',
+    pr.review === 'approved' ? 'Approved' : pr.review === 'changes' ? 'Changes requested' : '',
+    pr.conflicts === true ? 'Conflicts' : '',
+  ].filter(Boolean);
+  return (
+    <a
+      class={`git-pr checks-${pr.checks}`}
+      href={pr.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="git-pr"
+      data-checks={pr.checks}
+    >
+      <span class="git-pr-num">#{pr.number}</span>
+      <span class="git-pr-main">
+        <span class="git-pr-title">{pr.title}</span>
+        <span class="git-pr-sub">{notes.join(' · ')}</span>
+      </span>
+      <Icon name="share" size={15} stroke={2} />
+    </a>
+  );
+}
+
+/** A title and a description (typed, or written by the agent), then Create. */
+function PrForm({ sessionId, created }: { sessionId: string; created: (pr: GitPr) => void }): JSX.Element {
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [asDraft, setAsDraft] = useState(false);
+  const [busy, setBusy] = useState<'draft' | 'create' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const write = async (): Promise<void> => {
+    haptic('light');
+    setBusy('draft');
+    setError(null);
+    try {
+      const { text } = await client.rpc({ t: 'git.draft', sessionId, kind: 'pr' });
+      const [first = '', ...rest] = text.split('\n');
+      setTitle(first.replace(/^#+\s*/, '').trim());
+      setBody(rest.join('\n').trim());
+    } catch (err) {
+      setError(errorText(err, 'The agent could not write it'));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const create = async (): Promise<void> => {
+    haptic('medium');
+    setBusy('create');
+    setError(null);
+    try {
+      const pr = await client.rpc({
+        t: 'git.createPr',
+        sessionId,
+        title,
+        body,
+        ...(asDraft ? { draft: true } : {}),
+      });
+      toast(`Opened #${pr.number}`, 'check');
+      created(pr);
+    } catch (err) {
+      setError(errorText(err, 'Could not open the pull request'));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section class="git-box" data-testid="pr-form">
+      <input
+        class="git-input"
+        placeholder="Title"
+        value={title}
+        disabled={busy !== null}
+        data-testid="pr-title"
+        onInput={(e) => setTitle(e.currentTarget.value)}
+      />
+      <textarea
+        class="git-input"
+        rows={5}
+        placeholder="What it changes, and why"
+        value={body}
+        disabled={busy !== null}
+        data-testid="pr-body"
+        onInput={(e) => setBody(e.currentTarget.value)}
+      />
+      <label class="git-check">
+        <input type="checkbox" checked={asDraft} onChange={(e) => setAsDraft(e.currentTarget.checked)} />
+        Open as a draft
+      </label>
+      {error && (
+        <p class="git-error" role="alert" data-testid="pr-error">
+          {error}
+        </p>
+      )}
+      <div class="git-row">
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          disabled={busy !== null}
+          data-testid="pr-draft"
+          onClick={() => void write()}
+        >
+          {busy === 'draft' ? <Spinner size={14} /> : <Icon name="pencil" size={14} stroke={2.2} />}
+          {busy === 'draft' ? 'Writing…' : 'Write it for me'}
+        </button>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          disabled={busy !== null || title.trim() === ''}
+          data-testid="pr-submit"
+          onClick={() => void create()}
+        >
+          {busy === 'create' ? <Spinner size={14} /> : null}
+          Open pull request
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** The branch: push it, its pull request (or open one). */
+function BranchActions({
+  sessionId,
+  status,
+  changed,
+}: {
+  sessionId: string;
+  status: GitStatus;
+  changed: (status: GitStatus) => void;
+}): JSX.Element | null {
+  const [info, setInfo] = useState<GitPrInfo | null>(null);
+  const [pushing, setPushing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState(false);
+  const head = status.head;
+  useEffect(() => {
+    let live = true;
+    client
+      .rpc({ t: 'git.pr', sessionId })
+      .then((i) => live && setInfo(i))
+      .catch(() => live && setInfo({}));
+    return () => {
+      live = false;
+    };
+  }, [sessionId, head]);
+  if (status.branch === undefined || head === undefined) return null;
+  const ahead = status.ahead ?? 0;
+  const canPush = status.upstream === undefined || ahead > 0;
+  const push = async (): Promise<void> => {
+    haptic('medium');
+    setPushing(true);
+    setError(null);
+    try {
+      changed(await client.rpc({ t: 'git.push', sessionId }));
+      toast('Pushed', 'check');
+    } catch (err) {
+      setError(errorText(err, 'Could not push'));
+    } finally {
+      setPushing(false);
+    }
+  };
+  const pr = info?.pr;
+  return (
+    <section class="git-actions" data-testid="branch-actions">
+      {canPush && (
+        <button
+          type="button"
+          class="btn btn-secondary btn-block"
+          disabled={pushing}
+          data-testid="git-push"
+          onClick={() => void push()}
+        >
+          {pushing ? <Spinner size={14} /> : <Icon name="arrowUp" size={15} stroke={2.2} />}
+          {status.upstream === undefined ? `Push ${status.branch}` : `Push ${plural(ahead, 'commit')}`}
+        </button>
+      )}
+      {error && (
+        <p class="git-error" role="alert" data-testid="push-error">
+          {error}
+        </p>
+      )}
+      {info === null ? null : pr !== undefined && pr.state === 'open' ? (
+        <PrRow pr={pr} />
+      ) : info.unavailable !== undefined ? (
+        <p class="git-note" data-testid="pr-unavailable">
+          {info.unavailable}
+        </p>
+      ) : form ? (
+        <PrForm
+          sessionId={sessionId}
+          created={(p) => {
+            setInfo({ pr: p });
+            setForm(false);
+            // Opening it pushed the branch.
+            client
+              .rpc({ t: 'git.status', sessionId })
+              .then((s) => s && changed(s))
+              .catch(() => undefined);
+          }}
+        />
+      ) : (
+        <>
+          {pr !== undefined && <PrRow pr={pr} />}
+          <button
+            type="button"
+            class="btn btn-secondary btn-block"
+            data-testid="pr-open-form"
+            onClick={() => {
+              haptic('light');
+              setForm(true);
+            }}
+          >
+            <Icon name="branch" size={15} stroke={2.2} />
+            Create pull request
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
 type View = 'turn' | 'worktree';
 
 function Changes({
@@ -131,6 +449,8 @@ function Changes({
   const [diff, setDiff] = useState<GitDiff | null>(null);
   const [status, setStatus] = useState<GitStatus | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  /** Bumped after a commit: what is not committed changed. */
+  const [rev, setRev] = useState(0);
   const checkpoint = view === 'turn' ? turn?.checkpoint : undefined;
   const scope: GitDiffScope = checkpoint === undefined ? { kind: 'worktree' } : { kind: 'turn', checkpoint };
 
@@ -151,7 +471,7 @@ function Changes({
     return () => {
       live = false;
     };
-  }, [sessionId, checkpoint]);
+  }, [sessionId, checkpoint, rev]);
 
   useEffect(() => {
     client
@@ -222,6 +542,16 @@ function Changes({
               ))}
             </ul>
             {diff.truncated && <p class="git-note">Too many changes to show every line.</p>}
+            {view === 'worktree' && (
+              <CommitBox
+                sessionId={sessionId}
+                files={files.length}
+                done={(s) => {
+                  setStatus(s);
+                  setRev((r) => r + 1);
+                }}
+              />
+            )}
             {view === 'turn' && (
               <p class="git-note">
                 What the folder looked like when the turn started and when it ended: edits made outside the
@@ -229,6 +559,9 @@ function Changes({
               </p>
             )}
           </>
+        )}
+        {view === 'worktree' && status && (
+          <BranchActions sessionId={sessionId} status={status} changed={setStatus} />
         )}
       </div>
     </>

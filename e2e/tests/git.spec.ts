@@ -27,6 +27,24 @@ function repo(daemon: Daemon, name: string): string {
   return folder;
 }
 
+/** The ids of the sessions in the last list this connection got. */
+const latestIds = (chat: Chat): string[] => {
+  const lists = chat.ws.frames.filter((f) => f.t === 'sessions');
+  return list(lists.at(-1)?.['sessions'])
+    .map((s) => String(s['id']))
+    .toSorted();
+};
+
+/** Every session id any list on this connection ever had. */
+const seenIds = (chat: Chat): string[] =>
+  [
+    ...new Set(
+      chat.ws.frames
+        .filter((f) => f.t === 'sessions')
+        .flatMap((f) => list(f['sessions']).map((s) => String(s['id']))),
+    ),
+  ].toSorted();
+
 /** A Claude chat in `folder` that edits without asking. */
 const openIn = (daemon: Daemon, folder: string): Promise<Chat> =>
   Chat.open(daemon, 'claude', folder, { permissionMode: 'bypassPermissions' });
@@ -137,4 +155,69 @@ test('the Changes view outside a repository says so', async ({ newPhone }) => {
   await phone.testId('chat-title').click();
   await phone.testId('menu-changes').click();
   await expect(phone.testId('changes-view').getByRole('alert')).toHaveText('not in a git repository');
+});
+
+test('commit and push over the websocket; the agent drafts in a side chat no one sees', async ({
+  daemon,
+}) => {
+  const folder = repo(daemon, 'git-commit');
+  const dir = join(daemon.userHome, folder);
+  const remote = join(daemon.userHome, 'remote.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+  execFileSync('git', ['remote', 'add', 'origin', remote], { cwd: dir });
+  const chat = await openIn(daemon, folder);
+  expect(await chat.turn('edit file')).toBe('completed');
+
+  // The draft comes from a side chat that is never listed (the fake answers with one of its scripts).
+  const sessionsBefore = latestIds(chat);
+  const draft = record(await call(chat.ws, { t: 'git.draft', sessionId: chat.id, kind: 'commit' }));
+  expect(String(draft['text']).length).toBeGreaterThan(0);
+  expect(latestIds(chat)).toEqual(sessionsBefore);
+  expect(seenIds(chat)).toEqual(sessionsBefore);
+
+  const status = record(await call(chat.ws, { t: 'git.commit', sessionId: chat.id, message: 'Add notes' }));
+  expect(status['files']).toEqual([]);
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  expect(git('log', '-1', '--format=%s')).toBe('Add notes');
+  expect(git('show', '--name-only', '--format=', 'HEAD')).toBe('notes.md');
+
+  const pushed = record(await call(chat.ws, { t: 'git.push', sessionId: chat.id }));
+  expect(pushed).toMatchObject({ branch: 'main', upstream: 'origin/main', ahead: 0 });
+  expect(execFileSync('git', ['rev-parse', 'main'], { cwd: remote, encoding: 'utf8' }).trim()).toBe(
+    git('rev-parse', 'HEAD'),
+  );
+
+  // Nothing left to commit: said plainly.
+  const err = await call(chat.ws, { t: 'git.commit', sessionId: chat.id, message: 'again' }).catch(
+    (e: unknown) => e,
+  );
+  expect(String(err)).toContain('Nothing to commit');
+});
+
+test('the Changes view: write the message, commit, push, open a pull request', async ({ newPhone }) => {
+  const phone = await newPhone();
+  await phone.page.goto('/?demo=1#/s/demo-vite');
+  await phone.testId('turn-changes').click();
+  await phone.testId('changes-worktree').click();
+  await phone.testId('commit-draft').click();
+  await expect(phone.testId('commit-message')).toHaveValue(/^Move the site to Vite 6/);
+  await phone.testId('commit-submit').click();
+  await expect(phone.testId('changes-empty')).toBeVisible();
+  await expect(phone.testId('git-push')).toHaveText(/Push vite-6/);
+  await phone.testId('pr-open-form').click();
+  await phone.testId('pr-draft').click();
+  await expect(phone.testId('pr-title')).toHaveValue('Move the site to Vite 6');
+  await phone.testId('pr-submit').click();
+  await expect(phone.testId('git-pr')).toContainText('#52');
+  await expect(phone.testId('git-pr')).toContainText('Checks running');
+  // Opening the pull request pushed the branch.
+  await expect(phone.testId('git-push')).toHaveCount(0);
+
+  // A branch whose pull request exists shows it, checks and all.
+  await phone.testId('changes-close').click();
+  await phone.page.goto('/?demo=1#/s/demo-auth');
+  await phone.testId('chat-title').click();
+  await phone.testId('menu-changes').click();
+  await expect(phone.testId('git-pr')).toHaveAttribute('data-checks', 'failing');
+  await expect(phone.testId('git-pr')).toContainText('Checks failed');
 });

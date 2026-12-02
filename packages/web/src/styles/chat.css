@@ -2599,3 +2599,99 @@
 .git-empty.error {
   color: var(--danger);
 }
+
+.git-box,
+.git-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.git-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 0.5px solid var(--sep);
+  border-radius: 12px;
+  background: var(--cell);
+  color: var(--label);
+  font: 400 15px/1.4 var(--font);
+  resize: vertical;
+}
+
+.git-input:focus {
+  outline: 2px solid var(--focus-ring, var(--label-3));
+  outline-offset: -1px;
+}
+
+.git-row {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.git-row .btn,
+.git-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.git-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 14px/1.2 var(--font);
+  color: var(--label-2);
+}
+
+.git-error {
+  margin: 0;
+  font: 400 13px/1.35 var(--font);
+  color: var(--danger);
+}
+
+.git-pr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-row);
+  background: var(--cell);
+  color: var(--label);
+  text-decoration: none;
+}
+
+.git-pr:active {
+  background: var(--cell-pressed);
+}
+
+.git-pr-num {
+  font: 600 13px/1 var(--mono);
+  color: var(--label-2);
+}
+
+.git-pr-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.git-pr-title {
+  font: 600 14px/1.3 var(--font);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-pr-sub {
+  font: 400 12.5px/1.2 var(--font);
+  color: var(--label-3);
+}
+
+.git-pr.checks-failing .git-pr-sub {
+  color: var(--danger);
+}
