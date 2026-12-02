@@ -105,14 +105,18 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 
 ## Changes (git)
 
-| id                                                             | element                                               |
-| -------------------------------------------------------------- | ----------------------------------------------------- |
-| `turn-changes`                                                 | under a turn that changed files: how many, opens them |
-| `menu-changes`                                                 | the chat menu's Changes item                          |
-| `changes-sheet`, `changes-view` [`data-view`], `changes-close` | the sheet (`turn` or `worktree`), its content, close  |
-| `changes-turn`, `changes-worktree`                             | This turn / Not committed                             |
-| `git-branch`, `changes-summary`, `changes-empty`               | branch, totals, nothing changed                       |
-| `git-file` [`data-path`]                                       | a changed file; its button opens its `diff-view`      |
+| id                                                                                    | element                                               |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `turn-changes`                                                                        | under a turn that changed files: how many, opens them |
+| `menu-changes`                                                                        | the chat menu's Changes item                          |
+| `changes-sheet`, `changes-view` [`data-view`], `changes-close`                        | the sheet (`turn` or `worktree`), its content, close  |
+| `changes-turn`, `changes-worktree`                                                    | This turn / Not committed                             |
+| `git-branch`, `changes-summary`, `changes-empty`                                      | branch, totals, nothing changed                       |
+| `git-file` [`data-path`]                                                              | a changed file; its button opens its `diff-view`      |
+| `commit-box`, `commit-message`, `commit-draft`, `commit-submit`, `commit-error`       | commit: message, "Write it for me", Commit            |
+| `branch-actions`, `git-push`, `push-error`                                            | push the branch                                       |
+| `git-pr` [`data-checks`], `pr-unavailable`                                            | the branch's pull request; why there can be none      |
+| `pr-open-form`, `pr-form`, `pr-title`, `pr-body`, `pr-draft`, `pr-submit`, `pr-error` | open a pull request                                   |
 
 ## Chat
 
