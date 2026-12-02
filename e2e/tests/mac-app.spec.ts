@@ -249,6 +249,52 @@ test("⌘, opens Settings: this computer first, then the phones paired with this
   expect(await phone.page.locator('html').getAttribute('data-shell-messages')).toContain(
     'revokeDevice;devices;checkForUpdates;installUpdate;',
   );
+  // An app before the beta channel has no Beta versions switch.
+  await expect(phone.testId('update-beta')).toHaveCount(0);
+});
+
+/** An app that knows update channels: stable at first; beta offers 0.6.0-beta.2. */
+const SHELL_CHANNELS = `(function () {
+  window.__wandrShell = 'mac';
+  window.__wandrLocal = true;
+  var update = { current: '0.5.9', selfUpdating: true, state: 'upToDate', channel: 'stable' };
+  window.webkit = { messageHandlers: { wandr: { postMessage: function (m) {
+    var el = document.documentElement;
+    el.dataset.shellMessages = (el.dataset.shellMessages || '') + m.type + (m.channel ? ':' + m.channel : '') + ';';
+    if (m.type === 'devices') return Promise.resolve([]);
+    if (m.type === 'update') return Promise.resolve(update);
+    if (m.type === 'setUpdateChannel') {
+      update = m.channel === 'beta'
+        ? { current: '0.5.9', selfUpdating: true, state: 'available', version: '0.6.0-beta.2', channel: 'beta' }
+        : { current: '0.5.9', selfUpdating: true, state: 'upToDate', channel: 'stable' };
+      return Promise.resolve(update);
+    }
+    return Promise.resolve(true);
+  } } } };
+})();`;
+
+test('Settings: Beta versions switches the app to betas and offers the newest one, and back', async ({
+  phone,
+}) => {
+  await phone.page.addInitScript({ content: SHELL_CHANNELS });
+  await asMacApp(phone);
+  await phone.page.keyboard.press('ControlOrMeta+Comma');
+  const status = phone.testId('update-status');
+  const beta = phone.testId('update-beta');
+  await expect(status).toHaveText('Up to date');
+  await expect(beta).not.toBeChecked();
+  await expect(phone.testId('update-channel-note')).toContainText('Turn on to get new features first');
+  await beta.check();
+  await expect(status).toHaveText('0.6.0-beta.2 is available');
+  await expect(beta).toBeChecked();
+  await expect(phone.testId('update-action')).toHaveText('Update and restart');
+  await expect(phone.testId('update-channel-note')).toContainText('Betas can have rough edges');
+  await beta.uncheck();
+  await expect(status).toHaveText('Up to date');
+  await expect(beta).not.toBeChecked();
+  expect(await phone.page.locator('html').getAttribute('data-shell-messages')).toContain(
+    'setUpdateChannel:beta;setUpdateChannel:stable;',
+  );
 });
 
 test('tiles: chats side by side, opened from the sidebar, kept for next time, closed one by one', async ({

@@ -540,6 +540,12 @@
           Task { await Updater.shared.check(userAsked: true) }
         }
         Toggle(
+          "Beta Versions",
+          isOn: Binding(get: { Updater.shared.channel == .beta }) { on in
+            Updater.shared.setChannel(on ? .beta : .stable)
+            Task { await Updater.shared.check(userAsked: true) }
+          })
+        Toggle(
           "Open at Login",
           isOn: Binding(get: { LoginItem.shared.enabled }) { on in
             do { try LoginItem.shared.set(on) } catch {
