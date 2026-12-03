@@ -165,13 +165,16 @@ jobs:
           test "$("$old/wandr" --version)" = "$("$RUNNER_TEMP/bin/wandr" --version)"
           test "$("$old/phonecode" --version 2>/dev/null)" = "$("$RUNNER_TEMP/bin/wandr" --version)"
 
-  # The Mac app (apple/), with its own wandr inside. Ad hoc signed, not notarized:
-  # install.sh installs it with curl, which macOS does not hold back.
+  # The Mac app (apple/), with its own wandr inside. Signed with wandr's own certificate
+  # (self-signed, made once, held by the MAC_SIGN_P12 secret), not notarized: install.sh
+  # installs it with curl, which macOS does not hold back. One certificate for every
+  # release: macOS keeps what a user allowed the app (Documents, Photos, ...) for code it
+  # signed, so an update does not ask again.
   #
   # It is also the one Mac a release needs: Bun cross-compiles the macOS command on Linux,
-  # where it cannot be signed, so once the app is built this job re-signs it ad hoc (Apple
-  # silicon refuses to run a binary without a valid signature) and smoke tests it. Macs with
-  # Apple silicon only: there is no Intel build.
+  # where it cannot be signed, so once the app is built this job signs it with the same
+  # certificate (Apple silicon refuses to run a binary without a valid signature) and smoke
+  # tests it. Macs with Apple silicon only: there is no Intel build.
   mac-app:
     name: Build the Mac app, sign and smoke test darwin-arm64
     needs: version
@@ -194,6 +197,33 @@ jobs:
           path: DerivedData/mac-release
           key: mac-app-${{ runner.os }}-${{ hashFiles('apple/**', 'packages/**', 'bun.lock') }}
           restore-keys: mac-app-${{ runner.os }}-
+      - name: Import the signing certificate
+        env:
+          MAC_SIGN_P12: ${{ secrets.MAC_SIGN_P12 }}
+        run: |
+          if [ -z "$MAC_SIGN_P12" ]; then
+            echo "::error::the MAC_SIGN_P12 secret is not set: signed ad hoc, every update would ask again for the folders a user allowed"
+            exit 1
+          fi
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          pw="$(uuidgen)"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          printf '%s' "$MAC_SIGN_P12" | base64 --decode >"$RUNNER_TEMP/signing.p12"
+          # The file is the secret; its passphrase is only there because the format wants one.
+          security import "$RUNNER_TEMP/signing.p12" -k "$kc" -P wandr -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          # Self-signed, so not trusted (and not listed with -v); codesign signs with it all the same.
+          id="$(security find-identity -p codesigning "$kc" | awk '/"Wandr Release Signing"/ { print $2; exit }')"
+          if [ -z "$id" ]; then
+            echo "::error::MAC_SIGN_P12 holds no Wandr Release Signing certificate"
+            exit 1
+          fi
+          echo "WANDR_SIGN_IDENTITY=$id" >>"$GITHUB_ENV"
       - name: Build and zip Wandr.app
         run: apple/scripts/package-mac.sh "$PWD/release-app"
       - name: Install with install.sh --app
@@ -258,12 +288,13 @@ jobs:
         with:
           name: release
           path: release
-      - name: Re-sign darwin-arm64 and repack
+      - name: Sign darwin-arm64 and repack
         working-directory: release
         run: |
           tar -xzf wandr-darwin-arm64.tar.gz
-          codesign --force --sign - wandr-darwin-arm64/wandr
+          codesign --force --sign "$WANDR_SIGN_IDENTITY" --timestamp=none wandr-darwin-arm64/wandr
           codesign --verify --verbose=2 wandr-darwin-arm64/wandr
+          codesign -d -r- wandr-darwin-arm64/wandr 2>&1 | grep 'certificate leaf'
           tar -czf wandr-darwin-arm64.tar.gz wandr-darwin-arm64
           rm -rf wandr-darwin-arm64
           shasum -a 256 wandr-*.tar.gz > SHA256SUMS

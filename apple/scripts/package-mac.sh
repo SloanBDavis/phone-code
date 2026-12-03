@@ -4,10 +4,14 @@
 #
 #   apple/scripts/package-mac.sh [output directory]   (default: release/)
 #
-# Signed ad hoc: there is no Apple Developer account behind it, so it is not
-# notarized. A copy downloaded in a browser is held back by macOS until it is
-# allowed in System Settings; install-app.sh downloads it with curl, which
-# macOS does not hold back.
+# Signed with wandr's own certificate when WANDR_SIGN_IDENTITY names it (a
+# release: see the Mac app job in .github/workflows/release.yml), ad hoc when
+# not. macOS keeps what a user allowed the app (Documents, Photos, ...) for code
+# signed by the same certificate, so an update keeps it; ad hoc, every build is
+# a new app to it and asks again. The certificate is self-signed, not Apple's,
+# so the app is not notarized: a copy downloaded in a browser is held back by
+# macOS until it is allowed in System Settings; install-app.sh downloads it with
+# curl, which macOS does not hold back.
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -43,6 +47,23 @@ HELPER="$APP/Contents/Helpers/wandr"
   echo "error: the app was built without its own wandr" >&2
   exit 1
 }
+if [ -n "${WANDR_SIGN_IDENTITY:-}" ]; then
+  # Inside out: the code the app holds, then the app. Each keeps its identifier and
+  # entitlements; what it is checked against becomes the certificate, not this build.
+  for code in "$APP"/Contents/Helpers/* "$APP"/Contents/Frameworks/* "$APP"/Contents/PlugIns/*; do
+    [ -e "$code" ] || continue
+    codesign --force --sign "$WANDR_SIGN_IDENTITY" --timestamp=none \
+      --preserve-metadata=identifier,entitlements,flags "$code"
+  done
+  codesign --force --sign "$WANDR_SIGN_IDENTITY" --timestamp=none \
+    --preserve-metadata=identifier,entitlements,flags "$APP"
+  for code in "$APP" "$HELPER"; do
+    codesign -d -r- "$code" 2>&1 | grep -q 'certificate leaf' || {
+      echo "error: $code is not signed with the certificate" >&2
+      exit 1
+    }
+  done
+fi
 codesign --verify --deep --strict --verbose=2 "$APP"
 lipo -archs "$APP/Contents/MacOS/Wandr"
 lipo -archs "$HELPER"
