@@ -64,7 +64,9 @@ function optAgent(o: Obj, key: string): AgentId | undefined {
   if (typeof v !== 'string' || !AGENT_ID.test(v)) throw new Invalid(`${key} must be an agent id`);
   return v;
 }
-const KINDS: readonly SessionKind[] = ['terminal', 'agent'];
+const KINDS: readonly SessionKind[] = ['terminal', 'agent', 'browser'];
+/** Addresses the browser takes (checked again where they are used: http and https only). */
+const URL_MAX = 8192;
 const MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
 const DECISIONS: readonly PermissionDecision[] = ['allow', 'allowAlways', 'deny'];
 
@@ -146,6 +148,8 @@ function createParams(v: unknown): CreateSessionParams {
   if (rows !== undefined) out.rows = rows;
   const command = optStr(p, 'command', 8192);
   if (command !== undefined) out.command = command;
+  const url = optStr(p, 'url', URL_MAX);
+  if (url !== undefined) out.url = url;
   return out;
 }
 
@@ -281,6 +285,15 @@ function parseObject(o: Obj): ClientMessage {
     }
     case 'session.commands':
       return { t, id: str(o, 'id', ID_MAX, 1), sessionId: str(o, 'sessionId', ID_MAX, 1) };
+    case 'browser.go':
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        sessionId: str(o, 'sessionId', ID_MAX, 1),
+        url: str(o, 'url', URL_MAX, 1),
+      };
+    case 'browser.check':
+      return { t, id: str(o, 'id', ID_MAX, 1), url: str(o, 'url', URL_MAX, 1) };
     case 'sub': {
       const afterSeq = optInt(o, 'afterSeq', 0, Number.MAX_SAFE_INTEGER);
       return {
