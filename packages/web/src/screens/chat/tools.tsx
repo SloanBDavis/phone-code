@@ -8,7 +8,8 @@ import { picsOf } from '../../lib/images';
 import { Thumbs } from '../../ui/thumbs';
 import { GlassButton, GlassSurface } from '../../ui/glass';
 import { Icon, Spinner, type IconName } from '../../ui/icons';
-import { openSheet } from '../../ui/overlay';
+import { client } from '../../lib/client';
+import { openSheet, toast } from '../../ui/overlay';
 import { openDocument } from './documents';
 import { Markdown } from './md';
 import { PreviewChips, PreviewStrip } from '../preview/strip';
@@ -370,11 +371,7 @@ function watch(chat: ChatState, id: string): void {
       const t = s?.value;
       return (
         <>
-          <div class="sheet-head">
-            <span class="glass-btn ghost" aria-hidden="true" />
-            <h2>{t?.kind === 'tool' ? (t.name === 'Task' ? t.title : 'Running') : 'Agent'}</h2>
-            <GlassButton icon="close" label="Close" iconSize={18} onClick={close} testid="watch-close" />
-          </div>
+          {s && <WatchHead chat={chat} item={s} close={close} />}
           <div class="sheet-scroll watch-body">
             {s &&
               (t?.kind === 'tool' && t.name === 'Task' ? (
@@ -388,6 +385,62 @@ function watch(chat: ChatState, id: string): void {
     },
     { testid: 'watch-sheet', label: 'Running', large: true },
   );
+}
+
+/** The watch sheet's head: its name, Close, and Stop while the item runs and can be stopped alone. */
+function WatchHead({
+  chat,
+  item,
+  close,
+}: {
+  chat: ChatState;
+  item: Signal<ChatItem>;
+  close: () => void;
+}): JSX.Element {
+  const t = item.value;
+  const [stopping, setStopping] = useState(false);
+  const task = t.kind === 'tool' && t.name === 'Task';
+  const canStop = t.kind === 'tool' && t.status === 'running' && t.stoppable === true;
+  const stop = async (): Promise<void> => {
+    setStopping(true);
+    try {
+      await client.rpc({ t: 'chat.stopTask', sessionId: chat.sessionId, itemId: t.id });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not stop it', 'warn');
+      setStopping(false);
+    }
+  };
+  return (
+    <div class="sheet-head">
+      {canStop ? (
+        <GlassButton
+          class="watch-stop"
+          label={task ? 'Stop this agent' : 'Stop this command'}
+          disabled={stopping}
+          onClick={() => void stop()}
+          testid="watch-stop"
+        >
+          <span class="stop-square" />
+          {stopping ? 'Stopping' : 'Stop'}
+        </GlassButton>
+      ) : (
+        <span class="glass-btn ghost" aria-hidden="true" />
+      )}
+      <h2>{t.kind === 'tool' ? (task ? t.title : 'Running') : 'Agent'}</h2>
+      <GlassButton icon="close" label="Close" iconSize={18} onClick={close} testid="watch-close" />
+    </div>
+  );
+}
+
+/** What runs in the chat besides the agent's own step: sub-agents, commands left in the background. */
+export function backgroundWork(chat: ChatState): ToolItem[] {
+  const running: ToolItem[] = [];
+  for (const s of chat.items.values()) {
+    const t = s.value;
+    if (t.kind === 'tool' && t.status === 'running' && (t.name === 'Task' || isBackground(t)))
+      running.push(t);
+  }
+  return running;
 }
 
 /**
@@ -405,12 +458,7 @@ export function RunningStrip({
 }): JSX.Element | null {
   // Reading the list of rows re-runs this when one is added.
   void chat.ids.value;
-  const running: ToolItem[] = [];
-  for (const s of chat.items.values()) {
-    const t = s.value;
-    if (t.kind === 'tool' && t.status === 'running' && (t.name === 'Task' || isBackground(t)))
-      running.push(t);
-  }
+  const running = backgroundWork(chat);
   if (running.length === 0) return <PreviewStrip servers={servers} />;
   return (
     <GlassSurface class="running-strip" data-testid="running-strip" aria-label="Running now">

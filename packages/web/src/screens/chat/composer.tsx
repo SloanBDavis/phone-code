@@ -1,6 +1,12 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { DEFAULT_AGENT, type Attachment, type QueuedMessage, type SessionInfo } from '@wandr/protocol';
+import {
+  DEFAULT_AGENT,
+  type Attachment,
+  type QueuedMessage,
+  type SessionInfo,
+  type ToolItem,
+} from '@wandr/protocol';
 import { agentShortLabel, isCursorChat } from '../../lib/agents';
 import { client } from '../../lib/client';
 import { groupCommands, sessionCommands, SOURCE_LABEL, type PaletteCommand } from '../../lib/commands';
@@ -13,9 +19,10 @@ import { composing } from '../../lib/keys';
 import { haptic } from '../../lib/util';
 import { GlassSurface } from '../../ui/glass';
 import { Icon } from '../../ui/icons';
-import { toast } from '../../ui/overlay';
+import { alertDialog, toast } from '../../ui/overlay';
 import { EffortChip, FolderChip, HarnessChip, ModeChip, ModelChip } from './pickers';
 import { Queue } from './queue';
+import { backgroundWork } from './tools';
 
 export { MODES, modeInfo } from './pickers';
 
@@ -106,6 +113,24 @@ const photosOf = (sessionId: string, m: QueuedMessage): Promise<Attachment[]> =>
       ),
     ),
   );
+
+const count = (n: number, one: string): string => (n === 1 ? `a ${one}` : `${n} ${one}s`);
+
+/** "2 sub-agents and a command": what runs in the background, in words. */
+function workWords(work: ToolItem[]): string {
+  const agents = work.filter((t) => t.name === 'Task').length;
+  const commands = work.length - agents;
+  return [agents > 0 ? count(agents, 'sub-agent') : '', commands > 0 ? count(commands, 'command') : '']
+    .filter(Boolean)
+    .join(' and ');
+}
+
+/** What the Stop of an agent that cannot stop its turn alone takes down, and what to do instead. */
+function stopMessage(name: string, work: ToolItem[], queued: boolean, afterStep: boolean): string {
+  const what = `${name} cannot stop only its own work: ${workWords(work)} running in the background will stop too.`;
+  if (!afterStep) return what;
+  return `${what} ${queued ? 'Your queued message goes out after its current step' : 'A message you send instead goes out after its current step'} and stops nothing.`;
+}
 
 /** 35900 -> "36k", 1000000 -> "1.0M". */
 const shortCount = (n: number): string =>
@@ -309,8 +334,27 @@ export function Composer({
     onSent();
   };
 
-  const stop = (): void => {
+  const stop = async (): Promise<void> => {
     if (!session) return;
+    // An agent that cannot stop its turn alone takes its background work down with it: say so first.
+    const info = agentInfo(session.agent ?? DEFAULT_AGENT, hostOf(session.machine?.id ?? null));
+    const work = info?.stopsBackground === true ? backgroundWork(chatOf(session.id)) : [];
+    if (work.length > 0) {
+      const ok = await alertDialog({
+        title: 'Stop everything?',
+        message: stopMessage(
+          info?.shortName ?? info?.name ?? 'The agent',
+          work,
+          (session.queued?.length ?? 0) > 0,
+          info?.stepMessages === true,
+        ),
+        confirm: 'Stop all',
+        cancel: 'Keep running',
+        destructive: true,
+        testid: 'stop-all-dialog',
+      });
+      if (!ok) return;
+    }
     haptic('medium');
     // Not kept for later: a Stop that arrives after a reconnect would stop some other turn.
     if (!client.send({ t: 'chat.interrupt', sessionId: session.id }))
@@ -502,7 +546,7 @@ export function Composer({
               type="button"
               class={`send-btn stop ${canSend ? 'beside' : ''}`}
               aria-label="Stop"
-              onClick={stop}
+              onClick={() => void stop()}
               data-testid="composer-stop"
             >
               <span class="stop-square" />
