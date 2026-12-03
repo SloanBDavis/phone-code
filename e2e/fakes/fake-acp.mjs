@@ -4,6 +4,7 @@
 // one object per line, with "jsonrpc":"2.0". Shapes follow the stable v1
 // schema of @agentclientprotocol/sdk 2.8.0; modes/models are shaped like
 // Gemini CLI 0.70.0's (legacy `modes`) and OpenCode 1.19.6's (`configOptions`).
+// Started as `agent stdio` it plays Grok Build (see GROK below).
 // Dependency-free; bun or node.
 /* oxlint-disable no-await-in-loop, consistent-return -- a scripted agent streams sequentially; handlers return their reply */
 import { randomUUID } from 'node:crypto';
@@ -41,6 +42,123 @@ const MODELS = ['fake-pro', 'fake-flash'];
 // conversation) under ~/.gemini/antigravity-cli/brain/<session id>, as agy 1.5.18 does.
 const AGY = argv[0] === 'acp';
 const brainDir = (s) => path.join(os.homedir(), '.gemini/antigravity-cli/brain', s.id);
+
+// Started as `grok agent stdio` (the Grok Build preset) it plays Grok Build 2.0.x as its bundled
+// guide (2.0.9, docs/user-guide 15-agent-mode and 04-slash-commands) and the 1.x source
+// (github.com/xai-org/grok-build: agent/session_config.rs, handlers/config_option.rs,
+// handlers/model_switch.rs, agent/config.rs acp_model_meta) describe it. Each model in `models`
+// carries its efforts and context windows in `_meta`; effort is the `reasoning_effort` option
+// (category thought_level) with only the levels the model lists, and it is gone for a model
+// without any; a window is chosen with session/set_model and `_meta.contextWindow`. `fast` is a
+// select of its own (2.0.6, as third parties saw it). No `modes`, and no usage_update.
+const GROK = argv[0] === 'agent' && argv.includes('stdio');
+const effort = (id, label, isDefault = false) => ({
+  id,
+  value: id,
+  label,
+  description: null,
+  default: isDefault,
+});
+const GROK_MODELS = [
+  {
+    modelId: 'grok-4.6',
+    name: 'Grok 4.6',
+    description: 'The most capable model',
+    efforts: [
+      effort('low', 'Low'),
+      effort('medium', 'Medium'),
+      effort('high', 'High', true),
+      effort('xhigh', 'X-High'),
+    ],
+    window: 256000,
+    windows: [256000, 500000],
+  },
+  {
+    modelId: 'grok-4.5',
+    name: 'Grok 4.5',
+    efforts: [effort('low', 'Low'), effort('medium', 'Medium', true), effort('high', 'High')],
+    window: 256000,
+    windows: [256000],
+  },
+  { modelId: 'grok-code-fast', name: 'Grok Code Fast', efforts: [], window: 128000, windows: [128000] },
+];
+const grokModel = (s) => GROK_MODELS.find((m) => m.modelId === s.model) ?? GROK_MODELS[0];
+const grokDefaultEffort = (m) => m.efforts.find((e) => e.default)?.id;
+/** The window it runs with: the one chosen, while the model offers it, else the model's own. */
+const grokWindow = (s) => {
+  const m = grokModel(s);
+  return s.window !== undefined && (m.windows.includes(s.window) || m.window === s.window)
+    ? s.window
+    : m.window;
+};
+function grokModels(s) {
+  return {
+    currentModelId: s.model,
+    availableModels: GROK_MODELS.map((m) => ({
+      modelId: m.modelId,
+      name: m.name,
+      ...(m.description ? { description: m.description } : {}),
+      _meta: {
+        totalContextTokens: m.window,
+        agentType: 'grok-build',
+        ...(m.efforts.length
+          ? {
+              supportsReasoningEffort: true,
+              reasoningEffort: grokDefaultEffort(m),
+              reasoningEfforts: m.efforts,
+            }
+          : {}),
+        ...(m.windows.length > 1 ? { contextWindows: m.windows } : {}),
+      },
+    })),
+  };
+}
+function grokOptions(s) {
+  const m = grokModel(s);
+  return [
+    {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      currentValue: s.model,
+      options: GROK_MODELS.map((x) => ({ value: x.modelId, name: x.name })),
+    },
+    ...(m.efforts.length
+      ? [
+          {
+            id: 'reasoning_effort',
+            name: 'Reasoning Effort',
+            category: 'thought_level',
+            type: 'select',
+            currentValue: s.thought,
+            options: m.efforts.map((e) => ({ value: e.id, name: e.label })),
+          },
+        ]
+      : []),
+    // Only its id is known (2.0.6); the rest is a guess. wandr leaves it alone.
+    {
+      id: 'fast',
+      name: 'Fast',
+      type: 'select',
+      currentValue: s.fast ?? 'false',
+      options: [
+        { value: 'false', name: 'Off' },
+        { value: 'true', name: 'On' },
+      ],
+    },
+  ];
+}
+/**
+ * A model switch keeps the effort, listed by the new model or not; a model without efforts has
+ * none, and one with efforts after such a model starts at its default (model_switch.rs).
+ */
+function grokSwitch(s, modelId) {
+  s.model = modelId;
+  const m = grokModel(s);
+  if (!m.efforts.length) s.thought = undefined;
+  else s.thought ??= grokDefaultEffort(m);
+}
 
 // ---------------------------------------------------------------- output
 const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
@@ -93,6 +211,7 @@ function listStored() {
 }
 
 function configOptions(s) {
+  if (GROK) return grokOptions(s);
   return [
     {
       id: 'model',
@@ -908,7 +1027,8 @@ const SCENARIOS = [
       process.exit(3);
     },
   ],
-  [/thinking level/i, (c) => c.say(`Thinking level: **${c.s.thought ?? 'medium'}**.`)],
+  [/thinking level/i, (c) => c.say(`Thinking level: **${c.s.thought ?? (GROK ? 'none' : 'medium')}**.`)],
+  [/context window/i, (c) => c.say(`Context window: **${grokWindow(c.s)}** tokens on ${c.s.model}.`)],
   [/hello/i, (c) => c.say('Hello! I am a **fake ACP agent**.\n\n- I stream text\n- I run tools\n')],
   [/keep checking/i, keepChecking],
   [
@@ -1053,16 +1173,18 @@ async function prompt(id, params) {
   s.updatedAt = new Date().toISOString();
   save(s);
   result(id, { stopReason, usage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 } });
-  update(
-    s,
-    {
-      sessionUpdate: 'usage_update',
-      used: 1000,
-      size: 100000,
-      cost: { amount: 0.01 * s.history.length, currency: 'USD' },
-    },
-    { keep: false },
-  );
+  // Grok Build reports no usage_update.
+  if (!GROK)
+    update(
+      s,
+      {
+        sessionUpdate: 'usage_update',
+        used: 1000,
+        size: 100000,
+        cost: { amount: 0.01 * s.history.length, currency: 'USD' },
+      },
+      { keep: false },
+    );
   if (lateAskAfterTurn) {
     lateAskAfterTurn = false;
     await sleep(300);
@@ -1083,6 +1205,7 @@ async function prompt(id, params) {
 }
 
 function sessionState(s) {
+  if (GROK) return { models: grokModels(s), configOptions: configOptions(s) };
   return { modes: modesState(s), configOptions: configOptions(s) };
 }
 
@@ -1107,15 +1230,21 @@ async function onMessage(msg) {
           mcpCapabilities: { http: false, sse: false },
           sessionCapabilities: noResume ? {} : { list: {}, resume: {}, close: {} },
         },
-        authMethods: [
-          { id: 'fake-login', name: 'Log in with Fake', description: 'Run `fake-acp login` in a terminal' },
-          {
-            id: 'fake-api-key',
-            name: 'Fake API key',
-            description: 'Use the FAKE_ACP_API_KEY environment variable',
-          },
-          { id: 'fake-terminal', name: 'Terminal login', type: 'terminal', args: ['login'] },
-        ],
+        authMethods: GROK
+          ? [{ id: 'grok.com', name: 'Grok.com', description: 'Sign in with Grok.com' }]
+          : [
+              {
+                id: 'fake-login',
+                name: 'Log in with Fake',
+                description: 'Run `fake-acp login` in a terminal',
+              },
+              {
+                id: 'fake-api-key',
+                name: 'Fake API key',
+                description: 'Use the FAKE_ACP_API_KEY environment variable',
+              },
+              { id: 'fake-terminal', name: 'Terminal login', type: 'terminal', args: ['login'] },
+            ],
         agentInfo: { name: 'fake-acp', title: 'Fake ACP', version: '1.0.0' },
       });
     case 'authenticate':
@@ -1130,7 +1259,8 @@ async function onMessage(msg) {
         id: `fake_${randomUUID()}`,
         cwd: params.cwd,
         mode: 'default',
-        model: MODELS[0],
+        model: GROK ? GROK_MODELS[0].modelId : MODELS[0],
+        ...(GROK ? { thought: grokDefaultEffort(GROK_MODELS[0]) } : {}),
         title: '',
         history: [],
         updatedAt: new Date().toISOString(),
@@ -1200,6 +1330,7 @@ async function onMessage(msg) {
     case 'session/set_config_option':
     case 'session/set_model': {
       const s = sessions.get(params.sessionId);
+      if (GROK) return grokSet(id, method, params, s);
       const value = method === 'session/set_model' ? params.modelId : params.value;
       if (s && method === 'session/set_config_option' && params.configId === 'thought') {
         if (!THOUGHT_LEVELS.some((t) => t.value === value))
@@ -1227,6 +1358,39 @@ async function onMessage(msg) {
       if (id !== undefined) return rpcError(id, -32601, `Method not found: ${method}`);
       return undefined; // unknown notification
   }
+}
+
+/** Grok Build's set_config_option and set_model: errors as -32602 with the reason in `data`. */
+function grokSet(id, method, params, s) {
+  const invalid = (why) => rpcError(id, -32602, 'Invalid params', why);
+  if (!s) return invalid('unknown session id');
+  if (method === 'session/set_model') {
+    const m = GROK_MODELS.find((x) => x.modelId === params.modelId);
+    if (!m) return invalid(`unknown model: ${params.modelId}`);
+    const window = params['_meta']?.contextWindow;
+    if (window !== undefined && !(m.windows.includes(window) || m.window === window))
+      return invalid(`model '${m.modelId}' does not support context window ${window}`);
+    grokSwitch(s, m.modelId);
+    if (window !== undefined) s.window = window;
+    result(id, {});
+  } else if (params.configId === 'model') {
+    if (!GROK_MODELS.some((x) => x.modelId === params.value))
+      return invalid(`unknown model: ${params.value}`);
+    grokSwitch(s, params.value);
+    result(id, { configOptions: configOptions(s) });
+  } else if (params.configId === 'reasoning_effort') {
+    // The CLI refuses a level the model does not advertise.
+    if (!grokModel(s).efforts.some((e) => e.id === params.value))
+      return invalid('unknown reasoning_effort value');
+    s.thought = params.value;
+    result(id, { configOptions: configOptions(s) });
+  } else if (params.configId === 'fast') {
+    s.fast = params.value;
+    result(id, { configOptions: configOptions(s) });
+  } else return invalid(`unknown config option: ${params.configId}`);
+  save(s);
+  update(s, { sessionUpdate: 'config_option_update', configOptions: configOptions(s) }, { keep: false });
+  return undefined;
 }
 
 // ----------------------------------------------------------------- input
