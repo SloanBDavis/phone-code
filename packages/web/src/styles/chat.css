@@ -1406,6 +1406,15 @@
   margin: 12px 0 14px;
 }
 
+/* A plan to approve: the plan is in the chat above; the card only asks, in plain words. */
+.perm-plan .perm-head {
+  margin-bottom: 14px;
+}
+
+.perm-plan .perm-sub {
+  font: 400 14px/1.35 var(--font);
+}
+
 .perm-preview:empty {
   display: none;
 }

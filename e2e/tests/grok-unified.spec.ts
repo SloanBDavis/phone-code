@@ -164,7 +164,8 @@ test('its questions are question cards, answered in the shape each method asks f
 test('a plan to approve: approved, or sent back with what to change', async ({ phone }) => {
   await newChat(phone, 'grok');
   await send(phone, 'make a plan');
-  await expect(pendingAsk(phone)).toContainText('Ready to code? Approve the plan to leave plan mode');
+  await expect(pendingAsk(phone)).toContainText('Grok Build has a plan');
+  await expect(pendingAsk(phone).getByTestId('permission-allow')).toHaveText(/Approve/);
   await expect(phone.testId('transcript')).toContainText('Return a + b instead of a - b.');
   await shot(phone, 'grok-plan');
   await pendingAsk(phone).getByTestId('permission-allow').click();
