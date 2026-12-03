@@ -429,7 +429,7 @@ export function Sidebar(): JSX.Element {
           testid="sidebar-new-chat"
           onClick={() => {
             stopSearch();
-            openNew();
+            openNew(wide.peek());
             closeDrawer();
           }}
         />

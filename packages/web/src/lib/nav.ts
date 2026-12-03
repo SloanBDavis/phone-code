@@ -184,8 +184,17 @@ export function openFromList(id: string, canTile: boolean): void {
   commit([pane(r)], 0);
 }
 
-export function openNew(): void {
-  show(NEW);
+/**
+ * A new chat. From the sidebar or the keyboard on a screen wide enough for tiles
+ * (`canTile`), it gets the whole area and the tiles are put away, as a chat
+ * picked in the sidebar does: one of them brings them back. A tile that is
+ * already a new chat is focused instead. Otherwise in the focused pane.
+ */
+export function openNew(canTile = false): void {
+  const list = panes.peek();
+  if (!canTile || list.length < 2 || list.some((p) => p.r.name === 'new')) return show(NEW);
+  keepSplit({ routes: list.map((p) => p.r), splits: splits.peek() });
+  commit([pane(NEW)], 0);
 }
 
 /**
