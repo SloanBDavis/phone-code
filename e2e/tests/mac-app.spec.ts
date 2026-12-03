@@ -342,34 +342,35 @@ test('tiles: chats side by side, opened from the sidebar, kept for next time, cl
   await expect(focusedPane.getByTestId('chat-item-turn')).toHaveCount(1, { timeout: 20_000 });
   await rows.filter({ hasText: 'first chat' }).click({ modifiers: ['ControlOrMeta'] });
   await expect(panes).toHaveCount(2);
+  // Beside a tile too narrow to halve again: under it.
   await rows.filter({ hasText: 'second chat' }).click({ modifiers: ['ControlOrMeta'] });
   await expect(panes).toHaveCount(3);
   await expect(panes.nth(2).getByTestId('chat-item-user')).toContainText('second chat');
+  expect((await panes.nth(2).boundingBox())?.y).toBe(424);
   await shot(phone, 'mac-tiles-3');
   await panes.nth(2).getByTestId('pane-close').click();
   await expect(panes).toHaveCount(2);
-  // Dragged over the main area, the highlight is the tile it will land in (here three tiles
-  // are one tall on the left and two stacked on the right), and it lands there.
+  // Dragged over a tile, the highlight is where it will go: near an edge, that half of the
+  // tile; in the middle, the whole tile (it would take its place). It lands there.
   const row = await rows.filter({ hasText: 'second chat' }).boundingBox();
   if (row === null) throw new Error('no row');
+  const mark = phone.testId('pane-drop');
+  const markAt = async (): Promise<number[] | null> => {
+    const b = await mark.boundingBox();
+    return b && [b.x, b.y, b.width, b.height].map(Math.round);
+  };
   await phone.page.mouse.move(row.x + 60, row.y + row.height / 2);
   await phone.page.mouse.down();
   await phone.page.mouse.move(1100, 650, { steps: 8 });
-  const mark = phone.testId('pane-drop');
   await expect(mark).toBeVisible();
-  await expect
-    .poll(async () => {
-      const b = await mark.boundingBox();
-      return b && [b.x, b.y, b.width, b.height].map(Math.round);
-    })
-    .toEqual([800, 424, 480, 396]);
-  await phone.page.mouse.move(500, 650, { steps: 8 });
-  await expect
-    .poll(async () => {
-      const b = await mark.boundingBox();
-      return b && [b.x, b.y, b.width, b.height].map(Math.round);
-    })
-    .toEqual([320, 28, 480, 792]);
+  await expect.poll(markAt).toEqual([800, 424, 480, 396]);
+  await expect(mark).toHaveAttribute('data-zone', 'bottom');
+  await phone.page.mouse.move(560, 424, { steps: 8 });
+  await expect.poll(markAt).toEqual([320, 28, 480, 792]);
+  await expect(mark).toHaveAttribute('data-zone', 'center');
+  await phone.page.mouse.move(340, 400, { steps: 8 });
+  await expect.poll(markAt).toEqual([320, 28, 240, 792]);
+  await expect(mark).toHaveAttribute('data-zone', 'left');
   await shot(phone, 'mac-tiles-drag');
   await phone.page.mouse.up();
   await expect(mark).toHaveCount(0);
@@ -377,29 +378,37 @@ test('tiles: chats side by side, opened from the sidebar, kept for next time, cl
   await expect(panes.nth(0).getByTestId('chat-item-user')).toContainText('second chat');
   await expect(panes.nth(0)).toHaveAttribute('data-focused', 'true');
 
-  // Four tiles are a 2 by 2 grid; that is as many as there are.
+  // A fourth: that is as many as there are. Here under the tile on the right.
   await panes.nth(2).getByTestId('pane-split').click();
   await expect(panes).toHaveCount(4);
   await expect(phone.testId('pane-split')).toHaveCount(0);
   const boxes = await Promise.all([0, 1, 2, 3].map(async (i) => panes.nth(i).boundingBox()));
   // The main area: 960 wide from x 320, 792 tall from y 28.
+  const want = [
+    [320, 28, 240, 792],
+    [560, 28, 240, 792],
+    [800, 28, 480, 396],
+    [800, 424, 480, 396],
+  ];
   for (const [i, b] of boxes.entries()) {
-    expect(near(b?.width, 480), `tile ${i} width ${b?.width}`).toBe(true);
-    expect(near(b?.height, 396), `tile ${i} height ${b?.height}`).toBe(true);
-    expect(near(b?.x, 320 + (i % 2) * 480), `tile ${i} x ${b?.x}`).toBe(true);
-    expect(near(b?.y, 28 + Math.floor(i / 2) * 396), `tile ${i} y ${b?.y}`).toBe(true);
+    const [x, y, w, h] = want[i] ?? [];
+    expect(near(b?.x, x ?? -1), `tile ${i} x ${b?.x}`).toBe(true);
+    expect(near(b?.y, y ?? -1), `tile ${i} y ${b?.y}`).toBe(true);
+    expect(near(b?.width, w ?? -1), `tile ${i} width ${b?.width}`).toBe(true);
+    expect(near(b?.height, h ?? -1), `tile ${i} height ${b?.height}`).toBe(true);
   }
-  await shot(phone, 'mac-tiles-grid');
-  // A grid has a line each way: the one across moves the rows.
-  await expect(phone.testId('tile-divider')).toHaveCount(2);
-  await phone.page.mouse.move(700, 424);
+  await shot(phone, 'mac-tiles-4');
+  // A line per split: the one across the right moves the two tiles there.
+  await expect(phone.testId('tile-divider')).toHaveCount(3);
+  await phone.page.mouse.move(1040, 424);
   await phone.page.mouse.down();
-  await phone.page.mouse.move(700, 524, { steps: 6 });
+  await phone.page.mouse.move(1040, 524, { steps: 6 });
   await phone.page.mouse.up();
-  expect(Math.round((await panes.nth(0).boundingBox())?.height ?? 0)).toBe(496);
-  expect(Math.round((await panes.nth(2).boundingBox())?.height ?? 0)).toBe(296);
-  await phone.page.locator('[data-testid="tile-divider"][data-split="row"]').dblclick();
-  expect(Math.round((await panes.nth(0).boundingBox())?.height ?? 0)).toBe(396);
+  expect(Math.round((await panes.nth(2).boundingBox())?.height ?? 0)).toBe(496);
+  expect(Math.round((await panes.nth(3).boundingBox())?.height ?? 0)).toBe(296);
+  expect(Math.round((await panes.nth(0).boundingBox())?.height ?? 0)).toBe(792);
+  await phone.page.locator('[data-testid="tile-divider"][data-split="b"]').dblclick();
+  expect(Math.round((await panes.nth(2).boundingBox())?.height ?? 0)).toBe(396);
   await panes.nth(3).getByTestId('pane-close').click();
   await panes.nth(0).getByTestId('pane-close').click();
   await expect(panes).toHaveCount(2);
