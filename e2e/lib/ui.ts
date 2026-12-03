@@ -241,10 +241,20 @@ export async function readWhileWriting(
     .toBeLessThan(4);
   if (up === 'wheel') {
     await scroller.hover();
-    // As a trackpad or mouse does: a run of small steps, not one big jump.
-    for (let i = 0; i < 10; i++) {
+    const top = (): Promise<number> => scroller.evaluate((el) => el.scrollTop);
+    const dist = (): Promise<number> =>
+      scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    // As a trackpad or mouse does: a run of small steps, not one big jump. mouse.wheel does
+    // not wait for the scroll it causes, so each step is waited for: otherwise the last one
+    // can land after the heading is measured, and the reader's own step counts as the view
+    // moving (WebKit on CI: exactly 60px). The first leaves the end: the view is a step above
+    // it and no longer follows. Each one after moves it a step further up.
+    await phone.page.mouse.wheel(0, -60);
+    await expect.poll(dist).toBeGreaterThanOrEqual(59);
+    for (let i = 1; i < 10; i++) {
+      const from = await top();
       await phone.page.mouse.wheel(0, -60);
-      await phone.page.waitForTimeout(16);
+      await expect.poll(async () => from - (await top())).toBeGreaterThanOrEqual(59);
     }
   } else await scrollbarUp(phone, 500);
   await expect
