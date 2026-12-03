@@ -1076,7 +1076,7 @@ html.mac-app .http-note {
 }
 
 /* The main area: one pane, or several as tiles on a wide screen. Where each tile sits is
-   worked out in lib/tiles.ts (and set inline): the lines between them can be dragged. */
+   the split tree of lib/tiles.ts (set inline): the line of each split can be dragged. */
 .panes {
   position: absolute;
   inset: 0;
@@ -1162,7 +1162,8 @@ html.mac-app .http-note {
   opacity: 0.62;
 }
 
-/* Where a chat dragged from the sidebar will land: the tile it will take once dropped. */
+/* Where a chat dragged from the sidebar will land: the half of a tile it splits off, or the
+   whole tile it takes the place of. */
 .pane-drop {
   position: absolute;
   z-index: 60;
