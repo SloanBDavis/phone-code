@@ -76,44 +76,68 @@ export function PermissionCard({
   const [denying, setDenying] = useState(false);
   const [msg, setMsg] = useState('');
   if (p.kind !== 'permission') return null;
+  // A plan to approve: the plan itself is in the chat just above, so the card only asks.
+  const plan = p.toolName === 'ExitPlanMode';
 
   if (p.status !== 'pending') {
     const label = p.status === 'allowed' ? 'Allowed' : p.status === 'denied' ? 'Denied' : 'Cancelled';
     return (
       <div class={`perm-resolved ps-${p.status}`} data-testid="chat-item-permission" data-status={p.status}>
         <Icon name={p.status === 'allowed' ? 'check' : 'close'} size={14} stroke={2.6} />
-        <span>
-          {label} <strong>{p.toolName}</strong>
-        </span>
-        <code>{p.title}</code>
+        {plan ? (
+          <span>
+            {p.status === 'allowed'
+              ? 'Plan approved'
+              : p.status === 'denied'
+                ? 'Kept planning'
+                : 'Plan cancelled'}
+          </span>
+        ) : (
+          <>
+            <span>
+              {label} <strong>{p.toolName}</strong>
+            </span>
+            <code>{p.title}</code>
+          </>
+        )}
       </div>
     );
   }
 
   return (
-    <div class="perm-card" data-testid="chat-item-permission" data-status="pending" id={`ask-${p.id}`}>
+    <div
+      class={`perm-card${plan ? ' perm-plan' : ''}`}
+      data-testid="chat-item-permission"
+      data-status="pending"
+      id={`ask-${p.id}`}
+    >
       <div class="perm-head">
         <span class="perm-icon">
-          <Icon name="shield" size={18} stroke={2.1} />
+          <Icon name={plan ? 'check' : 'shield'} size={18} stroke={2.1} />
         </span>
         <div>
           <div class="perm-title">
-            {agent} wants to{' '}
-            {p.toolName === 'Bash'
-              ? 'run a command'
-              : p.toolName === 'Edit' || p.toolName === 'Write'
-                ? 'edit a file'
-                : `use ${p.toolName}`}
+            {plan
+              ? `${agent} has a plan`
+              : `${agent} wants to ${
+                  p.toolName === 'Bash'
+                    ? 'run a command'
+                    : p.toolName === 'Edit' || p.toolName === 'Write'
+                      ? 'edit a file'
+                      : `use ${p.toolName}`
+                }`}
           </div>
-          <div class="perm-sub">{p.title}</div>
+          <div class="perm-sub">{plan ? 'Approve it to leave plan mode and start building.' : p.title}</div>
         </div>
       </div>
-      <div class="perm-preview">{preview(p)}</div>
+      {!plan && <div class="perm-preview">{preview(p)}</div>}
       {denying ? (
         <div class="perm-deny">
           <textarea
             class="perm-deny-input"
-            placeholder="Tell the agent what to do instead (optional)"
+            placeholder={
+              plan ? 'What should change in the plan?' : 'Tell the agent what to do instead (optional)'
+            }
             value={msg}
             rows={2}
             aria-label="Reason for denying"
@@ -143,7 +167,7 @@ export function PermissionCard({
               onClick={() => decide(sessionId, p, 'deny')}
               data-testid="permission-deny"
             >
-              Deny
+              {plan ? 'Keep planning' : 'Deny'}
               <KeyHint n={p.canAllowAlways ? 3 : 2} />
             </button>
             {p.canAllowAlways && (
@@ -153,7 +177,7 @@ export function PermissionCard({
                 onClick={() => decide(sessionId, p, 'allowAlways')}
                 data-testid="permission-allow-always"
               >
-                Always allow
+                {plan ? 'Approve, accept edits' : 'Always allow'}
                 <KeyHint n={2} />
               </button>
             )}
@@ -163,7 +187,7 @@ export function PermissionCard({
               onClick={() => decide(sessionId, p, 'allow')}
               data-testid="permission-allow"
             >
-              Allow
+              {plan ? 'Approve' : 'Allow'}
               <KeyHint n={1} />
             </button>
           </div>
@@ -174,7 +198,7 @@ export function PermissionCard({
               onClick={() => setDenying(true)}
               data-testid="permission-deny-feedback"
             >
-              Deny with feedback…
+              {plan ? 'Ask for changes…' : 'Deny with feedback…'}
             </button>
           )}
         </>

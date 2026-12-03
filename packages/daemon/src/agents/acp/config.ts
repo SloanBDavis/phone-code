@@ -81,6 +81,19 @@ export interface AcpAgentConfig {
    * entry with one and no command of its own still tunes it.
    */
   formerIds?: string[];
+  /**
+   * It speaks unified Grok Build's extensions of ACP (acp/grok.ts): tool names in `_meta`,
+   * sub-agents in sessions of their own that outlive the turn, `cursor/ask_question` and
+   * `x.ai/ask_user_question`, `cursor/create_plan` and `x.ai/exit_plan_mode`, background
+   * shells (`x.ai/task_*`), turns it starts by itself, `_meta.yoloMode` / `autoMode` on a
+   * session, and `session/fork`. Preset-specific: no other agent gets any of it.
+   */
+  xai?: boolean;
+  /**
+   * Arguments that join the agent's shared host process instead of starting one per chat
+   * (Grok Build's `--leader`); `args` when that fails (see AcpSession.boot).
+   */
+  leaderArgs?: string[];
 }
 
 type Preset = Omit<AcpAgentConfig, 'source' | 'env' | 'versionArgs' | 'artifactRoots'> & {
@@ -97,6 +110,7 @@ type Preset = Omit<AcpAgentConfig, 'source' | 'env' | 'versionArgs' | 'artifactR
 interface Launch {
   command: string;
   args: string[];
+  leaderArgs?: string[];
   loginArgs?: string[];
   fallbackPaths?: string[];
 }
@@ -116,12 +130,19 @@ export const ACP_PRESETS: readonly Preset[] = [
   // (x.ai/cli/unified/install.sh). Someone with only Cursor's CLI runs `cursor-agent acp`
   // (registry entry `cursor`, 2026.12.02), which `cursor-agent update --channel grok` turns into
   // Grok Build too. The id was `cursor`, so chats saved with it are this agent's.
+  // Unified 2.0.x adds its own extensions (acp/grok.ts, from a run of 2.0.7 against wandr).
+  // Each `grok agent stdio` starts an agent host of its own (~300 MB) unless it joins the
+  // shared one with `--leader`; work it runs in the background dies with it. A cancel stops
+  // the sub-agents and shells of the session too.
   {
     id: 'grok',
     formerIds: ['cursor'],
     name: 'Grok Build',
     command: 'grok',
     args: ['agent', 'stdio'],
+    leaderArgs: ['agent', '--leader', 'stdio'],
+    xai: true,
+    stopsBackground: true,
     loginArgs: ['login'],
     fallbackPaths: ['~/.grok/bin/grok', '~/.local/bin/grok'],
     formerly: {
@@ -285,6 +306,8 @@ export function loadAcpAgents(
       ...(p.promptsAnytime === true ? { promptsAnytime: true } : {}),
       ...(p.stopsBackground === true ? { stopsBackground: true } : {}),
       ...(p.formerIds === undefined ? {} : { formerIds: [...p.formerIds] }),
+      ...(p.xai === true ? { xai: true } : {}),
+      ...(launch.leaderArgs === undefined ? {} : { leaderArgs: [...launch.leaderArgs] }),
     });
   }
   const renames = new Map(ACP_PRESETS.flatMap((p) => (p.formerIds ?? []).map((old) => [old, p.id] as const)));
@@ -317,6 +340,11 @@ export function loadAcpAgents(
       ...(base?.promptsAnytime === true ? { promptsAnytime: true } : {}),
       ...(base?.stopsBackground === true ? { stopsBackground: true } : {}),
       ...(base?.formerIds === undefined ? {} : { formerIds: base.formerIds }),
+      ...(base?.xai === true ? { xai: true } : {}),
+      // Its own launch line has no shared host to join.
+      ...(base?.leaderArgs !== undefined && u.command === undefined && u.args === undefined
+        ? { leaderArgs: base.leaderArgs }
+        : {}),
     });
   }
   for (const c of byId.values()) {

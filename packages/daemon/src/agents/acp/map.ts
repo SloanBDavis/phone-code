@@ -19,6 +19,7 @@ import {
   type Rec,
 } from '../shared/common.ts';
 import { unifiedDiff } from '../shared/diff.ts';
+import { isTaskCall, taskView, todoCall, todoTitle, xaiToolName, xaiToolView, type Todo } from './grok.ts';
 
 /** Accumulated state of one ACP tool call (`tool_call` + every `tool_call_update`). */
 export interface AcpToolState {
@@ -33,22 +34,41 @@ export interface AcpToolState {
   rawOutput?: unknown;
   /** Live output of client terminals embedded in `content`, by terminal id. */
   terminalOutput?: Map<string, { output: string; exitCode?: number | null }>;
+  /** Unified Grok Build's call (acp/grok.ts): its name and tools are read its way. */
+  xai?: boolean;
+  /** The call's `_meta`, merged (unified Grok Build only). */
+  meta?: Rec;
+  /** The whole todo list after this call, when it updated only some (unified Grok Build). */
+  todos?: Todo[];
 }
 
-/** Merge a `tool_call` or `tool_call_update` into the stored state (null/absent fields keep the old value). */
-export function mergeToolCall(prev: AcpToolState | undefined, u: Rec): AcpToolState {
+/**
+ * Merge a `tool_call` or `tool_call_update` into the stored state (null/absent fields keep the old value).
+ * `xai`: unified Grok Build's, whose name is not in `name` (acp/grok.ts).
+ */
+export function mergeToolCall(prev: AcpToolState | undefined, u: Rec, xai = false): AcpToolState {
   const id = str(u.toolCallId) ?? prev?.toolCallId ?? '';
   const next: AcpToolState = prev
     ? { ...prev }
-    : { toolCallId: id, title: '', kind: 'other', status: 'pending', content: [], locations: [] };
+    : {
+        toolCallId: id,
+        title: '',
+        kind: 'other',
+        status: 'pending',
+        content: [],
+        locations: [],
+        ...(xai ? { xai: true } : {}),
+      };
   const title = str(u.title);
   if (title !== undefined) next.title = title;
   const kind = str(u.kind);
   if (kind !== undefined) next.kind = kind;
   const status = str(u.status);
   if (status !== undefined) next.status = status;
-  const name = str(u.name);
+  const name = xai ? xaiToolName(u) : str(u.name);
   if (name !== undefined) next.name = name;
+  const meta = u['_meta'];
+  if (xai && isRec(meta)) next.meta = { ...next.meta, ...meta };
   if (Array.isArray(u.content)) next.content = u.content.filter(isRec);
   if (Array.isArray(u.locations)) next.locations = u.locations.filter(isRec);
   if (u.rawInput !== undefined && u.rawInput !== null) next.rawInput = u.rawInput;
@@ -285,6 +305,10 @@ export function subagentView(t: AcpToolState): { title: string; prompt?: string 
 export function toolView(t: AcpToolState, cwd: string): { name: string; title: string; detail?: ToolDetail } {
   const input = rec(t.rawInput);
   const title = t.title || t.name || 'Tool';
+  if (t.xai) {
+    const own = xaiView(t, cwd);
+    if (own) return own;
+  }
   const sub = subagentView(t);
   if (sub) return { name: 'Task', title: sub.title };
   const manage = manageSubagents(t);
@@ -369,6 +393,27 @@ export function toolView(t: AcpToolState, cwd: string): { name: string; title: s
   }
 }
 
+/** Unified Grok Build's sub-agents, todos and own tools (acp/grok.ts); undefined: the generic view. */
+function xaiView(
+  t: AcpToolState,
+  cwd: string,
+): { name: string; title: string; detail?: ToolDetail } | undefined {
+  if (isTaskCall(t.name, t.rawInput)) return { name: 'Task', title: taskView(t.rawInput).title };
+  const todos = t.todos ?? todoCall(t.name, t.rawInput)?.todos;
+  if (todos !== undefined)
+    return {
+      name: 'Todo',
+      title: todoTitle(todos),
+      detail: { type: 'todos', todos: todos.map(({ text, status }) => ({ text, status })) },
+    };
+  return xaiToolView(t.name, t.rawInput, cwd);
+}
+
+/** A sub-agent call's brief. */
+function taskPrompt(t: AcpToolState): string {
+  return (t.xai ? taskView(t.rawInput).prompt : subagentView(t)?.prompt) ?? '';
+}
+
 /**
  * agy's manage_subagents: `Action` list, kill (with `ConversationIds`) or kill_all.
  * `stops`: the sub-agents it ends ('all', or their conversation ids).
@@ -410,7 +455,7 @@ export function toolItem(
     status,
     // A document's input is its text again: the detail has it. A sub-agent's is its brief.
     ...(view.name === 'Task'
-      ? { input: { prompt: subagentView(t)?.prompt ?? '' } }
+      ? { input: { prompt: taskPrompt(t) } }
       : t.rawInput !== undefined && view.detail?.type !== 'document'
         ? { input: t.rawInput }
         : {}),
@@ -486,7 +531,8 @@ export function selectValues(options: unknown): AcpChoice[] {
 /**
  * Map an agent's own modes onto wandr's PermissionMode, only where the
  * meaning is clear from the id/name/description:
- *   bypassPermissions  yolo, bypass…, full access, auto-approves all, dangerous
+ *   bypassPermissions  yolo, bypass…, full access, auto-approves all, always approve
+ *                      (Grok Build's always-approve), dangerous
  *   acceptEdits        accept edits, auto edit, auto-approves edit(s)
  *   plan               plan, read-only, architect
  *   default            id "default"/"normal"/"manual"/"ask before…", else the
@@ -500,7 +546,11 @@ export function mapModes(modes: AcpChoice[], initialId: string | undefined): Map
   const classify = (m: AcpChoice): PermissionMode | undefined => {
     const id = m.id.toLowerCase();
     const text = `${id} ${m.name.toLowerCase()} ${(m.description ?? '').toLowerCase()}`;
-    if (/yolo|bypass|full[ -_]?access|danger|approves all|approve all|never ask|skip permissions/.test(text))
+    if (
+      /yolo|bypass|full[ -_]?access|danger|approves all|approve all|always[ -_]?approve|never ask|skip permissions/.test(
+        text,
+      )
+    )
       return 'bypassPermissions';
     // Antigravity's "auto": edits and safe commands go ahead, irreversible ones ask.
     if (id === 'auto' || /safe commands|irreversible/.test(text)) return 'auto';
