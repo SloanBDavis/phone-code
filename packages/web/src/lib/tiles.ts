@@ -1,13 +1,23 @@
 import { signal } from '@preact/signals';
-import { isRecord } from './guards';
-import { load, save } from './storage';
+import { isRecord, isString } from './guards';
 
 /**
- * Where the main area's panes sit when there are several (tiles), as
- * fractions of the area. Two are side by side; three are side by side in a
- * wide window, else one tall and two stacked; four are a 2 by 2 grid. The
- * lines between them can be dragged: where they were left is kept.
+ * Where the main area's panes sit when there are several (tiles): a split
+ * tree, as the user made it. A leaf is a pane; a split cuts its part of the
+ * area in two, side by side (`x`: `a` on the left) or stacked (`y`: `a` on
+ * top), at `at` (0..1 of its part). The line of every split can be dragged:
+ * where it was left is kept with the tree.
  */
+export type Tree<T> = { leaf: T } | Split<T>;
+
+export interface Split<T> {
+  split: 'x' | 'y';
+  at: number;
+  a: Tree<T>;
+  b: Tree<T>;
+}
+
+/** A part of the area, as fractions of it. */
 export interface Tile {
   x: number;
   y: number;
@@ -15,112 +25,216 @@ export interface Tile {
   h: number;
 }
 
-/** A line between tiles that can be dragged. */
+/** A line between tiles that can be dragged: one per split. */
 export interface Divider {
-  /** Which split it moves. */
-  key: keyof Splits;
+  /** Which split it moves: the way down the tree to it (`a`/`b` per step, '' the top one). */
+  path: string;
   /** `v`: a vertical line (moves left and right). `h`: a horizontal one. */
   dir: 'v' | 'h';
-  /** Where it is, 0..1 across (v) or down (h). */
+  /** The part of the area its split cuts. */
+  box: Tile;
+  /** Where it is, 0..1 across (v) or down (h) its split's part. */
   at: number;
-  /** The stretch it covers along its length, 0..1. */
-  from: number;
-  to: number;
 }
 
-export interface Splits {
-  /** The column line of two columns. */
-  col: number;
-  /** The row line of two rows. */
-  row: number;
-  /** The two column lines of three in a row. */
-  a: number;
-  b: number;
-}
+/** An edge of a pane, where a chat dropped there splits it; `center` takes its place. */
+export type Side = 'left' | 'right' | 'top' | 'bottom';
+export type Zone = Side | 'center';
 
-const DEFAULTS: Splits = { col: 0.5, row: 0.5, a: 1 / 3, b: 2 / 3 };
-const KEY = 'pc.tileSplits';
 /** No tile is dragged narrower or shorter than this. */
 const MIN_W = 300;
 const MIN_H = 220;
-/** Below this width three tiles are one tall and two stacked. */
-export const THREE_IN_A_ROW = 1260;
+/** How near an edge (a fraction of the pane) a dragged chat splits the pane instead of replacing it. */
+const EDGE = 0.3;
 
-const frac = (v: unknown, d: number): number => (typeof v === 'number' && v > 0.05 && v < 0.95 ? v : d);
+/** The main area's size in points, as it was last laid out. */
+export const area = signal({ w: 0, h: 0 });
 
-function restore(): Splits {
-  const v = load<Record<string, unknown> | null>(KEY, null, (x): x is Record<string, unknown> => isRecord(x));
-  if (v === null) return DEFAULTS;
-  const s = {
-    col: frac(v['col'], DEFAULTS.col),
-    row: frac(v['row'], DEFAULTS.row),
-    a: frac(v['a'], DEFAULTS.a),
-    b: frac(v['b'], DEFAULTS.b),
+export const isSplit = <T>(t: Tree<T>): t is Split<T> => 'split' in t;
+
+export function leaves<T>(t: Tree<T>): T[] {
+  return isSplit(t) ? [...leaves(t.a), ...leaves(t.b)] : [t.leaf];
+}
+
+export function mapLeaves<T, U>(t: Tree<T>, f: (v: T) => U): Tree<U> {
+  return isSplit(t) ? { ...t, a: mapLeaves(t.a, f), b: mapLeaves(t.b, f) } : { leaf: f(t.leaf) };
+}
+
+/** The tree with the leaf `match` picks split at `side`, `add` taking that half. */
+export function splitLeaf<T>(t: Tree<T>, match: (v: T) => boolean, side: Side, add: T): Tree<T> {
+  if (isSplit(t)) return { ...t, a: splitLeaf(t.a, match, side, add), b: splitLeaf(t.b, match, side, add) };
+  if (!match(t.leaf)) return t;
+  const first = side === 'left' || side === 'top';
+  return {
+    split: side === 'left' || side === 'right' ? 'x' : 'y',
+    at: 0.5,
+    a: first ? { leaf: add } : t,
+    b: first ? t : { leaf: add },
   };
-  return s.a < s.b ? s : { ...s, a: DEFAULTS.a, b: DEFAULTS.b };
 }
 
-export const splits = signal<Splits>(restore());
+/**
+ * The tree without the leaf `match` picks: its split goes, the other side takes its room.
+ * `heir` is the leaf nearest to where it was.
+ */
+export function removeLeaf<T>(t: Tree<T>, match: (v: T) => boolean): { tree: Tree<T> | null; heir?: T } {
+  if (!isSplit(t)) return { tree: match(t.leaf) ? null : t };
+  const a = removeLeaf(t.a, match);
+  if (a.tree === null) return { tree: t.b, heir: leaves(t.b)[0] };
+  const b = removeLeaf(t.b, match);
+  if (b.tree === null) return { tree: a.tree, heir: leaves(a.tree).at(-1) };
+  return { tree: { ...t, a: a.tree, b: b.tree }, heir: a.heir ?? b.heir };
+}
 
-export function tiles(count: number, width: number, s: Splits = splits.value): Tile[] {
-  if (count <= 1) return [{ x: 0, y: 0, w: 1, h: 1 }];
-  if (count === 2)
-    return [
-      { x: 0, y: 0, w: s.col, h: 1 },
-      { x: s.col, y: 0, w: 1 - s.col, h: 1 },
-    ];
-  if (count === 3 && width >= THREE_IN_A_ROW)
-    return [
-      { x: 0, y: 0, w: s.a, h: 1 },
-      { x: s.a, y: 0, w: s.b - s.a, h: 1 },
-      { x: s.b, y: 0, w: 1 - s.b, h: 1 },
-    ];
-  if (count === 3)
-    return [
-      { x: 0, y: 0, w: s.col, h: 1 },
-      { x: s.col, y: 0, w: 1 - s.col, h: s.row },
-      { x: s.col, y: s.row, w: 1 - s.col, h: 1 - s.row },
-    ];
-  return [
-    { x: 0, y: 0, w: s.col, h: s.row },
-    { x: s.col, y: 0, w: 1 - s.col, h: s.row },
-    { x: 0, y: s.row, w: s.col, h: 1 - s.row },
-    { x: s.col, y: s.row, w: 1 - s.col, h: 1 - s.row },
+function nodeAt<T>(t: Tree<T>, path: string): Tree<T> | undefined {
+  let n: Tree<T> | undefined = t;
+  for (const step of path) n = n && isSplit(n) ? (step === 'a' ? n.a : n.b) : undefined;
+  return n;
+}
+
+function withAt<T>(t: Tree<T>, path: string, at: number): Tree<T> {
+  if (!isSplit(t)) return t;
+  if (path === '') return { ...t, at };
+  const rest = path.slice(1);
+  return path[0] === 'a' ? { ...t, a: withAt(t.a, rest, at) } : { ...t, b: withAt(t.b, rest, at) };
+}
+
+/** Every leaf's tile (in the order of `leaves`) and every split's line. */
+export function layoutOf<T>(t: Tree<T>): { tiles: Tile[]; dividers: Divider[] } {
+  const tiles: Tile[] = [];
+  const dividers: Divider[] = [];
+  const walk = (n: Tree<T>, box: Tile, path: string): void => {
+    if (!isSplit(n)) {
+      tiles.push(box);
+      return;
+    }
+    dividers.push({ path, dir: n.split === 'x' ? 'v' : 'h', box, at: n.at });
+    if (n.split === 'x') {
+      walk(n.a, { ...box, w: box.w * n.at }, `${path}a`);
+      walk(n.b, { ...box, x: box.x + box.w * n.at, w: box.w * (1 - n.at) }, `${path}b`);
+    } else {
+      walk(n.a, { ...box, h: box.h * n.at }, `${path}a`);
+      walk(n.b, { ...box, y: box.y + box.h * n.at, h: box.h * (1 - n.at) }, `${path}b`);
+    }
+  };
+  walk(t, { x: 0, y: 0, w: 1, h: 1 }, '');
+  return { tiles, dividers };
+}
+
+/** The least room a part of the tree takes across (`x`) or down (`y`), in points. */
+function least<T>(t: Tree<T>, axis: 'x' | 'y'): number {
+  if (!isSplit(t)) return axis === 'x' ? MIN_W : MIN_H;
+  const a = least(t.a, axis);
+  const b = least(t.b, axis);
+  return t.split === axis ? a + b : Math.max(a, b);
+}
+
+/** How many tiles a part of the tree has in a line across (`x`) or down (`y`). */
+function count<T>(t: Tree<T>, axis: 'x' | 'y'): number {
+  if (!isSplit(t)) return 1;
+  const a = count(t.a, axis);
+  const b = count(t.b, axis);
+  return t.split === axis ? a + b : Math.max(a, b);
+}
+
+/**
+ * The split at `path` moved to `at` (0..1 of its part, which is `size` points long that
+ * way), within what the tiles on either side need.
+ */
+export function moveSplit<T>(t: Tree<T>, path: string, at: number, size: number): Tree<T> {
+  const n = nodeAt(t, path);
+  if (!n || !isSplit(n)) return t;
+  const px = Math.max(1, size);
+  const lo = Math.min(0.45, least(n.a, n.split) / px);
+  const hi = Math.max(0.55, 1 - least(n.b, n.split) / px);
+  return withAt(t, path, Math.min(hi, Math.max(lo, at)));
+}
+
+/** The split at `path` evened out: every tile in its line as wide (or tall) as the others. */
+export function evenSplit<T>(t: Tree<T>, path: string): Tree<T> {
+  const n = nodeAt(t, path);
+  if (!n || !isSplit(n)) return t;
+  const a = count(n.a, n.split);
+  return withAt(t, path, a / (a + count(n.b, n.split)));
+}
+
+/** Where a chat dragged over a pane lands, by where in the pane it is (0..1 across and down). */
+export function zoneAt(x: number, y: number): Zone {
+  const near: [Side, number][] = [
+    ['left', x],
+    ['right', 1 - x],
+    ['top', y],
+    ['bottom', 1 - y],
   ];
+  const [side, d] = near.reduce((m, e) => (e[1] < m[1] ? e : m));
+  return d < EDGE ? side : 'center';
 }
 
-export function dividers(count: number, width: number, s: Splits = splits.value): Divider[] {
-  if (count <= 1) return [];
-  if (count === 2) return [{ key: 'col', dir: 'v', at: s.col, from: 0, to: 1 }];
-  if (count === 3 && width >= THREE_IN_A_ROW)
-    return [
-      { key: 'a', dir: 'v', at: s.a, from: 0, to: 1 },
-      { key: 'b', dir: 'v', at: s.b, from: 0, to: 1 },
-    ];
-  return [
-    { key: 'col', dir: 'v', at: s.col, from: 0, to: 1 },
-    { key: 'row', dir: 'h', at: s.row, from: count === 3 ? s.col : 0, to: 1 },
-  ];
+/** The half of a tile at `side`; all of it for `center`. */
+export function part(t: Tile, zone: Zone): Tile {
+  const halves: Record<Zone, Tile> = {
+    left: { ...t, w: t.w / 2 },
+    right: { ...t, x: t.x + t.w / 2, w: t.w / 2 },
+    top: { ...t, h: t.h / 2 },
+    bottom: { ...t, y: t.y + t.h / 2, h: t.h / 2 },
+    center: t,
+  };
+  return halves[zone];
 }
 
-/** Moves a line to `at` (0..1 of the area, `size` points long that way), within what the tiles need. */
-export function moveSplit(key: keyof Splits, at: number, size: number): void {
-  const s = splits.peek();
-  const min = Math.min(0.45, (key === 'row' ? MIN_H : MIN_W) / Math.max(1, size));
-  const lo = key === 'b' ? s.a + min : min;
-  const hi = key === 'a' ? s.b - min : 1 - min;
-  if (hi < lo) return;
-  splits.value = { ...s, [key]: Math.min(hi, Math.max(lo, at)) };
+/**
+ * Where a new pane goes beside a tile: on its right, unless the two would be too narrow
+ * and stacked ones would not be too short; then below it.
+ */
+export function besideSide(t: Tile, size: { w: number; h: number } = area.peek()): Side {
+  const w = t.w * size.w;
+  const h = t.h * size.h;
+  return w / 2 < MIN_W && h / 2 >= MIN_H ? 'bottom' : 'right';
 }
 
-export function saveSplits(): void {
-  save(KEY, splits.peek());
+/** Two, three or four tiles as they used to be laid out: the tree for them. */
+export function gridOf<T>(
+  items: T[],
+  s: { col: number; row: number; a: number; b: number },
+  threeInARow: boolean,
+): Tree<T> | null {
+  const [p, q, r, u] = items.map((leaf) => ({ leaf }));
+  if (!p) return null;
+  if (!q) return p;
+  if (!r) return { split: 'x', at: s.col, a: p, b: q };
+  if (!u && threeInARow)
+    return { split: 'x', at: s.a, a: p, b: { split: 'x', at: (s.b - s.a) / (1 - s.a), a: q, b: r } };
+  if (!u) return { split: 'x', at: s.col, a: p, b: { split: 'y', at: s.row, a: q, b: r } };
+  return {
+    split: 'y',
+    at: s.row,
+    a: { split: 'x', at: s.col, a: p, b: q },
+    b: { split: 'x', at: s.col, a: r, b: u },
+  };
 }
 
-/** Back to even tiles (a double-click on a line). */
-export function resetSplit(key: keyof Splits): void {
-  const s = splits.peek();
-  splits.value =
-    key === 'a' || key === 'b' ? { ...s, a: DEFAULTS.a, b: DEFAULTS.b } : { ...s, [key]: DEFAULTS[key] };
-  saveSplits();
+/** A tree as kept in storage: each leaf its route's address, a split as it is. */
+export type SavedTree = string | { split: 'x' | 'y'; at: number; a: SavedTree; b: SavedTree };
+
+export function toSaved<T>(t: Tree<T>, f: (v: T) => string): SavedTree {
+  return isSplit(t) ? { split: t.split, at: t.at, a: toSaved(t.a, f), b: toSaved(t.b, f) } : f(t.leaf);
+}
+
+const frac = (v: unknown): number => (typeof v === 'number' && v > 0.05 && v < 0.95 ? v : 0.5);
+
+/** A tree from storage, or null when it is not one (or has more than `max` leaves). */
+export function fromSaved<T>(v: unknown, f: (s: string) => T | null, max: number): Tree<T> | null {
+  const read = (n: unknown, depth: number): Tree<T> | null => {
+    if (isString(n)) {
+      const leaf = f(n);
+      return leaf === null ? null : { leaf };
+    }
+    if (!isRecord(n) || depth >= max || (n['split'] !== 'x' && n['split'] !== 'y')) return null;
+    const a = read(n['a'], depth + 1);
+    const b = read(n['b'], depth + 1);
+    if (!a || !b) return a ?? b;
+    return { split: n['split'], at: frac(n['at']), a, b };
+  };
+  const t = read(v, 0);
+  return t && leaves(t).length <= max ? t : null;
 }

@@ -1,18 +1,21 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { mode, unpair } from './lib/boot';
-import { MAX_PANES, closePane, focusPane, focused, openBeside, openIn, panes, type Pane } from './lib/nav';
-import { conn, sessionById, sessionsLoaded } from './lib/state';
 import {
-  dividers,
-  moveSplit,
-  resetSplit,
-  saveSplits,
-  splits,
-  tiles,
-  type Divider,
-  type Tile,
-} from './lib/tiles';
+  MAX_PANES,
+  closePane,
+  dropOn,
+  evenTiles,
+  focusPane,
+  focused,
+  keepLayout,
+  layout,
+  panes,
+  resizeSplit,
+  type Pane,
+} from './lib/nav';
+import { conn, sessionById, sessionsLoaded } from './lib/state';
+import { area, layoutOf, part, zoneAt, type Divider, type Tile, type Zone } from './lib/tiles';
 import { ChatScreen } from './screens/chat/chat';
 import { PairScreen } from './screens/pair';
 import { LoadingScreen } from './screens/placeholder';
@@ -44,42 +47,59 @@ function PaneBody({ p, top }: { p: Pane; top: boolean }): JSX.Element {
 const carriesChat = (e: DragEvent): boolean =>
   wide.peek() && e.dataTransfer?.types.includes(SESSION_DRAG) === true;
 
-/** Where a dragged chat would land: which tile, of the tiles there will be once it is dropped. */
+/** Where a dragged chat would land: on which pane, where in it, and the part of the area it would take. */
 interface Landing {
+  k: number;
   index: number;
+  zone: Zone;
   tile: Tile;
-  /** Every tile is taken: it takes this one's place. */
-  replaces: boolean;
 }
 
+const FULL: Tile = { x: 0, y: 0, w: 1, h: 1 };
+
+/**
+ * The pane under the pointer and where in it: near an edge, the pane splits and the chat
+ * takes that half; in the middle (or with every pane taken), it takes the pane's place.
+ */
 function landing(e: DragEvent): Landing | null {
   if (!carriesChat(e) || !(e.currentTarget instanceof HTMLElement)) return null;
   const box = e.currentTarget.getBoundingClientRect();
-  const n = panes.peek().length;
-  const replaces = n >= MAX_PANES;
-  const after = tiles(replaces ? n : n + 1, box.width);
-  const px = (e.clientX - box.left) / box.width;
-  const py = (e.clientY - box.top) / box.height;
-  const index = after.findIndex((t) => px >= t.x && px < t.x + t.w && py >= t.y && py < t.y + t.h);
-  const tile = after[index];
-  return tile ? { index, tile, replaces } : null;
+  const x = (e.clientX - box.left) / box.width;
+  const y = (e.clientY - box.top) / box.height;
+  const list = panes.peek();
+  const { tiles } = layoutOf(layout.peek());
+  const index = tiles.findIndex((t) => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h);
+  const t = tiles[index];
+  const p = list[index];
+  if (!t || !p) return null;
+  const zone = list.length >= MAX_PANES ? 'center' : zoneAt((x - t.x) / t.w, (y - t.y) / t.h);
+  return { k: p.k, index, zone, tile: part(t, zone) };
 }
 
 /** A line between tiles: drag it to give one side more room (kept), double-click to even them. */
-function TileDivider({ d, area }: { d: Divider; area: { current: HTMLDivElement | null } }): JSX.Element {
+function TileDivider({
+  d,
+  areaRef,
+}: {
+  d: Divider;
+  areaRef: { current: HTMLDivElement | null };
+}): JSX.Element {
   const vertical = d.dir === 'v';
+  /** The split's part of the area, in points, the way the line moves. */
+  const size = (box: DOMRect): number => (vertical ? d.box.w * box.width : d.box.h * box.height);
   const move = (e: PointerEvent): void => {
-    const box = area.current?.getBoundingClientRect();
+    const box = areaRef.current?.getBoundingClientRect();
     if (!box) return;
-    if (vertical) moveSplit(d.key, (e.clientX - box.left) / box.width, box.width);
-    else moveSplit(d.key, (e.clientY - box.top) / box.height, box.height);
+    const at = vertical
+      ? ((e.clientX - box.left) / box.width - d.box.x) / d.box.w
+      : ((e.clientY - box.top) / box.height - d.box.y) / d.box.h;
+    resizeSplit(d.path, at, size(box));
   };
   const nudge = (by: number): void => {
-    const box = area.current?.getBoundingClientRect();
+    const box = areaRef.current?.getBoundingClientRect();
     if (!box) return;
-    const size = vertical ? box.width : box.height;
-    moveSplit(d.key, d.at + by / size, size);
-    saveSplits();
+    resizeSplit(d.path, d.at + by / Math.max(1, size(box)), size(box));
+    keepLayout();
   };
   return (
     <button
@@ -87,27 +107,35 @@ function TileDivider({ d, area }: { d: Divider; area: { current: HTMLDivElement 
       class={`tile-divider ${d.dir}`}
       aria-label={vertical ? 'Resize the chats on either side' : 'Resize the chats above and below'}
       data-testid="tile-divider"
-      data-split={d.key}
+      data-split={d.path || 'root'}
       style={
         vertical
-          ? { left: `${d.at * 100}%`, top: `${d.from * 100}%`, height: `${(d.to - d.from) * 100}%` }
-          : { top: `${d.at * 100}%`, left: `${d.from * 100}%`, width: `${(d.to - d.from) * 100}%` }
+          ? {
+              left: `${(d.box.x + d.at * d.box.w) * 100}%`,
+              top: `${d.box.y * 100}%`,
+              height: `${d.box.h * 100}%`,
+            }
+          : {
+              top: `${(d.box.y + d.at * d.box.h) * 100}%`,
+              left: `${d.box.x * 100}%`,
+              width: `${d.box.w * 100}%`,
+            }
       }
       onPointerDown={(e) => {
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
         e.currentTarget.classList.add('dragging');
-        area.current?.classList.add('resizing');
+        areaRef.current?.classList.add('resizing');
       }}
       onPointerMove={(e) => {
         if (e.currentTarget.hasPointerCapture(e.pointerId)) move(e);
       }}
       onPointerUp={(e) => {
         e.currentTarget.classList.remove('dragging');
-        area.current?.classList.remove('resizing');
-        saveSplits();
+        areaRef.current?.classList.remove('resizing');
+        keepLayout();
       }}
-      onDblClick={() => resetSplit(d.key)}
+      onDblClick={() => evenTiles(d.path)}
       onKeyDown={(e) => {
         const back = vertical ? 'ArrowLeft' : 'ArrowUp';
         const on = vertical ? 'ArrowRight' : 'ArrowDown';
@@ -120,10 +148,10 @@ function TileDivider({ d, area }: { d: Divider; area: { current: HTMLDivElement 
 }
 
 /**
- * The main area: the focused pane, or on a wide screen every pane as a tile
- * (two or three in a row, four in a 2 by 2 grid), with lines between them
- * that resize them. A chat dragged from the sidebar lands in the tile the
- * highlight shows: the others make room.
+ * The main area: the focused pane, or on a wide screen every pane as a tile,
+ * laid out as the user split them, with a line per split that resizes it. A
+ * chat dragged from the sidebar over a tile splits it at the edge it is near
+ * or takes its place in the middle, as the highlight shows.
  */
 function Main(): JSX.Element {
   const all = panes.value;
@@ -132,17 +160,18 @@ function Main(): JSX.Element {
   const tiled = shown.length > 1;
   const [drop, setDrop] = useState<Landing | null>(null);
   const areaRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
     const el = areaRef.current;
     if (!el) return undefined;
-    setWidth(el.clientWidth);
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    const measure = (): void => {
+      area.value = { w: el.clientWidth, h: el.clientHeight };
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const s = splits.value;
-  const at = tiles(shown.length, width, s);
+  const geo = tiled ? layoutOf(layout.value) : { tiles: [FULL], dividers: [] };
 
   return (
     <div
@@ -154,7 +183,7 @@ function Main(): JSX.Element {
         const to = landing(e);
         if (!to) return;
         e.preventDefault();
-        if (drop?.index !== to.index || drop.tile.w !== to.tile.w || drop.tile.h !== to.tile.h) setDrop(to);
+        if (drop?.k !== to.k || drop.zone !== to.zone || drop.index !== to.index) setDrop(to);
       }}
       onDragLeave={(e) => {
         if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDrop(null);
@@ -165,18 +194,16 @@ function Main(): JSX.Element {
         setDrop(null);
         if (!to || !id) return;
         e.preventDefault();
-        const r = { name: 'session' as const, id };
-        if (to.replaces) openIn(to.index, r);
-        else openBeside(r, to.index - 1);
+        dropOn(to.k, to.zone, { name: 'session', id });
       }}
     >
       {shown.map((p, i) => {
         const isFocused = all[f]?.k === p.k;
-        const t = at[i] ?? { x: 0, y: 0, w: 1, h: 1 };
+        const t = geo.tiles[i] ?? FULL;
         return (
           <section
             key={p.k}
-            class={`pane ${isFocused ? 'focused' : ''} ${t.x > 0 ? 'edge-left' : ''} ${t.y > 0 ? 'edge-top' : ''}`}
+            class={`pane ${isFocused ? 'focused' : ''} ${t.x > 0.001 ? 'edge-left' : ''} ${t.y > 0.001 ? 'edge-top' : ''}`}
             aria-label={tiled ? `Pane ${all.indexOf(p) + 1} of ${all.length}` : undefined}
             data-testid="pane"
             data-focused={isFocused}
@@ -195,12 +222,16 @@ function Main(): JSX.Element {
           </section>
         );
       })}
-      {tiled && dividers(shown.length, width, s).map((d) => <TileDivider key={d.key} d={d} area={areaRef} />)}
+      {geo.dividers.map((d) => (
+        <TileDivider key={d.path} d={d} areaRef={areaRef} />
+      ))}
       {drop && (
         <div
           class="pane-drop"
           aria-hidden="true"
           data-testid="pane-drop"
+          data-zone={drop.zone}
+          data-pane={drop.index}
           style={{
             left: `${drop.tile.x * 100}%`,
             top: `${drop.tile.y * 100}%`,
