@@ -44,6 +44,9 @@ export class Phone {
     page.on('pageerror', (err) => this.errors.push(`pageerror: ${err.message}`));
     // WebKit reports the viewport meta's Chrome-only `interactive-widget` key as an error; Safari ignores it too.
     if (context.browser()?.browserType().name() === 'webkit') this.allowConsole(/interactive-widget/);
+    // `serviceWorkers: 'block'` has Playwright read navigator.serviceWorker in every frame,
+    // which throws in a page's sandboxed frame (no same origin): Playwright's, not the app's.
+    this.allowConsole(/Service worker is disabled because the context is sandboxed/);
   }
 
   /** Tolerate console errors matching `re` for the rest of the test. */
