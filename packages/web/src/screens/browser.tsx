@@ -235,6 +235,7 @@ function NativePage({
   n,
   hidden,
   onEvent,
+  claim,
   children,
 }: {
   id: string;
@@ -243,6 +244,8 @@ function NativePage({
   /** Not shown whatever covers it (a page that failed: the note is here instead). */
   hidden: boolean;
   onEvent: (e: NativeEvent) => void;
+  /** Whether the page asked for takes the keyboard (asked for from the address or the start page). */
+  claim: () => boolean;
   children?: JSX.Element | false;
 }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
@@ -251,10 +254,12 @@ function NativePage({
   const [snap, setSnap] = useState<string | null>(null);
   const visibleRef = useRef(visible);
   const eventRef = useRef(onEvent);
+  const claimRef = useRef(claim);
   const srcRef = useRef(src);
   const rectRef = useRef<ReturnType<typeof rectOf> | null>(null);
   useLayoutEffect(() => {
     eventRef.current = onEvent;
+    claimRef.current = claim;
     srcRef.current = src;
   });
 
@@ -266,6 +271,7 @@ function NativePage({
     let last = rectOf(el);
     rectRef.current = last;
     void native('attach', { id, url: srcRef.current, rect: last, visible: visibleRef.current });
+    if (claimRef.current()) void native('focus', { id });
     const sync = (): void => {
       const r = rectOf(el);
       if (r.x === last.x && r.y === last.y && r.width === last.width && r.height === last.height) return;
@@ -309,6 +315,7 @@ function NativePage({
       return;
     }
     void native('navigate', { id, url: srcRef.current });
+    if (claimRef.current()) void native('focus', { id });
   }, [id, n]);
 
   // Covered: a picture of the page takes its place, then the view hides. Uncovered: back.
@@ -599,6 +606,13 @@ export default function BrowserScreen({
   const previewAtRef = useRef<{ origin: string; port: number } | null>(null);
   // The address and title last kept by the daemon from a browser view.
   const keptRef = useRef<{ url: string; title: string } | null>(null);
+  // The next page a browser view is asked for takes the keyboard, once it is asked for.
+  const claimRef = useRef(false);
+  const claim = (): boolean => {
+    const c = claimRef.current;
+    claimRef.current = false;
+    return c;
+  };
   useLayoutEffect(() => {
     hereRef.current = here;
     machineRef.current = machine;
@@ -853,10 +867,14 @@ export default function BrowserScreen({
     }
     setEditing(false);
     inputRef.current?.blur();
-    if (url === hereRef.current) reload();
-    else go(url);
     // The page has the keyboard once it is asked for, as in Safari.
-    if (isNative) void native('focus', { id: sessionId });
+    if (url === hereRef.current) {
+      reload();
+      if (isNative) void native('focus', { id: sessionId });
+    } else {
+      claimRef.current = nativeViews;
+      go(url);
+    }
   };
 
   const onKey = (e: TargetedKeyboardEvent<HTMLInputElement>): void => {
@@ -1049,12 +1067,22 @@ export default function BrowserScreen({
       <div class="browser-body">
         {view.state === 'blank' ? (
           <Start
-            go={(url) => go(url)}
+            go={(url) => {
+              claimRef.current = nativeViews;
+              go(url);
+            }}
             sessionId={sessionId}
             {...(machine === undefined ? {} : { machine })}
           />
         ) : view.state === 'native' ? (
-          <NativePage id={sessionId} src={view.src} n={view.n} hidden={failed !== null} onEvent={onNative}>
+          <NativePage
+            id={sessionId}
+            src={view.src}
+            n={view.n}
+            hidden={failed !== null}
+            onEvent={onNative}
+            claim={claim}
+          >
             {failed !== null && (
               <Notice testid="browser-failed" title={`Couldn’t open ${site}`} text={failed}>
                 {retry}

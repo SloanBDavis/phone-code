@@ -35,7 +35,8 @@ function PaneBody({ p, top }: { p: Pane; top: boolean }): JSX.Element {
   }, [gone, p.k]);
   if (r.name === 'session' && !s) return <LoadingScreen />;
   if (s?.kind === 'terminal') return <TerminalScreen sessionId={s.id} top={top} />;
-  if (s?.kind === 'browser') return <BrowserScreen sessionId={s.id} top={top} />;
+  // Its own panel per browser: what one shows (its view, its trail) is not the next one's.
+  if (s?.kind === 'browser') return <BrowserScreen key={s.id} sessionId={s.id} top={top} />;
   return <ChatScreen session={s} />;
 }
 
