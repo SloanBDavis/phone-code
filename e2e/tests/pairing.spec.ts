@@ -21,7 +21,7 @@ test('pairs from the QR link', async ({ newPhone, daemon }) => {
   await expect(phone.testId('screen-chat')).toHaveAttribute('data-draft', 'true');
   await expect(phone.testId('new-chat-empty')).toHaveAttribute('data-state', 'ready');
   await expect(phone.testId('composer-harness')).toHaveAttribute('data-harness', 'claude');
-  await expect(phone.testId('starter')).not.toHaveCount(0);
+  await expect(phone.testId('quick-pick')).not.toHaveCount(0);
   await shot(phone, 'first-chat');
   // Paired for good: a reload goes straight back in.
   await phone.page.reload();
