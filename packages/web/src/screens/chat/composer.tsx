@@ -127,9 +127,9 @@ function workWords(work: ToolItem[]): string {
 
 /** What the Stop of an agent that cannot stop its turn alone takes down, and what to do instead. */
 function stopMessage(name: string, work: ToolItem[], queued: boolean, afterStep: boolean): string {
-  const what = `${name} cannot stop only its own work: ${workWords(work)} running in the background will stop too.`;
+  const what = `${name} stops everything at once: ${workWords(work)} running in the background will stop too.`;
   if (!afterStep) return what;
-  return `${what} ${queued ? 'Your queued message goes out after its current step' : 'A message you send instead goes out after its current step'} and stops nothing.`;
+  return `${what} ${queued ? 'Your queued message' : 'A message'} goes out after this step without stopping anything.`;
 }
 
 /** 35900 -> "36k", 1000000 -> "1.0M". */
