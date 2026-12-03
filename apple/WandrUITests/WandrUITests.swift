@@ -470,12 +470,20 @@ final class WandrUITests: XCTestCase {
       try XCTSkipIf(stateHome == nil, "needs PC_UITEST_HOME")
       launch()
       XCTAssertTrue(inPage("Message").waitForExistence(timeout: 30), "the page did not get to a chat")
-      // The app opens the chat an earlier test left open: a new chat (⌘N) has the picks.
-      app.typeKey("n", modifierFlags: [.command])
-      // The new chat's Browser pick (its label is "Browser" and what it opens).
-      let pick = app.webViews.descendants(matching: .any)
-        .matching(NSPredicate(format: "label BEGINSWITH %@", "Browser")).firstMatch
-      XCTAssertTrue(pick.waitForExistence(timeout: 10), "no Browser pick in a new chat")
+      // The app opens the chat an earlier test left open: a new chat (the sidebar's compose
+      // button) has the picks.
+      let compose = inPage("New chat")
+      XCTAssertTrue(compose.waitForExistence(timeout: 10), "no New chat button")
+      compose.click()
+      // The new chat's Browser pick: WebKit gives a button its text as a title, not a label.
+      let pick = inPage("Browser")
+      if !pick.waitForExistence(timeout: 10) {
+        shot("08-shell-browser-no-pick")
+        for line in app.webViews.firstMatch.debugDescription.split(separator: "\n").prefix(200) {
+          print("PCDIAG \(line)")
+        }
+      }
+      XCTAssertTrue(pick.exists, "no Browser pick in a new chat")
       pick.click()
       let address = inPage("Address")
       XCTAssertTrue(address.waitForExistence(timeout: 10), "no address field")
