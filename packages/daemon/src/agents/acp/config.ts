@@ -86,7 +86,7 @@ export interface AcpAgentConfig {
    * sub-agents in sessions of their own that outlive the turn, `cursor/ask_question` and
    * `x.ai/ask_user_question`, `cursor/create_plan` and `x.ai/exit_plan_mode`, background
    * shells (`x.ai/task_*`), turns it starts by itself, `_meta.yoloMode` / `autoMode` on a
-   * session, and `session/fork`. Preset-specific: no other agent gets any of it.
+   * session, and `x.ai/session/fork`. Preset-specific: no other agent gets any of it.
    */
   xai?: boolean;
   /**

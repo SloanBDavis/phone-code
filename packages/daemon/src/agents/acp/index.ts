@@ -510,7 +510,7 @@ class AcpSession implements AgentSession {
     const meta = this.cfg.xai === true && !this.learnOnly ? modeMeta(this.wantMode) : undefined;
     const base = { cwd: this.opts.cwd, mcpServers: [], ...(meta ? { _meta: meta } : {}) };
     const sessionCaps = rec(this.agentCaps.sessionCapabilities);
-    const reopen = async (id: string): Promise<Rec | undefined> => {
+    const reopen = async (id: string, how: 'history' | 'drop' = replay): Promise<Rec | undefined> => {
       if (this.learnOnly) {
         if (!hasCap(sessionCaps.resume)) throw new Error('cannot reopen a session without replaying it');
         return {
@@ -519,7 +519,7 @@ class AcpSession implements AgentSession {
         };
       }
       if (this.agentCaps.loadSession === true) {
-        this.replay = replay;
+        this.replay = how;
         this.replayUser = undefined;
         this.replayAgentSinceUser = false;
         this.loadingId = id;
@@ -542,9 +542,22 @@ class AcpSession implements AgentSession {
       if (this.learnOnly) return (await reopen(resumeId ?? '')) ?? {};
       const forkFrom = this.opts.forkFrom;
       if (this.cfg.xai === true && forkFrom !== undefined && resumeId === undefined) {
-        // A side chat: a copy of the conversation as it is now (ACP's session/fork).
+        // A side chat: a copy of the conversation as it is now. Grok copies it on disk
+        // (x.ai/session/fork, not ACP's session/fork) and the copy is then opened like any
+        // other; what it replays as it opens is the parent's, which the side chat already shows.
         try {
-          return rec(await this.call('session/fork', { ...base, sessionId: forkFrom }, 60_000));
+          const forked = rec(
+            await this.call(
+              '_x.ai/session/fork',
+              { sourceSessionId: forkFrom, sourceCwd: this.opts.cwd, newCwd: this.opts.cwd },
+              60_000,
+            ),
+          );
+          const id = str(forked.newSessionId);
+          if (id === undefined) throw new Error('its answer named no new conversation');
+          const opened = await reopen(id, 'drop');
+          if (opened === undefined) throw new Error('it cannot open the copy');
+          return opened;
         } catch (e) {
           if (e instanceof AcpRpcError && e.code === AUTH_REQUIRED) throw e;
           this.notice(
@@ -2882,7 +2895,7 @@ export function createAcpAdapter(cfg: AcpAgentConfig): AgentAdapter {
     ...(cfg.stopsBackground === true ? { stopsBackground: true } : {}),
     ...(cfg.promptsAnytime === true ? { stepMessages: true } : {}),
     ...(cfg.formerIds === undefined ? {} : { formerIds: cfg.formerIds }),
-    // Unified Grok Build copies a conversation for a side chat with session/fork.
+    // Unified Grok Build copies a conversation for a side chat (x.ai/session/fork).
     ...(cfg.xai === true ? { canFork: true } : {}),
     ...(cfg.history === undefined ? {} : { history: cfg.history() }),
     ...(cfg.artifactRoots === undefined ? {} : { artifactRoots: () => cfg.artifactRoots ?? [] }),

@@ -1698,9 +1698,7 @@ async function onMessage(msg) {
           loadSession: !noResume,
           promptCapabilities: { image: true, audio: false, embeddedContext: true },
           mcpCapabilities: { http: false, sse: false },
-          sessionCapabilities: noResume
-            ? {}
-            : { list: {}, resume: {}, close: {}, ...(GROK ? { fork: {} } : {}) },
+          sessionCapabilities: noResume ? {} : { list: {}, resume: {}, close: {} },
         },
         authMethods: GROK
           ? [{ id: 'grok.com', name: 'Grok.com', description: 'Sign in with Grok.com' }]
@@ -1793,22 +1791,28 @@ async function onMessage(msg) {
     case 'session/close':
       sessions.delete(params.sessionId);
       return result(id, {});
-    case 'session/fork': {
-      // Unified Grok Build: a new conversation that starts as a copy of this one.
+    case '_x.ai/session/fork': {
+      // Unified Grok Build: a copy of a conversation, on disk under a new id, which the client
+      // then opens (session/load). It has no ACP session/fork.
       if (!GROK) return rpcError(id, -32601, `Method not found: ${method}`);
-      const from = sessions.get(params.sessionId) ?? loadStored(params.sessionId);
-      if (!from) return rpcError(id, -32002, `Session ${params.sessionId} not found`);
+      const from = sessions.get(params.sourceSessionId) ?? loadStored(params.sourceSessionId);
+      if (!from) return rpcError(id, -32603, `Internal error: session ${params.sourceSessionId} not found`);
       const s = {
         ...structuredClone(from),
         id: `fake_${randomUUID()}`,
-        cwd: params.cwd ?? from.cwd,
+        cwd: params.newCwd ?? from.cwd,
         title: '',
         updatedAt: new Date().toISOString(),
       };
-      metaMode(s, params['_meta']);
-      sessions.set(s.id, s);
       save(s);
-      return result(id, { sessionId: s.id, ...sessionState(s) });
+      return result(id, {
+        newSessionId: s.id,
+        chatMessagesCopied: s.messages?.length ?? 0,
+        updatesCopied: 0,
+        planStateCopied: false,
+        newCwd: s.cwd,
+        parentSessionId: from.id,
+      });
     }
     case 'session/set_mode': {
       const s = sessions.get(params.sessionId);

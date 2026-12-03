@@ -404,7 +404,9 @@ were not captured: the ones below are the shapes wandr reads, guessed from names
   session in `always-approve` (no asking at all), `_meta: {autoMode: true}` in `auto`.
   A prompt with "asking anyway" in it (`run tests asking anyway`) asks permission whatever
   the mode, as a Grok that ignored `_meta.yoloMode` would.
-- `session/fork` (listed in `sessionCapabilities`): a new conversation that starts as a copy.
+- `_x.ai/session/fork` (`sourceSessionId`, `sourceCwd`, `newCwd`): a copy of a conversation under
+  a new id (`newSessionId`), which the client then opens with `session/load`. No ACP
+  `session/fork`, as in Grok Build.
 - `session/cancel` also stops its sub-agents, background shells and reminders.
 
 | prompt contains        | what happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |

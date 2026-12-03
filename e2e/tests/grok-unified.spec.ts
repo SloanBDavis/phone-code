@@ -321,6 +321,7 @@ test.describe('on a computer', () => {
       },
     );
     await expect(side.getByTestId('chat-item-user')).toHaveText(['what came before']);
+    await expect(side.getByText('could not copy the conversation')).toHaveCount(0);
     await shot(phone, 'grok-side-chat');
   });
 });
