@@ -466,8 +466,11 @@ function Start({
       }
     };
     void ask();
+    // A server started meanwhile shows up.
+    const every = setInterval(() => void ask(), 3000);
     return () => {
       alive = false;
+      clearInterval(every);
     };
   }, [online, machine]);
   const recent = recentAddresses(sessionId);
@@ -991,21 +994,27 @@ export default function BrowserScreen({
               <Tool icon="refresh" label="Reload" testid="browser-reload" onClick={reload} />
             ))}
         </div>
-        <label class={`browser-address-box ${editing ? 'editing' : ''}`}>
+        <label
+          class={`browser-address-box ${editing ? 'editing' : ''} ${here === undefined ? '' : 'has-site'}`}
+        >
+          {/* The site, centred over the field while it is not edited (the field keeps the whole address). */}
           {!editing && here !== undefined && (
-            <span class="browser-address-lead" aria-hidden="true">
-              {favicon !== null ? (
-                <img
-                  src={favicon}
-                  alt=""
-                  width={14}
-                  height={14}
-                  referrerpolicy="no-referrer"
-                  onError={() => setFavicon(null)}
-                />
-              ) : (
-                <Icon name={targetOf(here).kind === 'local' ? 'code' : 'globe'} size={13} stroke={2.1} />
-              )}
+            <span class="browser-site" data-testid="browser-site" aria-hidden="true">
+              <span class="browser-address-lead">
+                {favicon !== null ? (
+                  <img
+                    src={favicon}
+                    alt=""
+                    width={14}
+                    height={14}
+                    referrerpolicy="no-referrer"
+                    onError={() => setFavicon(null)}
+                  />
+                ) : (
+                  <Icon name={targetOf(here).kind === 'local' ? 'code' : 'globe'} size={13} stroke={2.1} />
+                )}
+              </span>
+              <span class="browser-site-name">{site}</span>
             </span>
           )}
           <input
@@ -1019,17 +1028,13 @@ export default function BrowserScreen({
             spellcheck={false}
             aria-label="Address"
             placeholder="Port or address"
-            value={editing ? typed : site}
-            title={here}
+            value={editing ? typed : (here ?? '')}
             data-testid="browser-address"
             onFocus={(e) => {
               setEditing(true);
+              setTyped(hereRef.current ?? '');
+              // All of it selected, after the click that focused it (which puts the caret back).
               const el = e.currentTarget;
-              // The whole address while editing, selected (after the click that focused it,
-              // which would put the caret back).
-              const full = hereRef.current ?? '';
-              setTyped(full);
-              el.value = full;
               soon(() => el.select());
             }}
             onBlur={() => setEditing(false)}

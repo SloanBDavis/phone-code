@@ -493,9 +493,10 @@ final class WandrUITests: XCTestCase {
         }
       }
       XCTAssertTrue(loaded, "the browser view did not load the page")
-      // The panel's toolbar shows where the view is: the site, while the field is not edited.
+      // The panel's toolbar hears where the view is: the field holds the whole address
+      // (the site drawn over it is decoration, hidden from accessibility).
       let shown = app.webViews.descendants(matching: .textField)
-        .matching(NSPredicate(format: "value == %@", host)).firstMatch
+        .matching(NSPredicate(format: "value == %@", "http://\(host)/api/health")).firstMatch
       XCTAssertTrue(shown.waitForExistence(timeout: 10), "the panel did not hear where the browser view is")
     }
 

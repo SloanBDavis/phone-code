@@ -125,11 +125,8 @@
 }
 
 .browser-address {
-  flex: 0 1 auto;
-  /* Sized to its text when not edited (field-sizing), so the site and its icon centre together. */
-  field-sizing: content;
-  min-width: 2ch;
-  max-width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 100%;
   padding: 0;
   border: 0;
@@ -141,14 +138,30 @@
   text-overflow: ellipsis;
 }
 
-.browser-address:placeholder-shown,
-.browser-address-box.editing .browser-address {
-  flex: 1;
-  field-sizing: fixed;
+/* Not edited: the site shows over it, centred with its icon; the address under it is not drawn. */
+.browser-address-box.has-site:not(.editing) .browser-address {
+  color: transparent;
 }
 
-.browser-address-box:not(.editing) .browser-address {
-  text-align: center;
+.browser-site {
+  position: absolute;
+  inset: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  pointer-events: none;
+}
+
+.browser-site-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label);
+  font: 500 13px/1 var(--font);
+  letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .browser-address::placeholder {
@@ -397,6 +410,10 @@
     font-size: 16px;
   }
 
+  .browser-site-name {
+    font-size: 15px;
+  }
+
   .browser-pick {
     min-height: 44px;
     font-size: 15px;
@@ -414,4 +431,9 @@
   [data-testid='browser-forward']:disabled {
     display: none;
   }
+}
+
+/* A computer's window has no notch to clear: the bar sits right at the top of its pane. */
+.wide .browser-bar {
+  padding-top: 6px;
 }
