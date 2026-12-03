@@ -79,7 +79,8 @@ function run(cmd: string[], env: Record<string, string>): Promise<{ code: number
     let out = '';
     p.stdout.on('data', (c: Buffer) => (out += c.toString()));
     p.stderr.on('data', (c: Buffer) => (out += c.toString()));
-    p.once('exit', (code) => ok({ code, out }));
+    // 'close', not 'exit': a process can exit before what it wrote has been read from its pipes.
+    p.once('close', (code) => ok({ code, out }));
   });
 }
 

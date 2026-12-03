@@ -207,12 +207,16 @@ export function Transcript({
     const inner = contentRef.current;
     if (!el || !inner) return undefined;
     let last = inner.offsetHeight;
+    // How long the content was when it was last laid out: where the end was for a scroll
+    // that lands now (it was made against that layout, before what has come since).
+    let laidOut = el.scrollHeight;
     const ro = new ResizeObserver(() => {
       const h = inner.offsetHeight;
       const grew = h > last;
       last = h;
       if (stickRef.current && !touchingRef.current) el.scrollTop = el.scrollHeight;
       else if (grew) setShowJump(true);
+      laidOut = el.scrollHeight;
     });
     ro.observe(inner);
     ro.observe(el); // keyboard / composer height changes
@@ -249,14 +253,21 @@ export function Transcript({
     const onScroll = (): void => {
       const top = el.scrollTop;
       if (top < lastTop - 1 && el.scrollHeight >= lastBox.h && el.clientHeight === lastBox.c) leave();
+      // Moved down to the end: followed again. The end as it was laid out when the scroll was
+      // made: text that lands before the scroll reaches the page (a wheel or a scrollbar moves
+      // the view off the page's thread) is not something the reader stopped short of.
+      else if (top > lastTop && top + el.clientHeight >= Math.min(laidOut, el.scrollHeight) - STICK_PX)
+        stickRef.current = true;
+      laidOut = el.scrollHeight;
       lastTop = top;
       lastBox = { h: el.scrollHeight, c: el.clientHeight };
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+        // Only the reader leaves the end (above). Far from it here is not reason to: it may be
+        // the answer, a long piece of it laid out before the view could follow it.
         if (dist < STICK_PX) stickRef.current = true;
-        else if (dist > JUMP_PX) stickRef.current = false;
         // Away from the bottom by more than a glance: the way back is one click.
         setShowJump(dist > JUMP_PX);
         if (el.scrollTop < 600) setLimit((l) => (l < countRef.current ? growFrom(el, l) : l));
