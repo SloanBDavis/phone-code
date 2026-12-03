@@ -28,6 +28,14 @@ marked.use({
     html({ text }: Tokens.HTML | Tokens.Tag): string {
       return escapeHtml(text);
     },
+    text(token: Tokens.Text | Tokens.Escape | Tokens.Tag): string | false {
+      // After a `<pre>`, `<code>`, `<kbd>` or `<script>` tag marked hands the text on as
+      // raw HTML ("escaped"), for that HTML to be shown as HTML. It is still the agent's
+      // text: `<kbd>x<img/src=x/onerror=…>` would otherwise put a working image in the app.
+      if ('escaped' in token && token.escaped === true && !('tokens' in token && token.tokens))
+        return escapeHtml(token.text);
+      return false;
+    },
     code({ text, lang }: Tokens.Code): string {
       const language = (lang ?? '').trim().split(/\s+/)[0] ?? '';
       // A Mermaid diagram: its source until it is drawn (renderDiagramsIn), and on demand.
