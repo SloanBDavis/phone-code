@@ -409,6 +409,44 @@
   display: none;
 }
 
+/*
+ * A web page (```html): shown in its frame once its block is complete, its source on
+ * demand. The page is a sheet of paper: white, as a page opened in a browser starts.
+ */
+/* The block's edge over the page, which would hide an edge drawn under it. */
+.page-block,
+.page-sheet-view {
+  position: relative;
+}
+.page-block::after,
+.page-sheet-view::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 0.5px var(--code-border);
+  pointer-events: none;
+}
+.page-view:empty {
+  display: none;
+}
+.page-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: #fff;
+  color-scheme: light;
+}
+.page-block[data-shown='1'] pre {
+  display: none;
+}
+.page-block[data-source='1'] pre {
+  display: block;
+}
+.page-block[data-source='1'] .page-view {
+  display: none;
+}
+
 .code-copy:active,
 .code-copy.done {
   background: var(--selection);
@@ -671,6 +709,61 @@
 
 .tool-row.open .tool-head .tool-chev {
   transform: rotate(90deg);
+}
+
+/* A step that wrote a page: Preview beside its line. */
+.tool-line {
+  display: flex;
+  align-items: center;
+}
+.tool-line > .tool-head {
+  flex: 1;
+  min-width: 0;
+}
+.tool-preview {
+  flex: none;
+  height: 28px;
+  margin-right: 10px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--label);
+  font: 600 12.5px/1 var(--font);
+  cursor: pointer;
+  transition: background-color 140ms;
+}
+.tool-preview:active {
+  background: var(--selection);
+}
+
+/* A page full screen (page-sheet.tsx). */
+.page-sheet-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-sheet-view {
+  flex: 1;
+  min-height: 0;
+  margin: 0 8px calc(var(--safe-bottom) + 8px);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.page-sheet-view .page-frame {
+  height: 100%;
+}
+.page-sheet-note {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 24px;
+  color: var(--label-2);
+  text-align: center;
+}
+.git-preview {
+  margin: 0 8px 10px;
 }
 
 .tool-status.bad {

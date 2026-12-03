@@ -23,7 +23,7 @@ import { GlassButton } from '../../ui/glass';
 import { Icon, Spinner } from '../../ui/icons';
 import { openMenu, openSheet, toast } from '../../ui/overlay';
 import { Counts, plural } from './changes';
-import { DiffView } from './tools';
+import { DiffView, PAGE_FILE } from './tools';
 
 const BADGE: Record<GitChangeKind, { letter: string; label: string }> = {
   added: { letter: 'A', label: 'Added' },
@@ -40,10 +40,13 @@ function FileRow({
   file,
   sessionId,
   scope,
+  root,
 }: {
   file: GitDiffFile;
   sessionId: string;
   scope: GitDiffScope;
+  /** The repository's top level, which `file.path` is relative to (once known). */
+  root?: string;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   const [patch, setPatch] = useState(file.patch);
@@ -88,6 +91,18 @@ function FileRow({
       </button>
       {open && (
         <div class="git-file-body">
+          {root !== undefined && file.kind !== 'deleted' && PAGE_FILE.test(file.path) && (
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm git-preview"
+              data-testid="git-file-preview"
+              onClick={() =>
+                void import('./page-sheet').then((m) => m.openPageFile(sessionId, `${root}/${file.path}`))
+              }
+            >
+              Preview page
+            </button>
+          )}
           {patch !== undefined ? (
             <DiffView patch={patch} max={400} />
           ) : loading ? (
@@ -673,7 +688,13 @@ function Changes({
           <>
             <ul class="git-files">
               {files.map((f) => (
-                <FileRow key={`${view}:${f.path}`} file={f} sessionId={sessionId} scope={scope} />
+                <FileRow
+                  key={`${view}:${f.path}`}
+                  file={f}
+                  sessionId={sessionId}
+                  scope={scope}
+                  root={status?.root}
+                />
               ))}
             </ul>
             {diff.truncated && <p class="git-note">Too many changes to show every line.</p>}

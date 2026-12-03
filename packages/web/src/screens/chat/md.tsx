@@ -43,6 +43,21 @@ function onMdClick(e: MouseEvent): void {
     source.setAttribute('aria-pressed', String(show));
     source.textContent = show ? 'Diagram' : 'Source';
   }
+  // A page: its source instead, and back; or the page full screen.
+  const pageSource = t instanceof Element ? t.closest<HTMLButtonElement>('[data-page-source]') : null;
+  const page = pageSource?.closest<HTMLElement>('[data-page]');
+  if (pageSource && page) {
+    const show = page.dataset['source'] !== '1';
+    page.dataset['source'] = show ? '1' : '';
+    pageSource.setAttribute('aria-pressed', String(show));
+    pageSource.textContent = show ? 'Preview' : 'Source';
+  }
+  const pageOpen =
+    t instanceof Element
+      ? t.closest<HTMLElement>('[data-page-open]')?.closest<HTMLElement>('[data-page]')
+      : null;
+  const opened = pageOpen && mod?.pageOf(pageOpen);
+  if (opened) void import('./page-sheet').then((m) => m.openPage('Page', () => Promise.resolve(opened)));
   const doc = t instanceof Element ? t.closest<HTMLElement>('[data-doc]') : null;
   if (doc?.dataset['doc'] !== undefined) {
     e.preventDefault();
@@ -76,10 +91,22 @@ function morphNode(have: Node, want: Node): void {
     if (have.nodeValue !== want.nodeValue) have.nodeValue = want.nodeValue;
     return;
   }
-  for (const name of have.getAttributeNames()) if (!want.hasAttribute(name)) have.removeAttribute(name);
+  // A page that did not change: its frame stays, running (sameNode rebuilds one that did).
+  if (have.hasAttribute('data-page')) return;
+  for (const name of have.getAttributeNames())
+    // A <details> the reader opened stays open.
+    if (!want.hasAttribute(name) && !(name === 'open' && have.localName === 'details'))
+      have.removeAttribute(name);
   for (const a of want.attributes)
     if (have.getAttribute(a.name) !== a.value) have.setAttribute(a.name, a.value);
   morphChildren(have, want);
+}
+
+/** Whether `want` is `have` changed (else it replaces it); a page is the same page only with the same source. */
+function sameNode(have: Node, want: Node): boolean {
+  if (have.nodeType !== want.nodeType || have.nodeName !== want.nodeName) return false;
+  if (!(have instanceof Element) || !(want instanceof Element)) return true;
+  return have.getAttribute('data-key') === want.getAttribute('data-key');
 }
 
 function morphChildren(have: Node, want: Node): void {
@@ -87,7 +114,7 @@ function morphChildren(have: Node, want: Node): void {
   for (const [i, w] of next.entries()) {
     const h = have.childNodes[i];
     if (!h) have.appendChild(w);
-    else if (h.nodeType === w.nodeType && h.nodeName === w.nodeName) morphNode(h, w);
+    else if (sameNode(h, w)) morphNode(h, w);
     else have.replaceChild(w, h);
   }
   while (have.childNodes.length > next.length) have.lastChild?.remove();
@@ -120,6 +147,11 @@ export function Markdown({ text, streaming }: { text: string; streaming?: boolea
     shownRef.current = html;
     patchHtml(el, html);
   }, [html]);
+
+  // Pages are shown as soon as their block is complete, while the rest is still being written.
+  useEffect(() => {
+    if (md && ref.current) md.renderPagesIn(ref.current, streaming === true);
+  }, [md, html, streaming]);
 
   const theme = resolvedTheme.value;
   useEffect(() => {
