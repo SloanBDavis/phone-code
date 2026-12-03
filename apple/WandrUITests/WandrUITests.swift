@@ -470,6 +470,8 @@ final class WandrUITests: XCTestCase {
       try XCTSkipIf(stateHome == nil, "needs PC_UITEST_HOME")
       launch()
       XCTAssertTrue(inPage("Message").waitForExistence(timeout: 30), "the page did not get to a chat")
+      // The app opens the chat an earlier test left open: a new chat (⌘N) has the picks.
+      app.typeKey("n", modifierFlags: [.command])
       // The new chat's Browser pick (its label is "Browser" and what it opens).
       let pick = app.webViews.descendants(matching: .any)
         .matching(NSPredicate(format: "label BEGINSWITH %@", "Browser")).firstMatch
