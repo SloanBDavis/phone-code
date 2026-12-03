@@ -151,25 +151,33 @@ test('scrolling up while an answer streams: the view stays where the reader put 
   phone,
 }) => {
   // A short window, so the answer soon runs past it.
-  await phone.page.setViewportSize({ width: 390, height: 520 });
+  await phone.page.setViewportSize({ width: 390, height: 420 });
   await newChat(phone, 'claude');
   await send(phone, 'give me a long answer');
   const scroller = phone.page.locator('.chat-scroll');
   const text = phone.testId('chat-item-text').last();
   const dist = (): Promise<number> =>
     scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
-  await expect(text).toContainText('word30', { timeout: 15_000 });
+  const height = (): Promise<number> => scroller.evaluate((el) => el.scrollHeight);
+  // Far enough in that the answer runs past the window: there is room to move up. (How many
+  // words that takes depends on the fonts, so it is the room that is waited for.)
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight), { timeout: 15_000 })
+    .toBeGreaterThan(60);
   await expect.poll(dist).toBeLessThan(4);
   // A small move up: not pulled back down as the text keeps coming.
   await scroller.hover();
   await phone.page.mouse.wheel(0, -30);
   await expect.poll(dist).toBeGreaterThan(20);
   const at = await scroller.evaluate((el) => el.scrollTop);
-  await expect(text).toContainText('word50', { timeout: 15_000 });
+  const grown = await height();
+  await expect.poll(height, { timeout: 15_000 }).toBeGreaterThan(grown + 40);
   expect(Math.abs((await scroller.evaluate((el) => el.scrollTop)) - at)).toBeLessThan(2);
   // Back at the end: it follows the answer again.
   await phone.page.mouse.wheel(0, 5000);
-  await expect(text).toContainText('word80', { timeout: 15_000 });
+  await expect.poll(dist).toBeLessThan(4);
+  const back = await height();
+  await expect.poll(height, { timeout: 15_000 }).toBeGreaterThan(back + 20);
   await expect.poll(dist).toBeLessThan(4);
   await waitTurn(phone, 1);
 });
@@ -244,19 +252,26 @@ test('while an answer streams, a reader scrolled up into it stays put, even as s
 test('moved up by a scrollbar (no wheel, finger or key), the view is not pulled back down as text comes', async ({
   phone,
 }) => {
-  await phone.page.setViewportSize({ width: 390, height: 520 });
+  await phone.page.setViewportSize({ width: 390, height: 420 });
   await newChat(phone, 'claude');
   await send(phone, 'give me a long answer');
   const scroller = phone.page.locator('.chat-scroll');
-  const text = phone.testId('chat-item-text').last();
   const top = (): Promise<number> => scroller.evaluate((el) => el.scrollTop);
-  await expect(text).toContainText('word30', { timeout: 15_000 });
+  const height = (): Promise<number> => scroller.evaluate((el) => el.scrollHeight);
+  const dist = (): Promise<number> =>
+    scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  // Far enough in that the answer runs past the window by more than the move (how many
+  // words that takes depends on the fonts), and followed to its end.
   await expect
-    .poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
-    .toBeLessThan(4);
+    .poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight), { timeout: 15_000 })
+    .toBeGreaterThan(160);
+  await expect.poll(dist).toBeLessThan(4);
   // Up a little, the way the Mac app's scrollbar moves it: the page sees only the scroll.
   await scrollbarUp(phone, 120);
   const at = await top();
-  await expect(text).toContainText('word50', { timeout: 15_000 });
+  expect(await dist()).toBeGreaterThan(100);
+  // Lines more of the answer come in below; the view stays where the reader put it.
+  const grown = await height();
+  await expect.poll(height, { timeout: 15_000 }).toBeGreaterThan(grown + 60);
   expect(Math.abs((await top()) - at)).toBeLessThan(2);
 });
