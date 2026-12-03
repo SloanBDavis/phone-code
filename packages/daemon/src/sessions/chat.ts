@@ -366,7 +366,11 @@ export class ChatSession implements LiveSession {
       },
       status: (status) => {
         if (!live()) return;
-        this.setStatus(status);
+        // An agent that fails with no turn running (it exited between turns, or as it started,
+        // before any message) failed nothing that was sent: what the user sends, or sent a moment
+        // ago and is still on its way out, goes out and starts it again. A turn it fails holds the
+        // queue (its turn item does, and so does this when it was busy).
+        this.setStatus(status, status === 'error' && this.busy());
         void this.pump();
       },
       nativeSessionId: (id) => {
@@ -666,9 +670,9 @@ export class ChatSession implements LiveSession {
     }
   }
 
-  private setStatus(status: SessionStatus): void {
-    // After a failure the queue waits, also when the agent fails again.
-    if (status === 'error') this.held = true;
+  /** `hold`: after a failure the queue waits, also when the agent fails again. */
+  private setStatus(status: SessionStatus, hold = status === 'error'): void {
+    if (hold) this.held = true;
     if (this.info.status === status) return;
     this.flushDelta();
     this.info.status = status;
