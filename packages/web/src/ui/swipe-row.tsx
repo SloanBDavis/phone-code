@@ -83,7 +83,8 @@ export function SwipeRow({
     // A mouse with no button down is not swiping: its release went elsewhere (a drag of the
     // row took it). The row settles instead of following the pointer.
     if (e.pointerType === 'mouse' && e.buttons === 0) {
-      onUp(true);
+      gestureRef.current = null;
+      if (s.mode === 'h') set(isOpen ? -width : 0, true);
       return;
     }
     const dx = e.clientX - s.x0;
