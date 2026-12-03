@@ -1,6 +1,7 @@
 import { computed, signal } from '@preact/signals';
-import { isString, isStringArray } from './guards';
+import { isRecord, isString, isStringArray } from './guards';
 import { load, save } from './storage';
+import { saveSplits, splits, type Splits } from './tiles';
 
 /**
  * Where a pane is: a new, not yet created chat, or a session (chat or
@@ -36,6 +37,7 @@ export const MAX_PANES = 4;
 const LAST = 'pc.lastChat';
 const PANES = 'pc.panes';
 const FOCUS = 'pc.paneFocus';
+const SAVED = 'pc.savedSplit';
 const NEW: Route = { name: 'new' };
 
 let nextKey = 1;
@@ -44,6 +46,45 @@ const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.is
 const same = (a: Route, b: Route): boolean => routeHash(a) === routeHash(b);
 
 export const panes = signal<Pane[]>([pane(NEW)]);
+
+/**
+ * Tiles put away: a chat opened alone from the sidebar while several were
+ * side by side. Opening one of them from the sidebar brings them all back, as
+ * they were and with the same sizes. Making new tiles forgets them.
+ */
+export interface SavedSplit {
+  routes: Route[];
+  splits: Splits;
+}
+
+function restoreSaved(): SavedSplit | null {
+  const v = load<unknown>(SAVED, null, (x): x is unknown => x === null || isRecord(x));
+  if (!isRecord(v) || !isStringArray(v['routes']) || !isRecord(v['splits'])) return null;
+  const routes = v['routes'].map(parseHash).filter((r): r is Route => r !== null);
+  const s = v['splits'];
+  const num = (k: keyof Splits): number => {
+    const n = s[k];
+    return typeof n === 'number' ? n : splits.peek()[k];
+  };
+  return routes.length > 1
+    ? {
+        routes: routes.slice(0, MAX_PANES),
+        splits: { col: num('col'), row: num('row'), a: num('a'), b: num('b') },
+      }
+    : null;
+}
+
+export const savedSplit = signal<SavedSplit | null>(restoreSaved());
+
+function keepSplit(next: SavedSplit | null): void {
+  savedSplit.value = next;
+  save(SAVED, next && { routes: next.routes.map(routeHash), splits: next.splits });
+}
+
+/** The sessions in the tiles put away. */
+export const savedIds = computed(
+  () => new Set((savedSplit.value?.routes ?? []).flatMap((r) => (r.name === 'session' ? [r.id] : []))),
+);
 export const focused = signal(0);
 /** The focused pane's route. */
 export const route = computed<Route>(() => panes.value[focused.value]?.r ?? NEW);
@@ -118,6 +159,31 @@ export function openChat(id: string): void {
   show({ name: 'session', id });
 }
 
+/**
+ * A chat picked in the sidebar. On a screen wide enough for tiles (`canTile`): one of the tiles is
+ * focused; another chat is shown alone and the tiles are put away; a chat of
+ * the tiles put away brings them back. Otherwise it is shown in the focused pane.
+ */
+export function openFromList(id: string, canTile: boolean): void {
+  const r: Route = { name: 'session', id };
+  const list = panes.peek();
+  const at = list.findIndex((p) => same(p.r, r));
+  if (!canTile || at >= 0) return show(r);
+  const now = list.length > 1 ? { routes: list.map((p) => p.r), splits: splits.peek() } : null;
+  const saved = savedSplit.peek();
+  const into = saved?.routes.findIndex((x) => same(x, r)) ?? -1;
+  if (saved && into >= 0) {
+    // Back as they were; what was on screen alone is let go, tiles on screen are put away instead.
+    keepSplit(now);
+    splits.value = saved.splits;
+    saveSplits();
+    return commit(saved.routes.map(pane), into);
+  }
+  if (now === null) return show(r);
+  keepSplit(now);
+  commit([pane(r)], 0);
+}
+
 export function openNew(): void {
   show(NEW);
 }
@@ -145,6 +211,8 @@ export function openBeside(r: Route, after = focused.peek()): void {
   const at = list.findIndex((p) => same(p.r, r));
   if (at >= 0) return commit(list, at);
   if (list.length >= MAX_PANES) return show(r);
+  // New tiles: the ones put away are forgotten.
+  keepSplit(null);
   const i = Math.max(0, Math.min(list.length, after + 1));
   commit([...list.slice(0, i), pane(r), ...list.slice(i)], i);
 }
@@ -197,6 +265,11 @@ export function closePane(k: number): void {
 export function closeSession(id: string): void {
   const p = panes.peek().find((x) => x.r.name === 'session' && x.r.id === id);
   if (p) closePane(p.k);
+  const saved = savedSplit.peek();
+  if (saved?.routes.some((r) => r.name === 'session' && r.id === id)) {
+    const routes = saved.routes.filter((r) => r.name !== 'session' || r.id !== id);
+    keepSplit(routes.length > 1 ? { ...saved, routes } : null);
+  }
 }
 
 /** Every session that has a pane. */

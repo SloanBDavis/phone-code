@@ -1,0 +1,172 @@
+/* A browser panel (screens/browser.tsx): an address bar over the page. */
+.browser-screen {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  /* A phone, or a narrow tile: the bar tightens (below). */
+  container-type: inline-size;
+}
+
+.browser-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(var(--safe-top) + 6px) calc(var(--safe-right) + 14px) 8px calc(var(--safe-left) + 14px);
+}
+
+.browser-steps > button:disabled {
+  color: var(--label-4);
+  cursor: default;
+}
+
+.browser-steps > button:disabled:active {
+  transform: none;
+  background: none;
+}
+
+.browser-address-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--bar-h);
+  padding: 0 6px 0 16px;
+  border-radius: var(--r-control);
+  color: var(--label-3);
+}
+
+.browser-address-box.editing {
+  box-shadow:
+    inset 0 0 0 1px var(--label-3),
+    0 10px 30px -14px var(--glass-shadow),
+    0 2px 6px -2px var(--glass-shadow-near);
+}
+
+.browser-address-lead {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+}
+
+.browser-address {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--label);
+  font: 500 14px/1 var(--font);
+  text-overflow: ellipsis;
+}
+
+.browser-address::placeholder {
+  color: var(--label-3);
+}
+
+.browser-address-box:not(.editing) .browser-address {
+  text-align: center;
+}
+
+.browser-reload {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--label-2);
+  cursor: pointer;
+}
+
+.browser-reload:active {
+  background: var(--fill-2);
+}
+
+.browser-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0 var(--safe-right) 0 var(--safe-left);
+  overflow: auto;
+  border-top: 0.5px solid var(--sep);
+}
+
+.browser-blank,
+.browser-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 380px;
+  margin: 0 auto;
+  padding: 14vh 28px 40px;
+  text-align: center;
+}
+
+.browser-blank h2,
+.browser-card h2 {
+  margin: 16px 0 6px;
+  color: var(--label);
+  font: 700 21px/1.25 var(--font-display);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.browser-blank p,
+.browser-card p {
+  margin: 0;
+  color: var(--label-2);
+  font: 400 15px/1.45 var(--font);
+}
+
+.browser-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.browser-card-actions:empty {
+  display: none;
+}
+
+.browser-server-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--label-2);
+}
+
+.browser-blank .quick-pick-label {
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+/* A phone or a narrow tile: narrower steps, so the address keeps its room. */
+@container (max-width: 520px) {
+  .browser-bar {
+    gap: 6px;
+    padding-left: calc(var(--safe-left) + 10px);
+    padding-right: calc(var(--safe-right) + 10px);
+  }
+
+  .browser-steps {
+    padding: 0 2px;
+  }
+
+  .browser-steps > button {
+    width: 34px;
+  }
+
+  .browser-address-box {
+    padding-left: 12px;
+  }
+}

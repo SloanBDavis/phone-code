@@ -2,10 +2,11 @@ import type { JSX } from 'preact';
 import { DEFAULT_AGENT, type SessionInfo } from '@wandr/protocol';
 import { findAgent } from '../lib/agents';
 import { host } from '../lib/state';
+import { Icon } from './icons';
 
 /**
  * What a glyph shows: an agent id (`claude`, `codex`, `gemini`, …), the
- * terminal, or the app's own mark.
+ * terminal, the browser, or the app's own mark.
  */
 export type GlyphKind = string;
 
@@ -13,7 +14,7 @@ export type GlyphKind = string;
 export const agentGlyph = (agent: string | undefined): GlyphKind => agent ?? DEFAULT_AGENT;
 
 export const glyphOf = (s: Pick<SessionInfo, 'kind' | 'agent'>): GlyphKind =>
-  s.kind === 'terminal' ? 'terminal' : agentGlyph(s.agent);
+  s.kind === 'agent' ? agentGlyph(s.agent) : s.kind;
 
 /** For daemons that send no `monogram`, and Cursor's app (not in the catalog). */
 const MONOGRAMS: Record<string, string> = {
@@ -36,8 +37,9 @@ function monogram(id: string): string {
 
 /**
  * No look-alike vendor logos and no per-agent colors: an agent is a monogram
- * on a quiet gray tile, the terminal a white prompt on a black tile, and the
- * app itself is the app icon (wandr's "w"), at any size and in both themes.
+ * on a quiet gray tile, the terminal a white prompt on a black tile, the browser
+ * a globe on one, and the app itself is the app icon (wandr's "w"), at any size
+ * and in both themes.
  * Corners are ~0.3 of the size, like the native app's.
  */
 export function Glyph({ kind, size = 40 }: { kind: GlyphKind; size?: number }): JSX.Element {
@@ -53,7 +55,7 @@ export function Glyph({ kind, size = 40 }: { kind: GlyphKind; size?: number }): 
         aria-hidden="true"
       />
     );
-  const mark = kind === 'terminal';
+  const mark = kind === 'terminal' || kind === 'browser';
   return (
     <span
       class={`glyph ${mark ? 'glyph-mark' : 'glyph-agent'}`}
@@ -66,7 +68,13 @@ export function Glyph({ kind, size = 40 }: { kind: GlyphKind; size?: number }): 
       }}
       aria-hidden="true"
     >
-      {mark ? '>_' : monogram(kind)}
+      {kind === 'browser' ? (
+        <Icon name="globe" size={Math.round(size * 0.56)} stroke={size < 30 ? 2 : 1.8} />
+      ) : mark ? (
+        '>_'
+      ) : (
+        monogram(kind)
+      )}
     </span>
   );
 }

@@ -9,7 +9,7 @@ import { client } from '../lib/client';
 import { now } from '../lib/clock';
 import { awayLabel, awayNote, connectionOf, hostName } from '../lib/connection';
 import { moveInList } from '../lib/keys';
-import { MAX_PANES, openBeside, openIds, openNew, panes, route } from '../lib/nav';
+import { MAX_PANES, openBeside, openIds, openNew, panes, route, savedIds } from '../lib/nav';
 import { canPairPhone, pairPhone } from '../lib/shell';
 import { conn, host, isDemo, queueHeld, sessions, sessionsLoaded } from '../lib/state';
 import { relTime } from '../lib/util';
@@ -55,6 +55,9 @@ export function ConnectionLabel(): JSX.Element {
     </span>
   );
 }
+
+/** What a session that is not an agent's chat is, said where its agent would be. */
+const KIND_LABEL: Partial<Record<SessionInfo['kind'], string>> = { terminal: 'Terminal', browser: 'Browser' };
 
 function Status({ s }: { s: SessionInfo }): JSX.Element | null {
   if (s.status === 'running') return <Spinner size={12} />;
@@ -213,7 +216,18 @@ function nestSideChats(list: SessionInfo[]): SessionInfo[] {
   return out;
 }
 
-function SessionRow({ s, active, open }: { s: SessionInfo; active: boolean; open: boolean }): JSX.Element {
+function SessionRow({
+  s,
+  active,
+  open,
+  saved,
+}: {
+  s: SessionInfo;
+  active: boolean;
+  open: boolean;
+  /** In the tiles put away: opening it brings them back. */
+  saved: boolean;
+}): JSX.Element {
   const press = useLongPress((el) => rowMenu(el, s));
   // Messages that wait for the user to send them: the chat is not done, and says so.
   const sub =
@@ -221,7 +235,8 @@ function SessionRow({ s, active, open }: { s: SessionInfo; active: boolean; open
       ? ''
       : queueHeld(s)
         ? `Paused · ${s.queued?.length ?? 0} queued`
-        : (s.preview ?? (s.kind === 'terminal' ? 'Terminal' : agentLabel(s, host.value)));
+        : (s.preview ??
+          (s.kind === 'browser' ? 'No page open' : (KIND_LABEL[s.kind] ?? agentLabel(s, host.value))));
   return (
     <SwipeRow
       id={s.id}
@@ -255,16 +270,21 @@ function SessionRow({ s, active, open }: { s: SessionInfo; active: boolean; open
           if (press.fired()) return;
           // Cmd/Ctrl-click: beside the open chats, in a pane of its own.
           if (wide.peek() && (e.metaKey || e.ctrlKey)) return openBeside({ name: 'session', id: s.id });
-          openSession(s.id);
+          openSession(s.id, wide.peek());
           closeDrawer();
         }}
       >
-        <span class="sb-glyph" title={s.kind === 'agent' ? agentLabel(s, host.value) : 'Terminal'}>
+        <span class="sb-glyph" title={KIND_LABEL[s.kind] ?? agentLabel(s, host.value)}>
           <Glyph kind={glyphOf(s)} size={34} />
         </span>
         <span class="sb-main">
           <span class="sb-top">
             <span class="sb-title">{s.title}</span>
+            {saved && (
+              <span class="sb-split" data-testid="session-split-mark" title="In your split view">
+                <Icon name="split" size={12} stroke={2.2} />
+              </span>
+            )}
             <span class="sb-time">{relTime(s.updatedAt, now.value)}</span>
           </span>
           <span class="sb-sub">
@@ -300,6 +320,8 @@ function ChatList(): JSX.Element {
   const r = route.value;
   const activeId = r.name === 'session' ? r.id : null;
   const open = openIds.value;
+  // Only while they are put away: tiles on screen are marked as open already.
+  const saved = wide.value ? savedIds.value : new Set<string>();
   const g = groups.value;
   if (!sessionsLoaded.value) {
     const away = awayNote();
@@ -323,7 +345,13 @@ function ChatList(): JSX.Element {
         <section class="sb-section" data-testid="section-waiting">
           <h2 class="sb-head attention">Needs you</h2>
           {g.waiting.map((s) => (
-            <SessionRow key={s.id} s={s} active={s.id === activeId} open={open.has(s.id)} />
+            <SessionRow
+              key={s.id}
+              s={s}
+              active={s.id === activeId}
+              open={open.has(s.id)}
+              saved={saved.has(s.id)}
+            />
           ))}
         </section>
       )}
@@ -331,7 +359,13 @@ function ChatList(): JSX.Element {
         <section class="sb-section" data-testid="section-chats">
           {g.waiting.length > 0 && <h2 class="sb-head">Chats</h2>}
           {g.rest.map((s) => (
-            <SessionRow key={s.id} s={s} active={s.id === activeId} open={open.has(s.id)} />
+            <SessionRow
+              key={s.id}
+              s={s}
+              active={s.id === activeId}
+              open={open.has(s.id)}
+              saved={saved.has(s.id)}
+            />
           ))}
         </section>
       )}
