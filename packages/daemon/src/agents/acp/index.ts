@@ -2588,10 +2588,13 @@ ${plan}`,
     const modes = this.modes;
     if (!sessionId) return;
     const target = this.modeMap.get(mode);
-    // No bypass mode of the agent's own: wandr answers its permission requests,
-    // those already waiting included. Unless the session was opened in it (unified Grok
-    // Build's yoloMode): then the agent asks nothing.
-    this.autoAllow = mode === 'bypassPermissions' && target === undefined && this.metaMode !== mode;
+    // Bypass: wandr answers whatever the agent still asks, those already waiting included,
+    // even when the agent has a bypass mode of its own or was opened in one (unified Grok
+    // Build's yoloMode). Its own mode then means nothing is asked; if it asks anyway, the
+    // user is not left approving every step. A plan or a question still waits for the user.
+    this.autoAllow = mode === 'bypassPermissions';
+    if (this.autoAllow)
+      for (const [id, p] of this.pending) if (p.answer === undefined) this.resolvePermission(id, 'allow');
     if (target === undefined && this.metaMode !== undefined && this.metaMode !== mode && explicit) {
       this.notice(
         'info',
@@ -2599,12 +2602,7 @@ ${plan}`,
       );
       return;
     }
-    if (target === undefined && this.metaMode === mode) return;
-    if (this.autoAllow) {
-      // What the agent asks permission for; a plan still waits for the user.
-      for (const [id, p] of this.pending) if (p.answer === undefined) this.resolvePermission(id, 'allow');
-      return;
-    }
+    if (target === undefined && (this.metaMode === mode || this.autoAllow)) return;
     if (!modes || target === undefined) {
       if (explicit && mode !== 'default')
         this.notice(
@@ -2614,6 +2612,20 @@ ${plan}`,
       return;
     }
     if (target === modes.current) return;
+    const failed = await this.switchMode(sessionId, modes, target);
+    if (failed === undefined) return;
+    if (this.autoAllow) {
+      // Its own bypass refused (unified Grok Build takes yolo only as a session opens): wandr
+      // allows what it asks instead. Out of plan mode all the same, or bypass would only plan.
+      const plain = this.modeMap.get('default');
+      if (plain !== undefined && plain !== modes.current) await this.switchMode(sessionId, modes, plain);
+      return;
+    }
+    this.notice('warn', `Could not switch ${this.cfg.name}'s mode: ${rpcErrorText(failed)}`);
+  }
+
+  /** The agent's own mode `target`; what went wrong, if it would not. */
+  private async switchMode(sessionId: string, modes: Selector, target: string): Promise<unknown> {
     try {
       if (modes.via === 'config' && modes.configId) {
         const res = rec(
@@ -2629,8 +2641,9 @@ ${plan}`,
         await this.call('session/set_mode', { sessionId, modeId: target });
         modes.current = target;
       }
+      return undefined;
     } catch (e) {
-      this.notice('warn', `Could not switch ${this.cfg.name}'s mode: ${rpcErrorText(e)}`);
+      return e ?? new Error('failed');
     }
   }
 

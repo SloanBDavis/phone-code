@@ -720,7 +720,7 @@ function logTranscript(s, type, content) {
 
 let said = [];
 
-async function runTests(c) {
+async function runTests(c, text = '') {
   await c.say('I will run the test suite. ');
   const id = `call_${randomUUID().slice(0, 8)}`;
   const toolCall = {
@@ -731,7 +731,9 @@ async function runTests(c) {
     rawInput: { command: 'npm test', description: 'Run the tests' },
   };
   c.tool(id, toolCall);
-  const auto = yolo(c.s) || alwaysAllowed.has('execute');
+  // "…asking anyway": an agent that asks whatever mode it is in (as a Grok that ignores
+  // _meta.yoloMode would).
+  const auto = !/asking anyway/i.test(text) && (yolo(c.s) || alwaysAllowed.has('execute'));
   const answer = await c.permission(toolCall, auto);
   c.check();
   if (answer === 'cancelled') throw new Aborted();
@@ -1593,7 +1595,7 @@ async function prompt(id, params) {
         (GROK ? GROK_SCENARIOS.find(([re]) => re.test(text)) : undefined) ??
         SCENARIOS.find(([re]) => re.test(text));
       if (midStep) await c.say(EXECUTOR_ERROR);
-      else if (found) await found[1](c);
+      else if (found) await found[1](c, text);
       else {
         const images = (params.prompt ?? []).filter((b) => b.type === 'image').map((b) => b.mimeType);
         await c.say(
@@ -1795,6 +1797,9 @@ async function onMessage(msg) {
     case 'session/set_mode': {
       const s = sessions.get(params.sessionId);
       if (!s || !modesOf().some((m) => m.id === params.modeId)) return rpcError(id, -32602, 'Invalid mode');
+      // As unified Grok Build appears to: always-approve only as a session opens (_meta.yoloMode).
+      if (GROK && params.modeId === 'always-approve' && s.mode !== 'always-approve')
+        return rpcError(id, -32602, 'always-approve can only be set when a session starts');
       s.mode = params.modeId;
       result(id, {});
       update(s, { sessionUpdate: 'current_mode_update', currentModeId: s.mode }, { keep: false });
