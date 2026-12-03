@@ -111,5 +111,11 @@ export function sessionEfforts(s: SessionInfo, h: HostInfo | null | undefined): 
   return currentModel(s.model, sessionModels(s, h))?.efforts ?? [];
 }
 
+/** A context size the way people say it: 256000 tokens is "256K", 1000000 is "1M". */
+export function contextLabel(tokens: number): string {
+  if (tokens >= 1_000_000) return `${Number((tokens / 1_000_000).toFixed(1))}M`;
+  return `${Math.round(tokens / 1000)}K`;
+}
+
 /** The modes every agent had before `auto`; offered when an agent does not list its own. */
 export const CLASSIC_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];

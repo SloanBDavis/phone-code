@@ -95,6 +95,8 @@ export interface HarnessPrefs {
   model?: string;
   /** Thinking level; offered again only while the model in use accepts it. */
   effort?: string;
+  /** Context window size in tokens; offered again only while the model in use offers it. */
+  contextSize?: number;
   mode?: string;
   cwd?: string;
 }
@@ -111,6 +113,7 @@ export function setHarnessPrefs(harness: string, patch: HarnessPrefs): void {
   const next: HarnessPrefs = { ...cur, ...patch };
   if ('model' in patch && patch.model === undefined) delete next.model;
   if ('effort' in patch && patch.effort === undefined) delete next.effort;
+  if ('contextSize' in patch && patch.contextSize === undefined) delete next.contextSize;
   if ('mode' in patch && patch.mode === undefined) delete next.mode;
   if ('cwd' in patch && patch.cwd === undefined) delete next.cwd;
   harnessPrefs.value = { ...harnessPrefs.value, [harness]: next };

@@ -150,6 +150,12 @@ export interface DraftChoices {
   effort?: string;
   /** What the agent uses for this model when no level is sent, if it says. */
   defaultEffort?: string;
+  /** Context sizes the picked model offers (empty: no choice). */
+  contextSizes: number[];
+  /** The size chosen; undefined sends none, so the model's default applies. */
+  contextSize?: number;
+  /** The size the model runs with when none is sent. */
+  defaultContextSize?: number;
   mode: PermissionMode;
   modes: PermissionMode[];
   cwd: string;
@@ -165,6 +171,9 @@ export const draft = computed<DraftChoices>(() => {
   const cur = currentModel(model, models);
   const efforts = cur?.efforts ?? [];
   const effort = efforts.find((e) => e.id === prefs.effort)?.id;
+  // Sizes belong to the model too.
+  const contextSizes = cur?.contextSizes ?? [];
+  const contextSize = contextSizes.find((n) => n === prefs.contextSize);
   const modes = info?.permissionModes ?? CLASSIC_MODES;
   const mode = modes.find((m) => m === prefs.mode) ?? 'default';
   return {
@@ -174,6 +183,9 @@ export const draft = computed<DraftChoices>(() => {
     efforts,
     ...(effort ? { effort } : {}),
     ...(cur?.defaultEffort ? { defaultEffort: cur.defaultEffort } : {}),
+    contextSizes,
+    ...(contextSize === undefined ? {} : { contextSize }),
+    ...(cur?.defaultContextSize === undefined ? {} : { defaultContextSize: cur.defaultContextSize }),
     mode,
     modes,
     cwd: folderOn(draftMachine.value, harness),
@@ -229,6 +241,10 @@ export function pickModel(model: string | undefined): void {
 
 export function pickEffort(effort: string | undefined): void {
   setHarnessPrefs(draftHarness.peek(), { effort });
+}
+
+export function pickContextSize(contextSize: number | undefined): void {
+  setHarnessPrefs(draftHarness.peek(), { contextSize });
 }
 
 export function pickMode(mode: PermissionMode): void {
@@ -331,6 +347,7 @@ export async function startChat(text: string, attachments: Attachment[] = []): P
         cwd: d.cwd,
         ...(d.model ? { model: d.model } : {}),
         ...(d.effort ? { effort: d.effort } : {}),
+        ...(d.contextSize === undefined ? {} : { contextSize: d.contextSize }),
         permissionMode: d.mode,
         ...(worktree ? { worktree: { name: text.slice(0, 200) } } : {}),
         ...(machine === null ? {} : { machine }),
