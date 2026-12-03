@@ -1749,7 +1749,9 @@ class AcpSession implements AgentSession {
 
   // ---------------------------------------------------- agent -> client
 
-  private onAgentRequest(rpcId: string | number, method: string, p: Rec): void {
+  private onAgentRequest(rpcId: string | number, sent: string, p: Rec): void {
+    // ACP's extension methods go out with a leading underscore (`_x.ai/ask_user_question`).
+    const method = this.cfg.xai === true ? sent.replace(/^_(?=(?:x\.ai|cursor)\/)/, '') : sent;
     if (method === 'session/request_permission') {
       this.onPermissionRequest(rpcId, p);
       return;
@@ -1871,7 +1873,7 @@ class AcpSession implements AgentSession {
     this.questions.set(item.id, {
       rpcId,
       item,
-      accept: (answers) => (cursor ? cursorAnswer(asks, answers) : xaiAnswer(answers)),
+      accept: (answers) => (cursor ? cursorAnswer(asks, answers) : xaiAnswer(asks, answers)),
       cancel: cursor ? { outcome: { outcome: 'cancelled' } } : { outcome: 'cancelled' },
     });
     this.status.pending.add(item.id);

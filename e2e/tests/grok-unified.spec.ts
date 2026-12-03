@@ -165,7 +165,7 @@ test('its questions are question cards, answered in the shape each method asks f
   await card.getByTestId('question-submit').click();
   await waitTurn(phone, 1);
   await expect(lastText(phone)).toContainText(
-    'Received (x.ai/ask_user_question): {"outcome":"answered","answers":{"Which color?":"Red","Which platforms?":"iOS, Web"}}',
+    'Received (_x.ai/ask_user_question): {"outcome":"accepted","answers":{"Which color?":"Red","Which platforms?":["iOS","Web"]}}',
   );
   // The call that asked is the card: no row of its own.
   await expect(phone.page.locator('[data-testid="chat-item-tool"]')).toHaveCount(0);
