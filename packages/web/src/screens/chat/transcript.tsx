@@ -265,8 +265,9 @@ export function Transcript({
       frame = requestAnimationFrame(() => {
         frame = 0;
         const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+        // Only the reader leaves the end (above). Far from it here is not reason to: it may be
+        // the answer, a long piece of it laid out before the view could follow it.
         if (dist < STICK_PX) stickRef.current = true;
-        else if (dist > JUMP_PX) stickRef.current = false;
         // Away from the bottom by more than a glance: the way back is one click.
         setShowJump(dist > JUMP_PX);
         if (el.scrollTop < 600) setLimit((l) => (l < countRef.current ? growFrom(el, l) : l));

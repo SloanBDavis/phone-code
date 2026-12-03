@@ -275,3 +275,34 @@ test('moved up by a scrollbar (no wheel, finger or key), the view is not pulled 
   await expect.poll(height, { timeout: 15_000 }).toBeGreaterThan(grown + 60);
   expect(Math.abs((await top()) - at)).toBeLessThan(2);
 });
+
+test('a long piece of an answer that lands at once does not stop the view following it', async ({
+  phone,
+}) => {
+  await phone.page.setViewportSize({ width: 390, height: 700 });
+  await newChat(phone, 'claude');
+  await send(phone, 'a structured report please');
+  const text = phone.testId('chat-item-text').last();
+  const scroller = phone.page.locator('.chat-scroll');
+  const dist = (): Promise<number> =>
+    scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect(text).toContainText('Part 3', { timeout: 20_000 });
+  await expect.poll(dist).toBeLessThan(4);
+  // Followed, the view scrolls with each new line. With the next of those scrolls, 300px more
+  // of the answer is there before the view could follow it (frames far apart on a busy
+  // computer, a table or a code block drawn at once). The reader did nothing: it still follows.
+  await scroller.evaluate((el) => {
+    el.addEventListener(
+      'scroll',
+      () => {
+        const piece = document.createElement('div');
+        piece.style.height = '300px';
+        document.querySelector('.transcript > .block:last-child')?.append(piece);
+      },
+      { once: true },
+    );
+  });
+  await expect(text).toContainText('Part 8', { timeout: 20_000 });
+  await expect.poll(dist).toBeLessThan(4);
+  await waitTurn(phone, 1, 'completed', { folded: true });
+});
