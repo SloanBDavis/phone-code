@@ -1,13 +1,15 @@
 /**
  * Grok Build (Cursor's CLI is part of it now), played by the ACP fake started as
  * `grok agent stdio` (e2e/fakes/README.md): models from the CLI, thinking levels per
- * model (only the ones the model offers), and the context window sizes a model offers.
+ * model (only the ones the model offers), the context window sizes a model offers, and
+ * its fast mode.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
 import { Chat } from '../lib/chat.ts';
 import { REPO } from '../lib/daemon.ts';
+import { parse, record } from '../lib/json.ts';
 import { expect, test, type Phone } from '../lib/fixtures.ts';
 import { lastText, newChat, send, shot, waitTurn } from '../lib/ui.ts';
 
@@ -156,6 +158,122 @@ test('a level or a size the model does not offer: the CLI refuses the level, wan
   await expect.poll(() => [chat.info()['contextSize'], chat.info()['effort']]).toEqual([500000, 'xhigh']);
   expect(await chat.turn('what is your context window')).toBe('completed');
   expect(chat.lastText()).toContain('Context window: **500000** tokens on grok-4.6');
+  chat.close();
+});
+
+const fastRow = (phone: Phone): Locator => modelMenu(phone).getByTestId('model-fast');
+
+test('fast mode: a switch under the models, a bolt on the chip, for each model that has one', async ({
+  phone,
+}) => {
+  await newChat(phone, 'grok');
+  await send(phone, 'hello grok');
+  await waitTurn(phone, 1);
+  const model = phone.testId('composer-model');
+  await expect(model).not.toHaveAttribute('data-fast');
+
+  // Grok 4.6 has a fast mode, off until turned on.
+  await model.click();
+  await expect(fastRow(phone)).toHaveAttribute('aria-checked', 'false');
+  await expect(fastRow(phone)).toContainText('Fast');
+  await fastRow(phone).click();
+  await expect(model).toHaveAttribute('data-fast', 'on');
+  await expect(model).toHaveText('Grok 4.6');
+  await send(phone, 'what is your fast mode');
+  await waitTurn(phone, 2);
+  await expect(lastText(phone)).toContainText('Fast mode: on on grok-4.6');
+  await model.click();
+  await expect(fastRow(phone)).toHaveAttribute('aria-checked', 'true');
+  await shots(phone, 'grok-fast-menu');
+  // With a window other than the default, both show on the chip.
+  await modelMenu(phone).getByTestId('context-500000').click();
+  await expect(model).toHaveText('Grok 4.6 · 500K');
+  await expect(model).toHaveAttribute('data-fast', 'on');
+  await shots(phone, 'grok-fast-chip');
+
+  // Grok 4.5 has one too: it stays on.
+  await pickModel(phone, 'grok-4.5');
+  await expect(model).toHaveText('Grok 4.5');
+  await expect(model).toHaveAttribute('data-fast', 'on');
+  await send(phone, 'what is your fast mode');
+  await waitTurn(phone, 3);
+  await expect(lastText(phone)).toContainText('Fast mode: on on grok-4.5');
+
+  // Grok Code Fast has none: no switch, no bolt.
+  await pickModel(phone, 'grok-code-fast');
+  await expect(model).not.toHaveAttribute('data-fast');
+  await model.click();
+  await expect(modelMenu(phone).getByTestId('model-grok-code-fast')).toHaveClass(/\bchecked\b/);
+  await expect(fastRow(phone)).toHaveCount(0);
+  await phone.page.keyboard.press('Escape');
+  await send(phone, 'what is your fast mode');
+  await waitTurn(phone, 4);
+  await expect(lastText(phone)).toContainText('Fast mode: off on grok-code-fast');
+
+  // Back on Grok 4.6 it is on again, until turned off.
+  await pickModel(phone, 'grok-4.6');
+  await expect(model).toHaveAttribute('data-fast', 'on');
+  await send(phone, 'what is your fast mode');
+  await waitTurn(phone, 5);
+  await expect(lastText(phone)).toContainText('Fast mode: on on grok-4.6');
+  await model.click();
+  await fastRow(phone).click();
+  await expect(model).not.toHaveAttribute('data-fast');
+  await send(phone, 'what is your fast mode');
+  await waitTurn(phone, 6);
+  await expect(lastText(phone)).toContainText('Fast mode: off on grok-4.6');
+});
+
+test('a new chat starts in fast mode when it was turned on last', async ({ phone }) => {
+  await newChat(phone, 'grok');
+  await send(phone, 'hello grok');
+  await waitTurn(phone, 1);
+
+  await newChat(phone, 'grok');
+  await pickModel(phone, 'grok-4.6');
+  await phone.testId('composer-model').click();
+  await fastRow(phone).click();
+  await expect(phone.testId('composer-model')).toHaveAttribute('data-fast', 'on');
+  await send(phone, 'what is your fast mode');
+  await waitTurn(phone, 1);
+  await expect(lastText(phone)).toContainText('Fast mode: on on grok-4.6');
+});
+
+test('fast mode survives a restart of the daemon; a model without one says so', async ({ daemon }) => {
+  const before = await Chat.open(daemon, 'grok');
+  await before.turn('hello');
+  before.tell('chat.setFast', { fast: true });
+  await expect.poll(() => before.info()['fast']).toBe(true);
+  expect(await before.turn('what is your fast mode')).toBe('completed');
+  expect(before.lastText()).toContain('Fast mode: **on** on grok-4.6');
+  before.close();
+  await daemon.stop();
+  // The agent forgets it, so only wandr can bring it back.
+  const store = join(daemon.root, 'fake-acp', 'sessions');
+  for (const name of readdirSync(store)) {
+    const file = join(store, name);
+    writeFileSync(
+      file,
+      JSON.stringify(Object.assign(record(parse(readFileSync(file, 'utf8'))), { fast: false })),
+    );
+  }
+  await daemon.restart();
+
+  const chat = await before.reopen(daemon);
+  expect(chat.info()['fast']).toBe(true);
+  expect(await chat.turn('what is your fast mode')).toBe('completed');
+  expect(chat.lastText()).toContain('Fast mode: **on** on grok-4.6');
+
+  chat.tell('chat.setModel', { model: 'grok-code-fast' });
+  await expect.poll(() => chat.info()['model']).toBe('grok-code-fast');
+  await expect.poll(() => chat.info()['fast']).toBeUndefined();
+  chat.tell('chat.setFast', { fast: true });
+  await expect.poll(() => chat.of('notice').length).toBe(1);
+  expect(chat.of('notice')[0]).toMatchObject({
+    level: 'info',
+    text: 'Grok Build has no fast mode for Grok Code Fast.',
+  });
+  await expect.poll(() => chat.info()['fast']).toBeUndefined();
   chat.close();
 });
 

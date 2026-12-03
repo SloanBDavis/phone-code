@@ -351,9 +351,10 @@ list. The echo reply lists the image content blocks it got.
 
 Started as `agent stdio` (the Grok Build preset: `WANDR_GROK_BIN=…/fake-acp.mjs`) it plays
 Grok Build 2.0.x, as the user guide bundled in the 2.0.9 build (agent mode, `/model`,
-`/context-window`) and the 1.x source (github.com/xai-org/grok-build, `agent/session_config.rs`,
-`handlers/config_option.rs`, `handlers/model_switch.rs`, `acp_model_meta` in `agent/config.rs`)
-describe it. Never checked against the real CLI.
+`/context-window`), the model settings in that build (`modelOptions`) and the 1.x source
+(github.com/xai-org/grok-build, `agent/session_config.rs`, `handlers/config_option.rs`,
+`handlers/model_switch.rs`, `acp_model_meta` in `agent/config.rs`) describe it. Never checked
+against the real CLI.
 
 - `initialize`: auth method `grok.com`, image and embedded-context prompts.
 - `session/new`, `load`, `resume`: `models` with three models, each with its efforts and
@@ -361,9 +362,12 @@ describe it. Never checked against the real CLI.
   as `{id, value, label, description, default}`, `totalContextTokens`, and `contextWindows`
   only when there are several): Grok 4.6 (Low, Medium, High by default, X-High; 256K by
   default or 500K), Grok 4.5 (Low, Medium by default, High; 256K) and Grok Code Fast (no
-  efforts; 128K). `configOptions`: `model` (category `model`), `reasoning_effort` (category
-  `thought_level`, the current model's levels only, and left out for a model without any) and
-  `fast` (only its id is known; its shape is a guess). No `modes`, no `usage_update`.
+  efforts; 128K). Grok 4.6 and Grok 4.5 have a fast mode, listed in `_meta.modelOptions` as
+  `{id: "fast", label: "Fast", kind: "boolean", values: [{value: "false", label: "Off"},
+  {value: "true", label: "On"}], currentValue}` (the session's setting); Grok Code Fast has
+  none. `configOptions`: `model` (category `model`) and `reasoning_effort` (category
+  `thought_level`, the current model's levels only, and left out for a model without any). No
+  `modes`, no `usage_update`.
 - `session/set_config_option`: answers the full option list and sends `config_option_update`.
   A level the model does not list is refused with `-32602` and data `unknown reasoning_effort
   value`. A model switch keeps the level, listed by the new model or not (wandr then picks the
@@ -371,11 +375,16 @@ describe it. Never checked against the real CLI.
 - `session/set_model` with `_meta.contextWindow` (tokens) sets the window; one the model does
   not list is refused with `-32602` and data `model '<id>' does not support context window <n>`.
   The window is kept across switches and applies to each model that lists it.
+- `session/set_model` with settings in the id, `grok-4.6[fast=true]` or `[fast=false]` (the
+  2.0.9 `/model` guide), turns fast mode on or off; a setting the model does not list is refused
+  with `-32602` and data `model '<id>' has no setting <key>=<value>`. The plain id keeps the
+  session's setting, which applies to each model with a fast mode.
 
 | prompt contains  | what happens                                                    |
 | ---------------- | --------------------------------------------------------------- |
 | `thinking level` | `Thinking level: **<level>**.`                                  |
 | `context window` | `Context window: **<tokens>** tokens on <model>.`, the one used |
+| `fast mode`      | `Fast mode: **on**` (or `off`) `on <model>.`                    |
 
 ## fake-tailscale.mjs
 
