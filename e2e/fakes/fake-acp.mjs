@@ -20,6 +20,12 @@ if (argv.includes('--version')) {
 }
 boot('fake-acp');
 
+// Grok Build's `--leader` (joining its shared host): one that cannot be joined exits at once.
+if (argv.includes('--leader') && process.env.FAKE_ACP_LEADER_FAIL === '1') {
+  process.stderr.write('grok: could not connect to the leader daemon (scripted)\n');
+  process.exit(1);
+}
+
 const speed = Number(process.env.FAKE_SPEED ?? 1);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms / speed));
 const home = process.env.FAKE_ACP_HOME || path.join(os.tmpdir(), 'fake-acp-home');
@@ -54,6 +60,24 @@ const brainDir = (s) => path.join(os.homedir(), '.gemini/antigravity-cli/brain',
 // turns it on with the model id `<model>[fast=true]` (its `/model` guide). No `modes`, and no
 // usage_update.
 const GROK = argv[0] === 'agent' && argv.includes('stdio');
+// Unified Grok Build's permission modes (always-approve is what `_meta.yoloMode` turns on, auto
+// what `_meta.autoMode` does). Its list is a guess from the CLI's mode ids; never captured.
+const GROK_MODES = [
+  { id: 'default', name: 'Default', description: 'Ask before running tools' },
+  { id: 'plan', name: 'Plan', description: 'Read-only: plan first' },
+  { id: 'auto', name: 'Auto-review', description: 'Reviews each tool call and runs the safe ones' },
+  { id: 'always-approve', name: 'Always approve', description: 'Runs every tool without asking' },
+];
+const modesOf = () => (GROK ? GROK_MODES : MODES);
+/** No asking at all. */
+const yolo = (s) => s.mode === 'yolo' || s.mode === 'always-approve';
+/** The mode `_meta` opens a session in (unified Grok Build). */
+function metaMode(s, meta) {
+  if (!GROK || !meta) return;
+  s.meta = meta;
+  if (meta.yoloMode === true) s.mode = 'always-approve';
+  else if (meta.autoMode === true) s.mode = 'auto';
+}
 const effort = (id, label, isDefault = false) => ({
   id,
   value: id,
@@ -243,7 +267,7 @@ const THOUGHT_LEVELS = [
   { value: 'medium', name: 'Medium' },
   { value: 'deep', name: 'Deep think' },
 ];
-const modesState = (s) => ({ availableModes: MODES, currentModeId: s.mode });
+const modesState = (s) => ({ availableModes: modesOf(), currentModeId: s.mode });
 
 /** Send a session/update and keep it for session/load replay. */
 function update(s, upd, { keep = true } = {}) {
@@ -707,7 +731,7 @@ async function runTests(c) {
     rawInput: { command: 'npm test', description: 'Run the tests' },
   };
   c.tool(id, toolCall);
-  const auto = c.s.mode === 'yolo' || alwaysAllowed.has('execute');
+  const auto = yolo(c.s) || alwaysAllowed.has('execute');
   const answer = await c.permission(toolCall, auto);
   c.check();
   if (answer === 'cancelled') throw new Aborted();
@@ -773,7 +797,7 @@ async function editFile(c) {
     rawInput: { file_path: target },
   };
   c.tool(id, toolCall);
-  const auto = c.s.mode === 'yolo' || c.s.mode === 'autoEdit' || alwaysAllowed.has('edit');
+  const auto = yolo(c.s) || c.s.mode === 'autoEdit' || alwaysAllowed.has('edit');
   const answer = await c.permission(toolCall, auto);
   c.check();
   if (answer === 'cancelled') throw new Aborted();
@@ -830,7 +854,7 @@ async function terminal(c) {
     rawInput: { command: 'echo hello from a terminal && ls' },
   };
   c.tool(id, toolCall);
-  const answer = await c.permission(toolCall, c.s.mode === 'yolo' || alwaysAllowed.has('execute'));
+  const answer = await c.permission(toolCall, yolo(c.s) || alwaysAllowed.has('execute'));
   c.check();
   if (answer === 'cancelled') throw new Aborted();
   if (answer === 'deny') {
@@ -994,6 +1018,425 @@ async function askMe(c) {
   await c.say(`Received: ${JSON.stringify(r.content)}`);
 }
 
+// ------------------------------------------------- unified Grok Build 2.0.x
+// What a run of the real 2.0.7 showed (see packages/daemon/src/agents/acp/grok.ts): tool calls
+// without a top-level `name` (it is in `_meta["x.ai/tool"]` or `rawInput._toolName`), sub-agents
+// that work in sessions of their own after the turn that started them ended, questions and plans
+// as requests of its own, background shells announced with `x.ai/task_*`, turns it starts by
+// itself, `_meta.yoloMode` / `autoMode` on a session. The payloads of its own requests and
+// notifications were not captured: these are the shapes wandr reads (guesses, see the README).
+
+/** Work going on after its turn ended (sub-agents, shells, reminders): a cancel stops it. */
+const grokWork = new Set();
+
+/** Runs `run(stopped)` in the background, outside any turn. */
+function grokJob(run) {
+  const { promise: stopped, resolve } = Promise.withResolvers();
+  const j = { stop: () => resolve(true) };
+  grokWork.add(j);
+  void run(stopped).finally(() => grokWork.delete(j));
+}
+
+const note = (method, params) => send({ method, params });
+const childUpdate = (sid, upd, via = 'session/update') => note(via, { sessionId: sid, update: upd });
+const grokOptions3 = [
+  { optionId: 'allow-once', name: 'Allow', kind: 'allow_once' },
+  { optionId: 'allow-always', name: 'Always allow', kind: 'allow_always' },
+  { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+];
+const grokYolo = (s) => s.mode === 'always-approve';
+
+/**
+ * A sub-agent in the background, the way unified Grok runs one: a call with only `rawInput`
+ * (`prompt`, `description`, `run_in_background`, `model`) that completes at once with its
+ * subagent_id, then the sub-agent's own session at work after the turn ended. It asks about a
+ * command in its session, and about another under the parent's session id (that call is never
+ * reported again); then it is done, and the parent wakes on that news with a turn of its own.
+ */
+async function grokSubagent(c) {
+  const s = c.s;
+  const id = `call_${randomUUID().slice(0, 8)}`;
+  const subId = randomUUID();
+  const childSid = `child_${randomUUID().slice(0, 8)}`;
+  const rawInput = {
+    prompt: 'List the files in src and read the README.',
+    description: 'Explore the repo',
+    run_in_background: true,
+    model: 'grok-4.6',
+  };
+  c.tool(id, { title: 'task', kind: 'other', status: 'pending', rawInput });
+  c.toolUpdate(id, {
+    status: 'completed',
+    content: [
+      {
+        type: 'content',
+        content: { type: 'text', text: `Subagent started in background.\nsubagent_id: ${subId}` },
+      },
+    ],
+  });
+  await c.say('I started a subagent to explore the repo.');
+  grokJob(async (stopped) => {
+    const halt = () => Promise.race([stopped, sleep(0).then(() => false)]);
+    await sleep(400);
+    note('x.ai/session_notification', {
+      sessionId: s.id,
+      notification: {
+        type: 'subagent_started',
+        subagentId: subId,
+        childSessionId: childSid,
+        parentToolCallId: id,
+      },
+    });
+    // A command in its own session, asked about there.
+    const a = `call_${randomUUID().slice(0, 8)}`;
+    const callA = {
+      toolCallId: a,
+      title: 'ls src',
+      kind: 'execute',
+      status: 'pending',
+      rawInput: { command: 'ls src' },
+    };
+    childUpdate(childSid, { sessionUpdate: 'tool_call', ...callA }, 'x.ai/session/update');
+    const okA = grokYolo(s)
+      ? true
+      : (
+          await request('session/request_permission', {
+            sessionId: childSid,
+            toolCall: callA,
+            options: grokOptions3,
+          })
+        )?.result?.outcome?.optionId?.startsWith('allow');
+    if (await halt()) return;
+    childUpdate(childSid, { sessionUpdate: 'tool_call_update', toolCallId: a, status: 'in_progress' });
+    await sleep(300);
+    childUpdate(childSid, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: a,
+      status: okA ? 'completed' : 'failed',
+      content: [
+        { type: 'content', content: { type: 'text', text: okA ? 'main.js\nmath.js\n' : 'Rejected' } },
+      ],
+    });
+    // One asked about under the parent's id, for a call nobody reports: nothing ends it.
+    if (!grokYolo(s)) {
+      const b = `call_${randomUUID().slice(0, 8)}`;
+      await request('session/request_permission', {
+        sessionId: s.id,
+        toolCall: {
+          toolCallId: b,
+          title: 'cat README.md',
+          kind: 'execute',
+          status: 'pending',
+          rawInput: { command: 'cat README.md' },
+        },
+        options: grokOptions3,
+      });
+      if (await halt()) return;
+    }
+    const messageId = randomUUID();
+    for (const w of ['Found ', 'main.js ', 'and ', 'math.js.'])
+      childUpdate(childSid, {
+        sessionUpdate: 'agent_message_chunk',
+        messageId,
+        content: { type: 'text', text: w },
+      });
+    if (await Promise.race([stopped, sleep(1500).then(() => false)])) return;
+    note('x.ai/session_notification', {
+      sessionId: s.id,
+      notification: {
+        type: 'subagent_completed',
+        subagentId: subId,
+        status: 'completed',
+        result: 'src has main.js and math.js.',
+      },
+    });
+    await grokWake(
+      s,
+      `<system-reminder>Subagent ${subId} completed.</system-reminder>`,
+      'The subagent found main.js and math.js.',
+    );
+  });
+}
+
+/** A turn it starts by itself: the news it woke on (hidden from the scrollback), then its answer. */
+async function grokWake(s, news, answer, extra) {
+  await sleep(200);
+  update(s, {
+    sessionUpdate: 'user_message_chunk',
+    messageId: randomUUID(),
+    content: { type: 'text', text: news },
+    _meta: { hideFromScrollback: true },
+  });
+  if (extra) await extra();
+  const messageId = randomUUID();
+  for (const w of answer.split(/(?<= )/)) {
+    update(s, { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: w } });
+    await sleep(40);
+  }
+  s.updatedAt = new Date().toISOString();
+  save(s);
+}
+
+/** A question: `x.ai/ask_user_question` to a client that says it shows them, else (or `cursor`) `cursor/ask_question`. */
+async function grokAsk(c, how) {
+  const id = `call_${randomUUID().slice(0, 8)}`;
+  c.tool(id, {
+    title: 'Ask a question',
+    kind: 'other',
+    status: 'in_progress',
+    rawInput: { _toolName: 'askQuestion' },
+  });
+  const xai = how !== 'cursor' && clientCaps['_meta']?.askUserQuestion === true;
+  const method = xai ? 'x.ai/ask_user_question' : 'cursor/ask_question';
+  const res = xai
+    ? await request(method, {
+        sessionId: c.s.id,
+        toolCallId: id,
+        questions: [
+          {
+            question: 'Which color?',
+            header: 'Color',
+            options: [{ label: 'Blue', description: 'Calm' }, { label: 'Red' }],
+            multiSelect: false,
+          },
+          {
+            question: 'Which platforms?',
+            header: 'Platforms',
+            options: [{ label: 'iOS' }, { label: 'Android' }, { label: 'Web' }],
+            multiSelect: true,
+          },
+        ],
+      })
+    : await request(method, {
+        sessionId: c.s.id,
+        toolCallId: id,
+        title: 'A few questions',
+        questions: [
+          {
+            id: 'color',
+            prompt: 'Which color?',
+            options: [
+              { id: 'blue', label: 'Blue' },
+              { id: 'red', label: 'Red' },
+            ],
+            allowMultiple: false,
+          },
+          {
+            id: 'platforms',
+            prompt: 'Which platforms?',
+            options: [
+              { id: 'ios', label: 'iOS' },
+              { id: 'android', label: 'Android' },
+              { id: 'web', label: 'Web' },
+            ],
+            allowMultiple: true,
+          },
+        ],
+      });
+  c.toolUpdate(id, { status: 'completed' });
+  if (res.error) {
+    await c.say(`Failed to reach the client for user question: ${res.error.message}`);
+    return;
+  }
+  await c.say(`Received (${method}): ${JSON.stringify(res.result)}`);
+}
+
+/** A plan to approve: `x.ai/exit_plan_mode`, or (`cursor`) `cursor/create_plan`. */
+async function grokPlan(c, how) {
+  await c.say('Here is my plan. ');
+  const id = `call_${randomUUID().slice(0, 8)}`;
+  c.tool(id, {
+    title: 'Create plan',
+    kind: 'other',
+    status: 'in_progress',
+    rawInput: { _toolName: 'createPlan' },
+  });
+  const text = '# Fix add\n\n1. Return `a + b` instead of `a - b`.\n2. Run the tests.';
+  const cursor = how === 'cursor';
+  const res = cursor
+    ? await request('cursor/create_plan', {
+        sessionId: c.s.id,
+        toolCallId: id,
+        name: 'Fix add',
+        overview: 'Fix the subtraction bug in add().',
+        plan: text,
+        todos: [
+          { id: '1', content: 'Return a + b' },
+          { id: '2', content: 'Run the tests' },
+        ],
+      })
+    : await request('x.ai/exit_plan_mode', { sessionId: c.s.id, toolCallId: id, plan: text });
+  c.toolUpdate(id, { status: 'completed' });
+  const r = res.result ?? {};
+  const approved = cursor ? r.outcome?.outcome === 'accepted' : r.approved === true;
+  const feedback = cursor ? r.outcome?.reason : r.feedback;
+  await c.say(
+    res.error
+      ? `No answer: ${res.error.message}`
+      : approved
+        ? 'Plan approved; starting.'
+        : `Revising the plan${feedback ? `: ${feedback}` : ''}.`,
+  );
+}
+
+/** updateTodos three times: the whole list, then two updates of some of it (`merge`, no text). */
+async function grokTodos(c) {
+  const lists = [
+    {
+      todos: [
+        { id: '1', content: 'Read the code', status: 'TODO_STATUS_IN_PROGRESS' },
+        { id: '2', content: 'Fix add', status: 'TODO_STATUS_PENDING' },
+        { id: '3', content: 'Run the tests', status: 'TODO_STATUS_PENDING' },
+      ],
+    },
+    {
+      merge: true,
+      todos: [
+        { id: '1', status: 'TODO_STATUS_COMPLETED' },
+        { id: '2', status: 'TODO_STATUS_IN_PROGRESS' },
+      ],
+    },
+    {
+      merge: true,
+      todos: [
+        { id: '2', status: 'TODO_STATUS_COMPLETED' },
+        { id: '3', status: 'TODO_STATUS_COMPLETED' },
+      ],
+    },
+  ];
+  for (const l of lists) {
+    const id = `call_${randomUUID().slice(0, 8)}`;
+    c.tool(id, {
+      title: 'Update todos',
+      kind: 'other',
+      status: 'completed',
+      rawInput: { _toolName: 'updateTodos', ...l },
+      _meta: { 'x.ai/tool': { name: 'updateTodos' } },
+    });
+    await sleep(400);
+  }
+  await c.say('All done.');
+}
+
+/** A folder listing (ListDir) and a Grep whose pattern has a `*`: `variant` says it is a Grep. */
+async function grokLookAround(c) {
+  const a = `call_${randomUUID().slice(0, 8)}`;
+  c.tool(a, {
+    title: 'List src',
+    kind: 'read',
+    status: 'in_progress',
+    rawInput: { _toolName: 'ListDir', target_directory: path.join(c.s.cwd, 'src') },
+  });
+  c.toolUpdate(a, {
+    status: 'completed',
+    content: [{ type: 'content', content: { type: 'text', text: 'main.js\nmath.js' } }],
+  });
+  const b = `call_${randomUUID().slice(0, 8)}`;
+  const rawInput = { variant: 'Grep', pattern: 'TODO*', path: c.s.cwd };
+  c.tool(b, { title: 'Grep', kind: 'search', status: 'in_progress', rawInput });
+  await sleep(300);
+  c.toolUpdate(b, {
+    status: 'completed',
+    content: [{ type: 'content', content: { type: 'text', text: 'src/app.ts:3: // TODO later' } }],
+  });
+  await c.say('Looked around.');
+}
+
+/**
+ * A shell left in the background: its call completes at once, `x.ai/task_backgrounded` names
+ * its task, `x.ai/task_output` brings what it prints, and `x.ai/task_completed` its end; the
+ * agent wakes on that with a turn of its own.
+ */
+async function grokDevServer(c) {
+  const s = c.s;
+  const id = `call_${randomUUID().slice(0, 8)}`;
+  const taskId = `shell_${randomUUID().slice(0, 8)}`;
+  c.tool(id, {
+    title: 'npm run dev',
+    kind: 'execute',
+    status: 'in_progress',
+    rawInput: { command: 'npm run dev', is_background: true },
+    _meta: { 'x.ai/tool': { name: 'Shell' } },
+  });
+  c.toolUpdate(id, {
+    status: 'completed',
+    content: [
+      { type: 'content', content: { type: 'text', text: `Running in background (task id ${taskId}).` } },
+    ],
+  });
+  note('x.ai/task_backgrounded', { sessionId: s.id, taskId, toolCallId: id, command: 'npm run dev' });
+  await c.say('Started the dev server in the background.');
+  grokJob(async (stopped) => {
+    for (const chunk of ['ready on http://localhost:5173\n', 'compiled in 120ms\n']) {
+      if (await Promise.race([stopped, sleep(700).then(() => false)])) return;
+      note('x.ai/task_output', { sessionId: s.id, taskId, chunk });
+    }
+    const killed = await Promise.race([stopped, sleep(4000).then(() => false)]);
+    note('x.ai/task_completed', {
+      sessionId: s.id,
+      taskId,
+      status: killed ? 'cancelled' : 'completed',
+      exitCode: killed ? 130 : 0,
+      output: 'ready on http://localhost:5173\ncompiled in 120ms\nserver closed\n',
+    });
+    if (!killed)
+      await grokWake(
+        s,
+        `<system-reminder>Background task ${taskId} exited with code 0.</system-reminder>`,
+        'The dev server exited.',
+      );
+  });
+}
+
+/** A reminder: the turn ends, then the agent wakes by itself, runs a command and says so. */
+async function grokRemind(c) {
+  const s = c.s;
+  await c.say('I will remind you in a moment.');
+  grokJob(async (stopped) => {
+    if (await Promise.race([stopped, sleep(800).then(() => false)])) return;
+    await grokWake(
+      s,
+      '<system-reminder>The timer fired.</system-reminder>',
+      'Reminder: stretch your legs.',
+      async () => {
+        const id = `call_${randomUUID().slice(0, 8)}`;
+        update(s, {
+          sessionUpdate: 'tool_call',
+          toolCallId: id,
+          title: 'date',
+          kind: 'execute',
+          status: 'in_progress',
+          rawInput: { command: 'date' },
+        });
+        await sleep(300);
+        update(s, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: id,
+          status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: 'Thu Dec  3 12:00:00 UTC 2026' } }],
+        });
+      },
+    );
+  });
+}
+
+const GROK_SCENARIOS = [
+  [
+    /permission mode/i,
+    (c) => c.say(`Permission mode: **${c.s.mode}**; _meta: ${JSON.stringify(c.s.meta ?? {})}`),
+  ],
+  [/how were you started/i, (c) => c.say(`Started with: ${argv.join(' ')}`)],
+  [/spawn a subagent/i, grokSubagent],
+  [/ask the cursor way/i, (c) => grokAsk(c, 'cursor')],
+  [/ask me/i, (c) => grokAsk(c, 'xai')],
+  [/plan the cursor way/i, (c) => grokPlan(c, 'cursor')],
+  [/make a plan/i, (c) => grokPlan(c, 'xai')],
+  [/track todos/i, grokTodos],
+  [/look around/i, grokLookAround],
+  [/dev server/i, grokDevServer],
+  [/remind me/i, grokRemind],
+];
+
 const COMMANDS = [
   { name: 'init', description: 'Create AGENTS.md' },
   { name: 'help', description: 'List the commands', input: null },
@@ -1146,7 +1589,9 @@ async function prompt(id, params) {
   try {
     const work = (async () => {
       await busy;
-      const found = SCENARIOS.find(([re]) => re.test(text));
+      const found =
+        (GROK ? GROK_SCENARIOS.find(([re]) => re.test(text)) : undefined) ??
+        SCENARIOS.find(([re]) => re.test(text));
       if (midStep) await c.say(EXECUTOR_ERROR);
       else if (found) await found[1](c);
       else {
@@ -1212,7 +1657,7 @@ async function prompt(id, params) {
 }
 
 function sessionState(s) {
-  if (GROK) return { models: grokModels(s), configOptions: configOptions(s) };
+  if (GROK) return { models: grokModels(s), modes: modesState(s), configOptions: configOptions(s) };
   return { modes: modesState(s), configOptions: configOptions(s) };
 }
 
@@ -1235,7 +1680,9 @@ async function onMessage(msg) {
           loadSession: !noResume,
           promptCapabilities: { image: true, audio: false, embeddedContext: true },
           mcpCapabilities: { http: false, sse: false },
-          sessionCapabilities: noResume ? {} : { list: {}, resume: {}, close: {} },
+          sessionCapabilities: noResume
+            ? {}
+            : { list: {}, resume: {}, close: {}, ...(GROK ? { fork: {} } : {}) },
         },
         authMethods: GROK
           ? [{ id: 'grok.com', name: 'Grok.com', description: 'Sign in with Grok.com' }]
@@ -1272,6 +1719,7 @@ async function onMessage(msg) {
         history: [],
         updatedAt: new Date().toISOString(),
       };
+      metaMode(s, params['_meta']);
       sessions.set(s.id, s);
       save(s);
       result(id, { sessionId: s.id, ...sessionState(s) });
@@ -1297,6 +1745,7 @@ async function onMessage(msg) {
         return rpcError(id, -32603, `Session not found: ${params.sessionId}`);
       if (!stored) return rpcError(id, -32002, `Session ${params.sessionId} not found`);
       stored.cwd = params.cwd ?? stored.cwd;
+      metaMode(stored, params['_meta']);
       sessions.set(stored.id, stored);
       if (method === 'session/load') {
         for (const upd of stored.history) {
@@ -1326,9 +1775,26 @@ async function onMessage(msg) {
     case 'session/close':
       sessions.delete(params.sessionId);
       return result(id, {});
+    case 'session/fork': {
+      // Unified Grok Build: a new conversation that starts as a copy of this one.
+      if (!GROK) return rpcError(id, -32601, `Method not found: ${method}`);
+      const from = sessions.get(params.sessionId) ?? loadStored(params.sessionId);
+      if (!from) return rpcError(id, -32002, `Session ${params.sessionId} not found`);
+      const s = {
+        ...structuredClone(from),
+        id: `fake_${randomUUID()}`,
+        cwd: params.cwd ?? from.cwd,
+        title: '',
+        updatedAt: new Date().toISOString(),
+      };
+      metaMode(s, params['_meta']);
+      sessions.set(s.id, s);
+      save(s);
+      return result(id, { sessionId: s.id, ...sessionState(s) });
+    }
     case 'session/set_mode': {
       const s = sessions.get(params.sessionId);
-      if (!s || !MODES.some((m) => m.id === params.modeId)) return rpcError(id, -32602, 'Invalid mode');
+      if (!s || !modesOf().some((m) => m.id === params.modeId)) return rpcError(id, -32602, 'Invalid mode');
       s.mode = params.modeId;
       result(id, {});
       update(s, { sessionUpdate: 'current_mode_update', currentModeId: s.mode }, { keep: false });
@@ -1360,6 +1826,8 @@ async function onMessage(msg) {
       if (current && current.sessionId === params.sessionId) current.aborted = true;
       // agy 1.5.10: "canceling or closing now stops" the session's sub-agents and background tasks.
       if (AGY) for (const j of jobs) j.stop();
+      // Unified Grok Build: so do its sub-agents and background shells.
+      if (GROK) for (const j of grokWork) j.stop();
       return undefined;
     default:
       if (id !== undefined) return rpcError(id, -32601, `Method not found: ${method}`);
