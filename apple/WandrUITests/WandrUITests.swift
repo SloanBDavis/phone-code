@@ -464,6 +464,41 @@ final class WandrUITests: XCTestCase {
       return false
     }
 
+    /// A browser panel is a real browser: a native web view the app lays over the panel,
+    /// which loads the page (here the daemon's health check) and tells the panel where it is.
+    func test04MacShellBrowser() throws {
+      try XCTSkipIf(stateHome == nil, "needs PC_UITEST_HOME")
+      launch()
+      XCTAssertTrue(inPage("Message").waitForExistence(timeout: 30), "the page did not get to a chat")
+      // The new chat's Browser pick (its label is "Browser" and what it opens).
+      let pick = app.webViews.descendants(matching: .any)
+        .matching(NSPredicate(format: "label BEGINSWITH %@", "Browser")).firstMatch
+      XCTAssertTrue(pick.waitForExistence(timeout: 10), "no Browser pick in a new chat")
+      pick.click()
+      let address = inPage("Address")
+      XCTAssertTrue(address.waitForExistence(timeout: 10), "no address field")
+      address.click()
+      let host = daemon.replacingOccurrences(of: "http://", with: "")
+      address.typeText("\(host)/api/health\n")
+      let view = el("browser-view")
+      XCTAssertTrue(view.waitForExistence(timeout: 20), "no browser view over the panel")
+      let body = view.descendants(matching: .any)
+        .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "version", "version")).firstMatch
+      let loaded = body.waitForExistence(timeout: 20)
+      sleep(1)
+      shot("08-shell-browser")
+      if !loaded {
+        for line in app.windows.firstMatch.debugDescription.split(separator: "\n").prefix(160) {
+          print("PCDIAG \(line)")
+        }
+      }
+      XCTAssertTrue(loaded, "the browser view did not load the page")
+      // The panel's toolbar shows where the view is: the site, while the field is not edited.
+      let shown = app.webViews.descendants(matching: .textField)
+        .matching(NSPredicate(format: "value == %@", host)).firstMatch
+      XCTAssertTrue(shown.waitForExistence(timeout: 10), "the panel did not hear where the browser view is")
+    }
+
     func test02MacShellPairAPhone() throws {
       try XCTSkipIf(stateHome == nil, "needs PC_UITEST_HOME")
       launch()

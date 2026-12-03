@@ -59,7 +59,7 @@
       Coordinator(base: creds.baseURL, local: canPair ? stateDir : nil, deviceId: creds.deviceId)
     }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> ShellView {
       let config = WKWebViewConfiguration()
       config.websiteDataStore = .default()
       config.userContentController.addUserScript(
@@ -78,7 +78,9 @@
         web.isInspectable = true
       #endif
       web.setAccessibilityIdentifier("web-shell")
-      context.coordinator.attach(web)
+      // The browser panels' own web views (BrowserViews.swift), laid over the page.
+      let browsers = BrowserViews(shell: web)
+      context.coordinator.attach(web, browsers: browsers)
       // The page is served by the wandr this app runs: nothing of it is worth keeping
       // from last time. A cached copy (the web app's own offline cache, made for phones)
       // would show the previous version's interface after an update. What the page stores
@@ -91,20 +93,21 @@
       config.websiteDataStore.removeData(ofTypes: stale, modifiedSince: .distantPast) { [weak web] in
         web?.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
       }
-      return web
+      return ShellView(web: web, browsers: browsers.layer)
     }
 
-    func updateNSView(_ web: WKWebView, context: Context) {}
+    func updateNSView(_ view: ShellView, context: Context) {}
 
-    static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
-      web.configuration.userContentController.removeScriptMessageHandler(
+    static func dismantleNSView(_ view: ShellView, coordinator: Coordinator) {
+      view.web.configuration.userContentController.removeScriptMessageHandler(
         forName: Coordinator.handlerName, contentWorld: .page)
       coordinator.detach()
     }
 
     /// Runs before the page's own code: the pairing this app already has
     /// becomes the web app's (its `pc.creds`), and the page learns it is
-    /// inside the Mac app (`html.mac-app`).
+    /// inside the Mac app (`html.mac-app`) and what the app does natively
+    /// (`wandrNative`: `browser`, the version of its browser views).
     static func bootScript(_ creds: HostCredentials, local: Bool) -> String {
       let payload: [String: Any] = [
         "token": creds.token,
@@ -124,6 +127,7 @@
           } catch (e) {}
           window.__wandrShell = 'mac';
           window.__wandrLocal = \(local);
+          window.wandrNative = { browser: 1 };
           var mark = function () { document.documentElement.classList.add('mac-app'); };
           if (document.documentElement) mark();
           else new MutationObserver(function (_, o) {
@@ -145,6 +149,8 @@
       private let local: URL?
       private let deviceId: String
       private weak var web: WKWebView?
+      /// The browser panels' web views, over the page.
+      private var browsers: BrowserViews?
       private var observers: [NSObjectProtocol] = []
       private var retry: Task<Void, Never>?
 
@@ -154,8 +160,9 @@
         self.deviceId = deviceId
       }
 
-      func attach(_ web: WKWebView) {
+      func attach(_ web: WKWebView, browsers: BrowserViews) {
         self.web = web
+        self.browsers = browsers
         let center = NotificationCenter.default
         observers.append(
           center.addObserver(forName: .shellReload, object: nil, queue: .main) { [weak self] _ in
@@ -173,6 +180,7 @@
       }
 
       func detach() {
+        browsers?.removeAll()
         retry?.cancel()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
@@ -182,7 +190,27 @@
         web?.evaluateJavaScript(js, completionHandler: nil)
       }
 
+      /// The menu's Reload (⌘R): with a browser panel focused, that page's; else the app's page.
+      /// The page answers whether it took it; one that does not answer soon (an older page,
+      /// or one that hangs) is reloaded.
       private func reload() {
+        guard let web, web.url != nil else { return reloadPage() }
+        let answer = Once()
+        let ask = "window.wandrCommand ? window.wandrCommand('browserReload') === true : false"
+        web.evaluateJavaScript(ask) { [weak self] result, _ in
+          let took = (result as? Bool) == true
+          MainActor.assumeIsolated {
+            guard answer.first() else { return }
+            if !took { self?.reloadPage() }
+          }
+        }
+        Task { [weak self] in
+          try? await Task.sleep(for: .seconds(1))
+          if answer.first() { self?.reloadPage() }
+        }
+      }
+
+      private func reloadPage() {
         guard let web else { return }
         if web.url == nil { web.load(URLRequest(url: base)) } else { web.reload() }
       }
@@ -218,6 +246,11 @@
         return .cancel
       }
 
+      func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        // The page is replaced (reloaded, wandr restarted): its browser panels' views go with it.
+        browsers?.removeAll()
+      }
+
       func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         // A download turns its navigation into one: nothing failed.
         if (error as NSError).code == 102 /* WebKitErrorFrameLoadInterruptedByPolicyChange */ { return }
@@ -238,26 +271,11 @@
       func download(
         _ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String
       ) async -> URL? {
-        let fm = FileManager.default
-        guard let dir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return nil }
-        let name = (suggestedFilename as NSString).lastPathComponent
-        let base = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
-        var url = dir.appendingPathComponent(name.isEmpty ? "download" : name)
-        var n = 2
-        while fm.fileExists(atPath: url.path) {
-          url = dir.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
-          n += 1
-        }
-        return url
+        Downloads.destination(for: suggestedFilename)
       }
 
       func downloadDidFinish(_ download: WKDownload) {
-        // The Downloads stack in the Dock bounces, as for Safari's downloads.
-        if let path = download.progress.fileURL?.path {
-          DistributedNotificationCenter.default().post(
-            name: .init("com.apple.DownloadFileFinished"), object: path)
-        }
+        Downloads.finished(download)
       }
 
       func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -265,7 +283,8 @@
       }
 
       func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        reload()
+        browsers?.removeAll()
+        reloadPage()
       }
 
       // MARK: what the page asks the app for
@@ -274,7 +293,8 @@
       /// (`pairPhone`), the devices paired with this Mac's wandr (`devices`,
       /// `revokeDevice`), the app's updates (`update`, `checkForUpdates`, `installUpdate`,
       /// `setUpdateChannel`),
-      /// opening the app at login (`openAtLogin`, `setOpenAtLogin`).
+      /// opening the app at login (`openAtLogin`, `setOpenAtLogin`), and the browser
+      /// panels' web views (`browser.*`, BrowserViews.swift).
       func userContentController(
         _ controller: WKUserContentController, didReceive message: WKScriptMessage
       ) async -> (Any?, String?) {
@@ -347,6 +367,7 @@
             return (nil, error.localizedDescription)
           }
         default:
+          if type.hasPrefix("browser."), let browsers { return await browsers.handle(type, body) }
           return (nil, "unknown request \(type)")
         }
       }
@@ -411,6 +432,19 @@
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
       }
+    }
+  }
+
+  /// Something that happens once, of two ways it could (an answer, or a timeout).
+  @MainActor
+  final class Once {
+    private var done = false
+
+    /// True the first time only.
+    func first() -> Bool {
+      if done { return false }
+      done = true
+      return true
     }
   }
 

@@ -589,6 +589,10 @@
         page("Next Tile", "nextTile", .rightArrow, [.command, .option])
         page("Close Tile", "closeTile", "w", [.command, .option])
         Divider()
+        // A browser panel's, when one is the focused tile (the page does nothing otherwise).
+        page("Back", "browserBack", "[")
+        page("Forward", "browserForward", "]")
+        // A focused browser panel's page; else the app's page.
         Button("Reload") {
           NotificationCenter.default.post(name: .shellReload, object: nil)
         }
