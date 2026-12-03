@@ -1,7 +1,7 @@
 import type { SessionInfo } from '@wandr/protocol';
 import { alertDialog, toast } from '../ui/overlay';
 import { client } from './client';
-import { closeSession, openChat } from './nav';
+import { closeSession, openFromList } from './nav';
 import { chatOf, dropChat, host, sessions } from './state';
 import { copyText, haptic } from './util';
 
@@ -28,10 +28,12 @@ export async function deleteSession(s: SessionInfo): Promise<void> {
     message:
       s.kind === 'terminal'
         ? 'The shell and anything running in it will be stopped.'
-        : s.worktree === undefined
-          ? 'The agent process on your computer will be stopped.'
-          : // Files git ignores (.env, local databases, build output) are not changes: they go.
-            'The agent process on your computer will be stopped. Its worktree is removed unless it has changes not committed, and files git ignores in it go with it. Its branch stays.',
+        : s.kind === 'browser'
+          ? 'Only the panel goes: nothing runs in it.'
+          : s.worktree === undefined
+            ? 'The agent process on your computer will be stopped.'
+            : // Files git ignores (.env, local databases, build output) are not changes: they go.
+              'The agent process on your computer will be stopped. Its worktree is removed unless it has changes not committed, and files git ignores in it go with it. Its branch stays.',
     confirm: 'Delete',
     destructive: true,
     testid: 'delete-dialog',
@@ -88,11 +90,14 @@ export async function archiveSession(s: SessionInfo, archived = true): Promise<v
   }
 }
 
-/** Open a chat from "All chats": it joins the sidebar again if it was archived. */
-export function openSession(id: string): void {
+/**
+ * Open a chat from the sidebar or "All chats" (it joins the sidebar again if it was
+ * archived). `canTile`: the screen is wide enough for tiles, so they are put away or brought back.
+ */
+export function openSession(id: string, canTile = false): void {
   const s = sessions.value.find((x) => x.id === id);
   if (s?.archived) void archiveSession(s, false);
-  openChat(id);
+  openFromList(id, canTile);
 }
 
 export function lastResponse(sessionId: string): string | null {

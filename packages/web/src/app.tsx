@@ -23,6 +23,7 @@ import { lazy } from './ui/lazy';
 import { OverlayHost } from './ui/overlay';
 
 export const TerminalScreen = lazy(() => import('./screens/terminal'), LoadingScreen);
+const BrowserScreen = lazy(() => import('./screens/browser'), LoadingScreen);
 
 function PaneBody({ p, top }: { p: Pane; top: boolean }): JSX.Element {
   const r = p.r;
@@ -34,6 +35,7 @@ function PaneBody({ p, top }: { p: Pane; top: boolean }): JSX.Element {
   }, [gone, p.k]);
   if (r.name === 'session' && !s) return <LoadingScreen />;
   if (s?.kind === 'terminal') return <TerminalScreen sessionId={s.id} top={top} />;
+  if (s?.kind === 'browser') return <BrowserScreen sessionId={s.id} top={top} />;
   return <ChatScreen session={s} />;
 }
 

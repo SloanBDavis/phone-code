@@ -18,7 +18,7 @@ test('demo mode: the main flows render without errors', async ({ newPhone }) => 
   await phone.page.goto('/?demo=1');
   // Opens into a ready new chat.
   await expect(phone.testId('screen-chat')).toHaveAttribute('data-draft', 'true');
-  await expect(phone.testId('starter')).not.toHaveCount(0);
+  await expect(phone.testId('quick-pick')).not.toHaveCount(0);
   await shot(phone, 'demo-new-chat');
   await openSidebar(phone);
   await expect(phone.testId('demo-banner')).toBeVisible();

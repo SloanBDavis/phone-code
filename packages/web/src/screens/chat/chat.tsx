@@ -16,14 +16,19 @@ import { awayLabel, connectionOf } from '../../lib/connection';
 import {
   draft,
   draftHost,
+  draftMachine,
   draftRepo,
   draftWorktree,
   harnessList,
+  openBrowser,
   openTerminal,
+  pickHarness,
+  quickHarnesses,
   refreshHost,
   retryStart,
   starting,
 } from '../../lib/harness';
+import { moveInList } from '../../lib/keys';
 import { openChat } from '../../lib/nav';
 import { canSideChat, composerInsert, sendToMain, startSideChat } from '../../lib/side';
 import { chatOf, conn, host, isDemo, sessionById } from '../../lib/state';
@@ -33,7 +38,7 @@ import { TopBar } from '../../ui/chrome';
 import { usePaneButtons } from '../../ui/drawer';
 import { GlassButton, GlassSurface } from '../../ui/glass';
 import { openChanges } from './changes';
-import { Glyph } from '../../ui/glyph';
+import { Glyph, agentGlyph } from '../../ui/glyph';
 import { Icon, Spinner } from '../../ui/icons';
 import { openMenu, toast } from '../../ui/overlay';
 import { askPreviewPort, useServers } from '../preview/strip';
@@ -58,12 +63,6 @@ const CURSOR_STATUS_LABEL = {
   idle: 'Continue in Cursor',
   waiting: 'Waiting for your reply',
 } as const;
-
-const STARTERS = [
-  'Explain how this project is organized',
-  'Find and fix a failing test',
-  'Review my uncommitted changes',
-];
 
 /** Plain http, said once, in the first new chat: what is limited and how to fix it. */
 function HttpNote(): JSX.Element | null {
@@ -142,8 +141,94 @@ function CursorSuggestion(): JSX.Element | null {
   );
 }
 
-/** A new chat before its first message: what it will run, a few ideas, or how to set up an agent. */
-function NewChatEmpty({ onStarter }: { onStarter: (t: string) => void }): JSX.Element {
+/** One choice on the new chat screen: a glyph, a name, and a check on the one this chat is set to. */
+function QuickPick({
+  pick,
+  glyph,
+  label,
+  hint,
+  current = false,
+  onPick,
+}: {
+  pick: string;
+  glyph: string;
+  label: string;
+  hint?: string;
+  current?: boolean;
+  onPick: () => void;
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      class={`quick-pick ${current ? 'current' : ''}`}
+      data-testid="quick-pick"
+      data-pick={pick}
+      data-current={current}
+      aria-pressed={current}
+      onClick={onPick}
+      onKeyDown={(e) => moveInList(e, e.currentTarget.closest('.quick-picks') ?? document, '.quick-pick')}
+    >
+      <Glyph kind={glyph} size={30} />
+      <span class="quick-pick-label">{label}</span>
+      {hint !== undefined && <span class="quick-pick-hint">{hint}</span>}
+      {current && <Icon name="check" size={17} stroke={2.6} class="quick-pick-check" />}
+    </button>
+  );
+}
+
+/** A terminal in the new chat's folder and computer, or a browser (on this computer). */
+function ToolPicks(): JSX.Element {
+  const linked = draftMachine.value !== null;
+  return (
+    <div class="quick-group">
+      <QuickPick pick="terminal" glyph="terminal" label="Terminal" onPick={() => void openTerminal()} />
+      <QuickPick
+        pick="browser"
+        glyph="browser"
+        label="Browser"
+        // The new chat is set to a linked computer: the browser is this one's.
+        {...(linked ? { hint: `on ${host.value?.name ?? 'this computer'}` } : {})}
+        onPick={() => void openBrowser()}
+      />
+    </div>
+  );
+}
+
+/**
+ * What a new chat can start as, a tap each: the agents used most recently
+ * (picking one sets this chat to it, as the harness chip does), a terminal and
+ * a browser.
+ */
+function QuickPicks({ onAgent }: { onAgent: () => void }): JSX.Element {
+  const current = draft.value.harness;
+  const agents = quickHarnesses.value;
+  return (
+    <div class="quick-picks" data-testid="quick-picks">
+      {agents.length > 0 && (
+        <div class="quick-group">
+          {agents.map((a) => (
+            <QuickPick
+              key={a.id}
+              pick={a.id}
+              glyph={agentGlyph(a.id)}
+              label={a.name}
+              current={a.id === current}
+              onPick={() => {
+                haptic('light');
+                pickHarness(a.id);
+                onAgent();
+              }}
+            />
+          ))}
+        </div>
+      )}
+      <ToolPicks />
+    </div>
+  );
+}
+
+/** A new chat before its first message: what it will run, what else it could be, or how to set up an agent. */
+function NewChatEmpty({ onAgent }: { onAgent: () => void }): JSX.Element {
   const d = draft.value;
   // The computer it will run on: this one or a linked one.
   const h = draftHost.value;
@@ -155,7 +240,9 @@ function NewChatEmpty({ onStarter }: { onStarter: (t: string) => void }): JSX.El
         <CursorSuggestion />
         <Glyph kind="app" size={58} />
         <h2>No coding agent on {name} yet</h2>
-        <p>Install one on your computer and it shows up here. Meanwhile, the terminal works.</p>
+        <p>
+          Install one on your computer and it shows up here. Meanwhile, the terminal and the browser work.
+        </p>
         <ul class="setup-hints" data-testid="setup-hints">
           {harnessList()
             .filter((x) => !x.available)
@@ -166,10 +253,9 @@ function NewChatEmpty({ onStarter }: { onStarter: (t: string) => void }): JSX.El
               </li>
             ))}
         </ul>
-        <button type="button" class="btn btn-secondary" onClick={() => void openTerminal()}>
-          <Icon name="terminal" size={18} />
-          Open a terminal
-        </button>
+        <div class="quick-picks" data-testid="quick-picks">
+          <ToolPicks />
+        </div>
         <HttpNote />
       </div>
     );
@@ -188,15 +274,7 @@ function NewChatEmpty({ onStarter }: { onStarter: (t: string) => void }): JSX.El
           {d.info.setupHint ?? 'Not installed on this computer.'}
         </p>
       )}
-      {d.info?.available !== false && (
-        <div class="starters">
-          {STARTERS.map((s) => (
-            <button key={s} type="button" class="starter" data-testid="starter" onClick={() => onStarter(s)}>
-              {s}
-            </button>
-          ))}
-        </div>
-      )}
+      <QuickPicks onAgent={onAgent} />
       <HttpNote />
     </div>
   );
@@ -448,10 +526,9 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
             </div>
           ) : (
             <NewChatEmpty
-              onStarter={(t) => {
-                setText(t);
-                soon(() => screenRef.current?.querySelector<HTMLTextAreaElement>('.composer-input')?.focus());
-              }}
+              onAgent={() =>
+                soon(() => screenRef.current?.querySelector<HTMLTextAreaElement>('.composer-input')?.focus())
+              }
             />
           )
         ) : !loaded ? (

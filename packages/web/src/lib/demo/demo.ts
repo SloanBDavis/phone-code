@@ -616,9 +616,13 @@ export class DemoTransport implements Transport {
           p.title ??
           (p.kind === 'terminal'
             ? 'zsh'
-            : p.resumeId
-              ? (history().find((h) => h.resumeId === p.resumeId)?.title ?? 'Resumed session')
-              : 'New session');
+            : p.kind === 'browser'
+              ? p.url === undefined
+                ? 'Browser'
+                : new URL(p.url).host
+              : p.resumeId
+                ? (history().find((h) => h.resumeId === p.resumeId)?.title ?? 'Resumed session')
+                : 'New session');
         const info: SessionInfo = {
           id,
           kind: p.kind,
@@ -629,6 +633,7 @@ export class DemoTransport implements Transport {
           updatedAt: Date.now(),
           status: 'idle',
           ...(parent ? { parentId: parent.id } : {}),
+          ...(p.kind === 'browser' && p.url !== undefined ? { url: p.url } : {}),
           ...(p.worktree ? { worktree: demoWorktree(cwd, p.worktree.name) } : {}),
           ...(box === undefined || p.machine === undefined
             ? {}
@@ -963,6 +968,18 @@ export class DemoTransport implements Transport {
       }
       case 'preview.list':
         this.ok(msg.id, demoServers(msg.sessionId));
+        return;
+      case 'browser.go': {
+        const sim = this.sims.get(msg.sessionId);
+        if (!sim) return this.fail(msg.id, 'Session not found');
+        const url = new URL(msg.url);
+        this.touch(sim, { url: url.href, title: url.host, preview: url.href.replace(/^https?:\/\//, '') });
+        this.ok(msg.id, sim.info);
+        return;
+      }
+      case 'browser.check':
+        // The simulated computer is not on the internet.
+        this.ok(msg.id, { frame: 'unreachable', url: msg.url });
         return;
       case 'preview.open': {
         const ticket = demoPreview(msg.port);

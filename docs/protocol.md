@@ -84,6 +84,8 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `git.createPr`        | `id: string; sessionId: string; title: string; body: string; draft?: boolean`           | Opens a pull request for the branch checked out, pushing it first. Result: GitPr                                                                                                                                                                                                                       |
 | `preview.list`        | `id: string; sessionId?: string`                                                        | Servers listening on this computer that a session's processes started (its agent, its shell, or anything under them), e.g. a dev server on :5173. `sessionId` limits it to that session's. Read every few seconds at most. Result: PreviewServer[]                                                     |
 | `preview.open`        | `id: string; port: number; path?: string`                                               | Opens `http://localhost:<port><path>` through the daemon's preview proxy, on the previews' own origin (`HostInfo.preview`). Any port a program of the user's listens on, except the daemon's own. Fails with the reason when previews have no address. Result: PreviewTicket                           |
+| `browser.go`          | `id: string; sessionId: string; url: string`                                            | A browser's address changed (typed in, or the page moved on): the session keeps it (`SessionInfo.url`) and is named after its host unless renamed. http and https only. Result: SessionInfo                                                                                                            |
+| `browser.check`       | `id: string; url: string`                                                               | Whether a page lets itself be shown in a frame of the app: the daemon asks the site and reads its X-Frame-Options and CSP frame-ancestors. Not for local servers (those go through the preview proxy). Result: BrowserFraming                                                                          |
 | `cursor.connect`      | `id: string`                                                                            | Installs (or removes) wandr's hooks in Cursor's user hooks (~/.cursor/hooks.json, keeping every other hook). Answered with the new `HostInfo.cursor`.                                                                                                                                                  |
 | `cursor.disconnect`   | `id: string`                                                                            |                                                                                                                                                                                                                                                                                                        |
 | `host.info`           | `id: string; machine?: string`                                                          | The host as it is now (what `ready` carried when the socket opened): looks for the agents again, at most every few seconds, so one installed or signed in to since the daemon started shows up without a restart. Result: HostInfo                                                                     |
@@ -155,7 +157,12 @@ export const PROTOCOL_VERSION = 1;
 
 // ---------------------------------------------------------------- sessions
 
-export type SessionKind = 'terminal' | 'agent';
+/**
+ * `browser`: a web page kept as a session of its own (its address, `SessionInfo.url`),
+ * so it can be listed and tiled like a chat. It runs nothing on the computer: the
+ * app shows the page, a local server's through the preview proxy.
+ */
+export type SessionKind = 'terminal' | 'agent' | 'browser';
 /**
  * The agents in `HostInfo.agents`, the list daemons sent before
  * `agentCatalog`. Newer native harnesses appear only in the catalog.
@@ -373,6 +380,8 @@ export interface SessionInfo {
   repo?: boolean;
   /** The linked computer the session runs on (HostInfo.machines); absent: this one. */
   machine?: { id: string; name: string };
+  /** Browser: the address it shows (http or https); absent until one is opened. */
+  url?: string;
   /**
    * The pull request of the chat's branch, once one was opened or looked up
    * from the chat (git.createPr, git.pr), as last seen. While it is open the
@@ -768,6 +777,18 @@ export type ClientMessage =
    */
   | { t: 'preview.open'; id: string; port: number; path?: string }
   /**
+   * A browser's address changed (typed in, or the page moved on): the session
+   * keeps it (`SessionInfo.url`) and is named after its host unless renamed.
+   * http and https only. Result: SessionInfo
+   */
+  | { t: 'browser.go'; id: string; sessionId: string; url: string }
+  /**
+   * Whether a page lets itself be shown in a frame of the app: the daemon asks
+   * the site and reads its X-Frame-Options and CSP frame-ancestors. Not for local
+   * servers (those go through the preview proxy). Result: BrowserFraming
+   */
+  | { t: 'browser.check'; id: string; url: string }
+  /**
    * Installs (or removes) wandr's hooks in Cursor's user hooks
    * (~/.cursor/hooks.json, keeping every other hook). Answered with the new
    * `HostInfo.cursor`.
@@ -884,8 +905,10 @@ export interface CreateSessionParams {
    * Fails when `cwd` is not in a repository.
    */
   worktree?: { name?: string };
-  /** Start it on a linked computer (a MachineInfo id) instead of this one. */
+  /** Start it on a linked computer (a MachineInfo id) instead of this one. Not for a browser: it is this one's. */
   machine?: string;
+  /** Browser only: the address it opens (http or https). Absent: a blank one, named "Browser". */
+  url?: string;
   /** Terminal only: initial size. */
   cols?: number;
   rows?: number;
@@ -1063,6 +1086,17 @@ export interface PreviewTicket {
   url: string;
 }
 
+/** `browser.check`: whether a page can be shown in a frame. */
+export interface BrowserFraming {
+  /**
+   * `ok`: it can (or says nothing against it). `refused`: X-Frame-Options or
+   * frame-ancestors forbid it. `unreachable`: the site did not answer.
+   */
+  frame: 'ok' | 'refused' | 'unreachable';
+  /** The address it ended up at, after redirects. */
+  url?: string;
+}
+
 export interface ResumableSession {
   agent: AgentId;
   resumeId: string;
@@ -1228,6 +1262,8 @@ export interface RpcResults {
   'machines.unlink': UnlinkResult;
   'preview.list': PreviewServer[];
   'preview.open': PreviewTicket;
+  'browser.go': SessionInfo;
+  'browser.check': BrowserFraming;
 }
 
 /**

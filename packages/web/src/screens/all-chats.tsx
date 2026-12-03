@@ -9,6 +9,7 @@ import { resumeChat } from '../lib/harness';
 import { moveInList } from '../lib/keys';
 import { host } from '../lib/state';
 import { basename, haptic, relTime } from '../lib/util';
+import { wide } from '../ui/drawer';
 import { Glyph, agentGlyph } from '../ui/glyph';
 import { Spinner } from '../ui/icons';
 
@@ -131,7 +132,7 @@ export default function AllChats({ text, onOpen }: { text: string; onOpen: () =>
   const open = (r: ResumableSession): void => {
     haptic('light');
     onOpen();
-    if (r.sessionId) openSession(r.sessionId);
+    if (r.sessionId) openSession(r.sessionId, wide.peek());
     else void resumeChat({ agent: r.agent, resumeId: r.resumeId, cwd: r.cwd, title: r.title });
   };
 
