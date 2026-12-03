@@ -22,6 +22,7 @@ import { log } from '../log.ts';
 import { UserError } from '../util/errors.ts';
 import { JsonWriter, randomId, readJson } from '../util/files.ts';
 import { isRecord } from '../util/guards.ts';
+import { BrowserSession } from './browser.ts';
 import { ChatSession, type ChatDeps } from './chat.ts';
 import { TerminalSession, type TerminalDeps } from './terminal.ts';
 import type { AttentionReason, ChangeKind, PersistedSession, SessionHost } from './types.ts';
@@ -32,7 +33,7 @@ const ACTIVITY_DEBOUNCE_MS = 1000;
 const DEFAULT_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
 const LOGIN_SHELLS = new Set(['bash', 'zsh', 'fish', 'sh', 'ksh', 'dash', 'tcsh', 'csh']);
 
-export type AnySession = ChatSession | TerminalSession;
+export type AnySession = ChatSession | TerminalSession | BrowserSession;
 
 export interface ManagerEvents {
   /** Session list changed (already debounced). */
@@ -43,7 +44,10 @@ export interface ManagerEvents {
 function isPersisted(v: unknown): v is PersistedSession {
   if (!isRecord(v) || !isRecord(v['info']) || typeof v['seq'] !== 'number') return false;
   const info = v['info'];
-  return typeof info['id'] === 'string' && (info['kind'] === 'agent' || info['kind'] === 'terminal');
+  return (
+    typeof info['id'] === 'string' &&
+    (info['kind'] === 'agent' || info['kind'] === 'terminal' || info['kind'] === 'browser')
+  );
 }
 
 /** Environment for spawned shells: the daemon's own, minus its private knobs. */
@@ -98,7 +102,9 @@ export class SessionManager implements SessionHost {
       const s =
         raw.info.kind === 'agent'
           ? ChatSession.restore(raw, m.chatDeps())
-          : TerminalSession.restore(raw, m.terminalDeps());
+          : raw.info.kind === 'browser'
+            ? BrowserSession.restore(raw, m)
+            : TerminalSession.restore(raw, m.terminalDeps());
       m.sessions.set(raw.info.id, s);
     }
     // Record the restored (jumped) seqs before any client can see them. Otherwise a
@@ -199,6 +205,9 @@ export class SessionManager implements SessionHost {
       }
       session = ChatSession.create(id, agent, cwd, params, this.chatDeps());
       if (worktree !== undefined) session.info.worktree = worktree;
+    } else if (params.kind === 'browser') {
+      const title = params.title?.trim();
+      session = BrowserSession.create(id, params.url, cwd, title === '' ? undefined : title, this);
     } else {
       const shell = userShell();
       const loginArgs = LOGIN_SHELLS.has(basename(shell)) ? ['-l'] : [];

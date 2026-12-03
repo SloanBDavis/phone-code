@@ -27,6 +27,7 @@ import { TICKET_PARAM, type PreviewAuth } from './preview/auth.ts';
 import type { PortScanner, SessionRoot } from './preview/ports.ts';
 import { prefixOf } from './preview/rewrite.ts';
 import type { PushService } from './push.ts';
+import { BrowserSession, framing } from './sessions/browser.ts';
 import { ChatSession } from './sessions/chat.ts';
 import type { SessionManager } from './sessions/manager.ts';
 import { TerminalSession } from './sessions/terminal.ts';
@@ -343,7 +344,8 @@ export class Connection implements Subscriber {
       const { machine, ...params } = msg.params;
       if (fork !== undefined)
         return { machine: fork.machine, msg: { ...msg, params: { ...params, forkOf: fork.id } } };
-      if (machine !== undefined) return { machine, msg: { ...msg, params } };
+      // A browser is this computer's (its local servers are the ones the preview proxy reaches).
+      if (machine !== undefined && params.kind !== 'browser') return { machine, msg: { ...msg, params } };
       return undefined;
     }
     if (
@@ -513,6 +515,17 @@ export class Connection implements Subscriber {
         return;
       case 'preview.open':
         this.rpc(msg.id, () => this.previewOpen(msg.port, msg.path));
+        return;
+      case 'browser.go':
+        this.rpc(msg.id, () => {
+          const s = manager.get(msg.sessionId);
+          if (!(s instanceof BrowserSession)) throw new RpcError('no such browser');
+          s.go(msg.url);
+          return s.info;
+        });
+        return;
+      case 'browser.check':
+        this.rpc(msg.id, () => framing(msg.url));
         return;
       case 'cursor.connect':
         this.rpc(msg.id, async () => {

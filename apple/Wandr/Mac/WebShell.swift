@@ -209,6 +209,11 @@
         if action.shouldPerformDownload, isOurs(url) || url.scheme == "blob" || url.scheme == "data" { return .download }
         // The app's own pages stay here; anything else is the browser's.
         if isOurs(url) || url.scheme == "about" || url.scheme == "blob" || url.scheme == "data" { return .allow }
+        // A frame of the page (a preview, a browser panel) loads where it goes: the page
+        // sandboxes it, so it cannot take the window away.
+        if action.targetFrame?.isMainFrame == false, url.scheme == "http" || url.scheme == "https" {
+          return .allow
+        }
         if action.targetFrame?.isMainFrame != false { NSWorkspace.shared.open(url) }
         return .cancel
       }

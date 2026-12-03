@@ -20,6 +20,7 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `edge-swipe`, `drawer-scrim`  | left-edge strip that drags the drawer open; dimmed chat that drags/taps it shut                                  |
 | `screen-chat`                 | chat pane [`data-session-id` (empty in a new chat), `data-draft`]                                                |
 | `screen-terminal`             | terminal [`data-session-id`]                                                                                     |
+| `screen-browser`              | browser panel [`data-session-id`]                                                                                |
 | `screen-loading`              | a session not loaded yet                                                                                         |
 | `away-note`, `away-action`    | in a session not loaded yet: why the computer is not there (unreachable, offline, outdated), and Retry or Reload |
 | `lazy-loading`, `lazy-failed` | a code-split view loading / failed to load (with retry)                                                          |
@@ -54,6 +55,7 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `section-waiting`, `section-chats`                              | "Needs you" and the other chats                                                                                               |
 | `session-row`                                                   | a row [`data-session-id`, `data-status`, `data-agent` (agent id, agent sessions only)]                                        |
 | `session-unread`                                                | unread dot inside a row                                                                                                       |
+| `session-split-mark`                                            | in a row: one of the tiles put away, which clicking it brings back (wide layouts)                                             |
 | `session-archive`                                               | swipe action (a full swipe runs it)                                                                                           |
 | `row-menu`, `menu-rename`, `menu-archive`, `menu-delete`        | long-press / right-click menu of a row                                                                                        |
 | `sessions-empty`                                                | no chats yet                                                                                                                  |
@@ -74,22 +76,22 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 
 ## New chat and pickers
 
-| id                                                                                                             | element                                                                                                    |
-| -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `new-chat-empty`                                                                                               | new chat's empty state [`data-state`: ready, setup, no-agent]                                              |
-| `starter`                                                                                                      | a starter prompt (fills the composer)                                                                      |
-| `harness-hint`, `setup-hints`                                                                                  | setup hint of the chosen harness; hints when no agent is installed                                         |
-| `http-note`, `http-note-dismiss`                                                                               | plain-http note, shown once                                                                                |
-| `composer-harness`, `harness-menu`, `harness-<id>`                                                             | harness chip [`data-harness`], its menu, an entry (`terminal` included; unavailable ones have class `dim`) |
-| `composer-model`, `model-menu`, `model-<id>`, `context-<tokens>`                                               | model chip, its menu, a model, a context window size (only for a model that offers several)                |
-| `composer-effort`, `effort-menu`, `effort-<id>`, `effort-default`                                              | thinking level chip, its menu, a level, "Default" (new chats, when the model names no default)             |
-| `setup-dialog`, `setup-dialog-confirm`                                                                         | how to set up an unavailable harness (copy the command)                                                    |
-| `composer-folder` [`data-machine`]                                                                             | folder chip (new chats only); `data-machine`: the linked computer they start on, empty for this one        |
-| `folder-sheet`, `folder-picker`, `folder-close`, `folder-recent`, `folder-up`, `folder-entry`, `folder-choose` | folder picker                                                                                              |
-| `folder-machines`, `folder-machine` [`data-machine`, `aria-pressed`]                                           | folder picker: which computer (with computers linked); `data-machine` empty for this one                   |
-| `folder-worktree`                                                                                              | folder picker: the "Own worktree" switch (only for a folder in a git repository)                           |
-| `composer-pickers` [`data-repo`]                                                                               | the new chat bar: `yes`/`no` once it is known whether the folder is in a repository                        |
-| `composer-slash`, `slash-palette`, `slash-group` [`data-source`], `slash-item` [`data-command`]                | slash commands                                                                                             |
+| id                                                                                                                                         | element                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `new-chat-empty`                                                                                                                           | new chat's empty state [`data-state`: ready, setup, no-agent]                                              |
+| `quick-picks`, `quick-pick` [`data-pick`: an agent id, `terminal` or `browser`; `data-current`, `aria-pressed`: the harness the draft has] | quick picks: the harnesses used last, then Terminal and Browser (arrow keys move between them)             |
+| `harness-hint`, `setup-hints`                                                                                                              | setup hint of the chosen harness; hints when no agent is installed                                         |
+| `http-note`, `http-note-dismiss`                                                                                                           | plain-http note, shown once                                                                                |
+| `composer-harness`, `harness-menu`, `harness-<id>`                                                                                         | harness chip [`data-harness`], its menu, an entry (`terminal` included; unavailable ones have class `dim`) |
+| `composer-model`, `model-menu`, `model-<id>`, `context-<tokens>`                                                                           | model chip, its menu, a model, a context window size (only for a model that offers several)                |
+| `composer-effort`, `effort-menu`, `effort-<id>`, `effort-default`                                                                          | thinking level chip, its menu, a level, "Default" (new chats, when the model names no default)             |
+| `setup-dialog`, `setup-dialog-confirm`                                                                                                     | how to set up an unavailable harness (copy the command)                                                    |
+| `composer-folder` [`data-machine`]                                                                                                         | folder chip (new chats only); `data-machine`: the linked computer they start on, empty for this one        |
+| `folder-sheet`, `folder-picker`, `folder-close`, `folder-recent`, `folder-up`, `folder-entry`, `folder-choose`                             | folder picker                                                                                              |
+| `folder-machines`, `folder-machine` [`data-machine`, `aria-pressed`]                                                                       | folder picker: which computer (with computers linked); `data-machine` empty for this one                   |
+| `folder-worktree`                                                                                                                          | folder picker: the "Own worktree" switch (only for a folder in a git repository)                           |
+| `composer-pickers` [`data-repo`]                                                                                                           | the new chat bar: `yes`/`no` once it is known whether the folder is in a repository                        |
+| `composer-slash`, `slash-palette`, `slash-group` [`data-source`], `slash-item` [`data-command`]                                            | slash commands                                                                                             |
 
 ## This computer
 
@@ -138,6 +140,18 @@ The demo host also has Antigravity not installed, slash commands, and All-chats 
 | `preview-close`, `preview-reload`, `preview-more`, `preview-menu`                                      | close, reload (with a new ticket), the menu                                                                |
 | `preview-open-browser`, `preview-copy`, `preview-error`                                                | open in the browser, copy the localhost address; why it did not open                                       |
 | `preview-outside`, `preview-outside-open`                                                              | a preview on another site than the app: it opens in the browser                                            |
+
+## Browser
+
+| id                                                                                                                    | element                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `browser-back`, `browser-forward`, `browser-reload`                                                                   | steps (hidden while blank) and reload                                                                                                                                        |
+| `browser-address`                                                                                                     | the address: a port, `localhost:<port>`, or a web address; Enter goes                                                                                                        |
+| `browser-more`, `browser-menu`, `browser-open-browser`, `browser-copy`                                                | the menu: open in the browser, copy the address (and `menu-rename`, `menu-archive`, `menu-delete`)                                                                           |
+| `browser-blank`, `browser-server` [`data-port`]                                                                       | no page yet; a server this computer is running                                                                                                                               |
+| `browser-frame`                                                                                                       | the page: a local one through the preview proxy, or a site that allows framing                                                                                               |
+| `browser-refused`, `browser-unreachable`, `browser-insecure`, `browser-outside`, `browser-elsewhere`, `browser-error` | why it is not shown: the site refuses frames, cannot be reached, is http in an https app, lives on another site than the app, is a server on a linked computer; or a failure |
+| `browser-open-outside`, `browser-retry`                                                                               | on those cards: open in the browser, try again                                                                                                                               |
 
 ## Chat
 

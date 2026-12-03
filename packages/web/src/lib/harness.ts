@@ -13,7 +13,7 @@ import { toast } from '../ui/overlay';
 import { CLASSIC_MODES, agentCatalog, currentModel, modelOptions } from './agents';
 import { client, uid } from './client';
 import { openChat, openStarted } from './nav';
-import { conn, host, type PendingSend, rememberCreated } from './state';
+import { conn, host, type PendingSend, rememberCreated, sessions } from './state';
 import {
   harnessPrefs,
   lastHarness,
@@ -243,6 +243,30 @@ export function pickHarness(id: Harness): void {
   });
 }
 
+/** How many agents the new chat screen offers. */
+const QUICK = 3;
+
+/**
+ * The agents the new chat screen offers on the draft's computer, ready ones only:
+ * the ones chats were started with most recently, then the last one picked, then
+ * the rest. The one picked now is always among them.
+ */
+export const quickHarnesses = computed<AgentInfo[]>(() => {
+  const machine = draftMachine.value;
+  const ready = agentCatalog(draftHost.value).filter((a) => a.available);
+  const byId = new Map(ready.map((a) => [a.id, a]));
+  // Started, not last active: the order stays put while an agent works.
+  const recent = sessions.value
+    .filter((s) => s.kind === 'agent' && (s.machine?.id ?? null) === machine)
+    .toSorted((a, b) => b.createdAt - a.createdAt)
+    .map((s) => s.agent ?? DEFAULT_AGENT);
+  const order = [...recent, lastHarness.value ?? '', ...ready.map((a) => a.id)];
+  const picks = [...new Set(order)].flatMap((id) => byId.get(id) ?? []).slice(0, QUICK);
+  const now = byId.get(draftHarness.value);
+  if (now !== undefined && !picks.includes(now)) picks.splice(QUICK - 1, 1, now);
+  return picks;
+});
+
 export function pickModel(model: string | undefined): void {
   setHarnessPrefs(draftHarness.peek(), { model });
 }
@@ -324,6 +348,24 @@ export async function openTerminal(cwd = draft.peek().cwd): Promise<void> {
     openChat(s.id);
   } catch (e) {
     toast(e instanceof Error ? e.message : 'Could not open a terminal', 'warn');
+  }
+}
+
+/**
+ * A browser, blank (it asks for an address) or at `url`. Always on this
+ * computer: its local servers are the ones the preview proxy reaches.
+ */
+export async function openBrowser(url?: string): Promise<void> {
+  haptic('medium');
+  try {
+    const s = await client.rpc({
+      t: 'session.create',
+      params: { kind: 'browser', ...(url === undefined ? {} : { url }) },
+    });
+    remember(s);
+    openChat(s.id);
+  } catch (e) {
+    toast(e instanceof Error ? e.message : 'Could not open a browser', 'warn');
   }
 }
 
