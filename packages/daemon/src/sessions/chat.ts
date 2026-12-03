@@ -21,6 +21,7 @@ import {
 } from '@wandr/protocol';
 import {
   agentDisplayName,
+  currentAgentId,
   type AdapterRegistry,
   type AgentAttachment,
   type AgentEvents,
@@ -222,8 +223,13 @@ export class ChatSession implements LiveSession {
     const status: SessionStatus =
       rec.info.status === 'running' || rec.info.status === 'waiting' ? 'idle' : rec.info.status;
     const info: SessionInfo = { ...rec.info, status };
-    if (info.agent !== undefined && info.agentName === undefined)
-      info.agentName = agentDisplayName(deps.adapters, info.agent);
+    if (info.agent !== undefined) {
+      // An agent renamed since (Cursor's CLI is Grok Build): the chat is the renamed one's.
+      info.agent = currentAgentId(deps.adapters, info.agent);
+      // Its name as the agent has it now; the saved one stays when the agent is gone.
+      if (deps.adapters[info.agent] !== undefined || info.agentName === undefined)
+        info.agentName = agentDisplayName(deps.adapters, info.agent);
+    }
     // Followed chats from before wandr knew which were opened: none counts as opened.
     if (
       info.agent !== undefined &&

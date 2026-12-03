@@ -188,6 +188,8 @@ export interface AgentAdapter {
   stopsBackground?: boolean;
   /** A message sent while it works goes out after its current step (AgentInfo.stepMessages). */
   stepMessages?: boolean;
+  /** Ids it had before a rename: chats saved with one are its chats. */
+  formerIds?: AgentId[];
   /** Is the CLI installed? Cheap; called at startup and cached. */
   detect(): Promise<{
     available: boolean;
@@ -227,6 +229,12 @@ export interface AgentAdapter {
  * them at scripted fake agents); see acp/config.ts for the ACP agents.
  */
 export type AdapterRegistry = Partial<Record<AgentId, AgentAdapter>>;
+
+/** The id an agent has now: `id`, unless no adapter has it and one had it before a rename. */
+export function currentAgentId(adapters: AdapterRegistry, id: AgentId): AgentId {
+  if (adapters[id] !== undefined) return id;
+  return listAdapters(adapters).find((a) => a.formerIds?.includes(id) === true)?.kind ?? id;
+}
 
 /** Display name of an agent id, from its adapter when known. */
 export function agentDisplayName(adapters: AdapterRegistry, id: AgentId): string {

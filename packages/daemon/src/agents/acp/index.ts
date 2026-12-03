@@ -180,6 +180,10 @@ function clientCapabilities(): Rec {
     session: { notices: {}, configOptions: {} },
     // Unstable ACP form elicitation (acp/elicitation.ts); Antigravity asks its questions this way.
     elicitation: { form: {} },
+    // Cursor's CLI (`cursor-agent acp`, the Grok Build preset's fallback) offers a model's
+    // effort and context as options of their own only to a client that says it shows them;
+    // otherwise each combination is a model id (zed-industries/zed#57571). Others ignore it.
+    _meta: { parameterizedModelPicker: true },
   };
 }
 
@@ -2093,6 +2097,7 @@ export function createAcpAdapter(cfg: AcpAgentConfig): AgentAdapter {
     source: cfg.source,
     ...(cfg.stopsBackground === true ? { stopsBackground: true } : {}),
     ...(cfg.promptsAnytime === true ? { stepMessages: true } : {}),
+    ...(cfg.formerIds === undefined ? {} : { formerIds: cfg.formerIds }),
     ...(cfg.history === undefined ? {} : { history: cfg.history() }),
     ...(cfg.artifactRoots === undefined ? {} : { artifactRoots: () => cfg.artifactRoots ?? [] }),
     async detect() {
