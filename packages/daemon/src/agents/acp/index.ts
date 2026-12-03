@@ -74,7 +74,25 @@ import { AcpClientSide, RpcError, isClientSideMethod } from './client.ts';
 import type { AcpAgentConfig } from './config.ts';
 import { rememberOptions, rememberedOptions } from './memory.ts';
 import { baseModelId, modelExtras, withFast, type ModelExtras } from './models.ts';
-import { elicitContent, elicitFields, elicitQuestions, type ElicitField } from './elicitation.ts';
+import { elicitContent, elicitFields, elicitQuestions } from './elicitation.ts';
+import {
+  askItemQuestions,
+  askQuestions,
+  cursorAnswer,
+  messageTarget,
+  modeMeta,
+  parentRef,
+  planAnswer,
+  planText,
+  startedInBackground,
+  subagentIds,
+  todoCall,
+  wrappedUpdate,
+  xaiAnswer,
+  xaiEvent,
+  type Todo,
+  type XaiEvent,
+} from './grok.ts';
 import {
   PERMISSION_MODE_ORDER,
   DOCUMENT_LIMIT,
@@ -149,6 +167,46 @@ interface Pending {
   toolCallId: string;
   options: Rec[];
   item: PermissionItem;
+  /** The reply, for an approval that is not a session/request_permission (a plan). */
+  answer?: (decision: PermissionDecision, message: string | undefined) => unknown;
+  /** The reply when it is cancelled (default: request_permission's `cancelled` outcome). */
+  cancelled?: unknown;
+}
+
+/** A sub-agent the agent started (see AcpSession.subagents). */
+interface Subagent {
+  prefix?: string;
+  calls: Set<string>;
+  done: boolean;
+  /** How it ended, when something said so (unified Grok Build). */
+  outcome?: 'completed' | 'failed' | 'cancelled';
+  /** What it reported at its end. */
+  result?: string;
+}
+
+/** A shell unified Grok Build runs in the background. */
+interface Shell {
+  /** Its ids besides the toolCallId (the task id the notifications name). */
+  ids: Set<string>;
+  output: string;
+  done: boolean;
+  outcome?: 'completed' | 'failed' | 'cancelled';
+  exitCode?: number;
+}
+
+/** How long unified Grok Build stays quiet before a turn it started by itself counts as over. */
+const WAKE_QUIET_MS = Number(process.env['WANDR_ACP_WAKE_QUIET_MS']) || 2500;
+
+/** A call of a sub-agent's session, kept apart from the main session's calls of the same id. */
+function childKey(sessionId: string, toolCallId: string): string {
+  return `${toolCallId}@${sessionId}`;
+}
+
+/** Agents whose shared host could not be joined (AcpAgentConfig.leaderArgs): started alone from then on. */
+const leaderFailed = new Set<string>();
+
+function leaderArgsOf(cfg: AcpAgentConfig): string[] | undefined {
+  return cfg.leaderArgs !== undefined && !leaderFailed.has(cfg.id) ? cfg.leaderArgs : undefined;
 }
 
 /** A session/prompt that is out: its answer ends its turn. */
@@ -174,7 +232,7 @@ function hasCap(v: unknown): boolean {
   return v !== undefined && v !== null && v !== false;
 }
 
-function clientCapabilities(): Rec {
+function clientCapabilities(cfg: AcpAgentConfig): Rec {
   return {
     fs: { readTextFile: true, writeTextFile: true },
     terminal: true,
@@ -184,14 +242,16 @@ function clientCapabilities(): Rec {
     // Cursor's CLI (`cursor-agent acp`, the Grok Build preset's fallback) offers a model's
     // effort and context as options of their own only to a client that says it shows them;
     // otherwise each combination is a model id (zed-industries/zed#57571). Others ignore it.
-    _meta: { parameterizedModelPicker: true },
+    // Unified Grok Build asks with x.ai/ask_user_question (else cursor/ask_question) when the
+    // client says it shows such questions (acp/grok.ts).
+    _meta: { parameterizedModelPicker: true, ...(cfg.xai === true ? { askUserQuestion: true } : {}) },
   };
 }
 
-function initializeParams(): Rec {
+function initializeParams(cfg: AcpAgentConfig): Rec {
   return {
     protocolVersion: ACP_PROTOCOL_VERSION,
-    clientCapabilities: clientCapabilities(),
+    clientCapabilities: clientCapabilities(cfg),
     clientInfo: { name: 'wandr', title: 'wandr', version: DAEMON_VERSION },
   };
 }
@@ -228,7 +288,36 @@ class AcpSession implements AgentSession {
    * such prefix that shows up goes to the earliest sub-agent that has none yet. One is at
    * work until the agent speaks again with none of its calls running, or the turn ends.
    */
-  private readonly subagents = new Map<string, { prefix?: string; calls: Set<string>; done: boolean }>();
+  private readonly subagents = new Map<string, Subagent>();
+  /**
+   * Unified Grok Build (cfg.xai, acp/grok.ts): a sub-agent works in a session of its own,
+   * whose updates come on the same stdio. Its session id -> the call that started it.
+   */
+  private readonly childSessions = new Map<string, string>();
+  /** The ids a sub-agent goes by (subagent_id, task_id) -> the call that started it. */
+  private readonly subagentNames = new Map<string, string>();
+  /** A call of a sub-agent's (in its session, or one it asked about) -> the call that started it. */
+  private readonly toolOwner = new Map<string, string>();
+  /** A sub-agent's message being written, by its session id. */
+  private readonly childText = new Map<
+    string,
+    { id: string; kind: 'text' | 'thinking'; messageId: string | undefined }
+  >();
+  /** Shells unified Grok Build left running in the background (`x.ai/task_backgrounded`), by toolCallId. */
+  private readonly shells = new Map<string, Shell>();
+  /** Calls known only from a permission request: nothing may come to say how they end. */
+  private readonly askedOnly = new Set<string>();
+  /** The todo list as unified Grok Build's updateTodos calls left it. */
+  private todoList: Todo[] = [];
+  /** A turn unified Grok Build started by itself (woken by its background work), and its quiet timer. */
+  private waking = false;
+  private wakeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The conversation session/load replays: frames of other sessions are its sub-agents'. */
+  private loadingId: string | undefined;
+  /** The permission mode the session was opened in through `_meta` (unified Grok Build's yoloMode, autoMode). */
+  private metaMode: PermissionMode | undefined;
+  /** A process that may not start (joining a shared host, see boot): its loss is no crash. */
+  private probing: SpawnedAgent | undefined;
   /**
    * Commands left running in the background, by toolCallId: still open when the agent
    * spoke again (agy's run_command goes on alone after `WaitMsBeforeAsync`). The call stays
@@ -244,7 +333,12 @@ class AcpSession implements AgentSession {
   private readonly pending = new Map<string, Pending>();
   private readonly questions = new Map<
     string,
-    { rpcId: string | number; fields: ElicitField[]; item: QuestionItem }
+    {
+      rpcId: string | number;
+      item: QuestionItem;
+      accept: (answers: Record<string, string>) => unknown;
+      cancel: unknown;
+    }
   >();
   private text: { id: string; kind: 'text' | 'thinking'; messageId: string | undefined } | undefined;
   /** The start of an agent message, held back while it may still be the preset's error marker. */
@@ -334,9 +428,54 @@ class AcpSession implements AgentSession {
     this.status.emit();
   }
 
+  /**
+   * Starts the agent and opens the session. An agent with `leaderArgs` first tries to join
+   * its shared host that way; when that process does not answer `initialize`, it is started
+   * with its plain arguments, and so from then on.
+   */
   private async boot(resumeId: string | undefined, replay: 'history' | 'drop'): Promise<void> {
     const env = agentEnv(this.cfg, this.opts.env);
-    const proc = spawnAgent(this.cfg.command, this.cfg.args, {
+    let init: Rec | undefined;
+    const leader = leaderArgsOf(this.cfg);
+    if (leader !== undefined) {
+      const tried = this.launch(env, leader);
+      this.probing = tried;
+      try {
+        init = await this.initialize(10_000);
+      } catch (e) {
+        if (this.disposed) throw e;
+        leaderFailed.add(this.cfg.id);
+        log.warn(
+          `${this.cfg.name}: \`${leader.join(' ')}\` failed (${rpcErrorText(e)}); starting it on its own`,
+        );
+        if (this.proc === tried) this.proc = undefined;
+        void tried.kill();
+      } finally {
+        this.probing = undefined;
+      }
+    }
+    const proc = init === undefined ? this.launch(env, this.cfg.args) : this.proc;
+    try {
+      init ??= await this.initialize(30_000);
+      this.agentCaps = rec(init.agentCapabilities);
+      this.authMethods = arr(init.authMethods).filter(isRec);
+      await this.openSession(resumeId, replay);
+    } catch (e) {
+      if (proc !== undefined && this.proc === proc && !this.disposed) {
+        this.notice('error', `Could not start ${this.cfg.name}: ${rpcErrorText(e)}`);
+        this.status.crashed = true;
+        this.status.emit();
+        // Nothing to talk to: the next message starts it afresh.
+        this.proc = undefined;
+        void proc.kill();
+      }
+      throw e;
+    }
+  }
+
+  /** Spawns the agent with `args` as this session's process, with a fresh client side. */
+  private launch(env: NodeJS.ProcessEnv, args: string[]): SpawnedAgent {
+    const proc = spawnAgent(this.cfg.command, args, {
       cwd: this.opts.cwd,
       env,
       onLine: (v) => this.onLine(proc, v),
@@ -349,33 +488,27 @@ class AcpSession implements AgentSession {
       this.onTerminal(id, output, exitCode),
     );
     void proc.exited.then((info) => this.onExit(proc, info));
-    try {
-      const init = rec(await this.call('initialize', initializeParams(), 30_000));
-      const version = num(init.protocolVersion);
-      if (version !== ACP_PROTOCOL_VERSION) {
-        throw new Error(
-          `${this.cfg.name} speaks ACP version ${version ?? '?'}; wandr speaks version ${ACP_PROTOCOL_VERSION}`,
-        );
-      }
-      this.agentCaps = rec(init.agentCapabilities);
-      this.authMethods = arr(init.authMethods).filter(isRec);
-      await this.openSession(resumeId, replay);
-    } catch (e) {
-      if (this.proc === proc && !this.disposed) {
-        this.notice('error', `Could not start ${this.cfg.name}: ${rpcErrorText(e)}`);
-        this.status.crashed = true;
-        this.status.emit();
-        // Nothing to talk to: the next message starts it afresh.
-        this.proc = undefined;
-        void proc.kill();
-      }
-      throw e;
+    return proc;
+  }
+
+  /** `initialize`, and its answer when it speaks wandr's ACP version. */
+  private async initialize(timeoutMs: number): Promise<Rec> {
+    const init = rec(await this.call('initialize', initializeParams(this.cfg), timeoutMs));
+    const version = num(init.protocolVersion);
+    if (version !== ACP_PROTOCOL_VERSION) {
+      throw new Error(
+        `${this.cfg.name} speaks ACP version ${version ?? '?'}; wandr speaks version ${ACP_PROTOCOL_VERSION}`,
+      );
     }
+    return init;
   }
 
   /** session/load | session/resume | session/new, with the auth_required handling. */
   private async openSession(resumeId: string | undefined, replay: 'history' | 'drop'): Promise<void> {
-    const base = { cwd: this.opts.cwd, mcpServers: [] };
+    // Unified Grok Build takes its own permission modes as the session opens: no asking at
+    // all (yoloMode) or its auto-review (autoMode), instead of wandr answering every ask.
+    const meta = this.cfg.xai === true && !this.learnOnly ? modeMeta(this.wantMode) : undefined;
+    const base = { cwd: this.opts.cwd, mcpServers: [], ...(meta ? { _meta: meta } : {}) };
     const sessionCaps = rec(this.agentCaps.sessionCapabilities);
     const reopen = async (id: string): Promise<Rec | undefined> => {
       if (this.learnOnly) {
@@ -389,12 +522,14 @@ class AcpSession implements AgentSession {
         this.replay = replay;
         this.replayUser = undefined;
         this.replayAgentSinceUser = false;
+        this.loadingId = id;
         try {
           const res = rec(await this.call('session/load', { ...base, sessionId: id }, 120_000));
           return { ...res, sessionId: id };
         } finally {
           if (this.replay === 'history') this.finishReplay();
           this.replay = 'none';
+          this.loadingId = undefined;
         }
       }
       if (hasCap(sessionCaps.resume)) {
@@ -405,6 +540,20 @@ class AcpSession implements AgentSession {
     };
     const attempt = async (): Promise<Rec> => {
       if (this.learnOnly) return (await reopen(resumeId ?? '')) ?? {};
+      const forkFrom = this.opts.forkFrom;
+      if (this.cfg.xai === true && forkFrom !== undefined && resumeId === undefined) {
+        // A side chat: a copy of the conversation as it is now (ACP's session/fork).
+        try {
+          return rec(await this.call('session/fork', { ...base, sessionId: forkFrom }, 60_000));
+        } catch (e) {
+          if (e instanceof AcpRpcError && e.code === AUTH_REQUIRED) throw e;
+          this.notice(
+            'warn',
+            `${this.cfg.name} could not copy the conversation (${rpcErrorText(e)}), so this side chat starts without it.`,
+          );
+          return rec(await this.call('session/new', base, 60_000));
+        }
+      }
       if (resumeId !== undefined) {
         try {
           const res = await reopen(resumeId);
@@ -449,6 +598,7 @@ class AcpSession implements AgentSession {
       }
     }
     this.needsAuth = false;
+    this.metaMode = meta === undefined ? undefined : this.wantMode;
     const sid = str(res.sessionId);
     if (!sid) throw new Error('the agent returned no sessionId');
     this.sessionId = sid;
@@ -534,15 +684,20 @@ class AcpSession implements AgentSession {
     this.proc = undefined;
     for (const w of this.waiters.values()) w.reject(new Error(`${this.cfg.name} exited`));
     this.waiters.clear();
+    // A try that may fail (see boot): it is started another way, with nothing to report.
+    if (proc === this.probing) return;
     this.cancelAllPending();
     void this.client?.dispose();
     if (this.disposed) return;
     const wasActive = this.status.turnActive;
     this.finishOpenItems('error');
+    // What it ran in the background went with it.
+    this.endBackground('failed');
     this.next = undefined;
     this.clearCancelTimer();
     this.notice('error', text);
     if (wasActive) this.emitTurn('error', text);
+    this.endWakeTimer();
     this.status.turnActive = false;
     this.status.crashed = true;
     this.status.emit();
@@ -557,6 +712,7 @@ class AcpSession implements AgentSession {
     this.disposed = true;
     this.next = undefined;
     this.clearCancelTimer();
+    this.endWakeTimer();
     if (this.prompting && this.sessionId) this.notify('session/cancel', { sessionId: this.sessionId });
     this.cancelAllPending();
     this.finishOpenItems('interrupted');
@@ -648,18 +804,38 @@ class AcpSession implements AgentSession {
   // ------------------------------------------------------- notifications
 
   private onNotification(method: string, p: Rec): void {
-    if (method !== 'session/update') return; // e.g. $/cancel_request for requests we answer at once
+    if (method !== 'session/update') {
+      // e.g. $/cancel_request for requests we answer at once; unified Grok Build's own.
+      if (this.cfg.xai === true) this.onXai(method, p);
+      return;
+    }
     if (this.replay === 'drop') return;
     const sid = str(p.sessionId);
-    if (sid !== undefined && this.sessionId !== undefined && sid !== this.sessionId && this.replay === 'none')
+    if (this.cfg.xai === true && sid !== undefined) {
+      // Another session's: one of its sub-agents' (replayed: left out).
+      const own = this.replay === 'none' ? this.sessionId : this.loadingId;
+      if (own !== undefined && sid !== own) {
+        if (this.replay === 'none') this.onChildUpdate(sid, p);
+        return;
+      }
+    } else if (
+      sid !== undefined &&
+      this.sessionId !== undefined &&
+      sid !== this.sessionId &&
+      this.replay === 'none'
+    )
       return;
     const u = rec(p.update);
     const kind = str(u.sessionUpdate) ?? '';
+    if (this.cfg.xai === true && this.replay === 'none') this.wakeOn(kind, u);
     if (this.replay === 'history' && kind !== 'user_message_chunk') this.flushReplayUser();
     switch (kind) {
       case 'user_message_chunk':
         if (this.replay === 'history') this.replayUserChunk(u);
-        return; // live: the core already shows the user's message
+        // Live, the core already shows the user's message. Unified Grok Build also writes its
+        // own (the news it wakes on): it may say that a sub-agent or shell is done.
+        else if (this.cfg.xai === true) this.wokenBy(blockText(u.content));
+        return;
       case 'agent_message_chunk':
       case 'agent_thought_chunk': {
         const img = rec(u.content);
@@ -680,7 +856,8 @@ class AcpSession implements AgentSession {
         }
         if (this.replay === 'history') this.replayAgentSinceUser = true;
         if (kind === 'agent_message_chunk' && text.trim() !== '') {
-          this.finishSubagents(true);
+          // Unified Grok Build's sub-agents say themselves when they are done.
+          if (this.cfg.xai !== true) this.finishSubagents(true);
           if (this.replay === 'none') {
             this.mainIdle = true;
             this.markBackgroundCommands();
@@ -917,11 +1094,14 @@ class AcpSession implements AgentSession {
       this.upsertItem({ ...item, streaming: false });
   }
 
-  private onToolUpdate(u: Rec): void {
+  /** `child`: a call in a sub-agent's session, which does not interrupt the main agent's message. */
+  private onToolUpdate(u: Rec, child = false): void {
     const id = str(u.toolCallId);
     if (!id) return;
-    this.closeText();
-    const state = mergeToolCall(this.tools.get(id), u);
+    if (!child) this.closeText();
+    const state = mergeToolCall(this.tools.get(id), u, this.cfg.xai === true);
+    this.askedOnly.delete(id);
+    if (state.xai === true) this.trackTodos(state);
     for (const c of state.content) {
       const term = str(c.terminalId);
       if (c.type === 'terminal' && term) this.terminalTool.set(term, id);
@@ -1035,9 +1215,14 @@ class AcpSession implements AgentSession {
         sub = { calls: new Set(), done: false };
         this.subagents.set(toolCallId, sub);
       }
+      if (this.cfg.xai === true) this.xaiTask(toolCallId, state, item, sub);
       // A replayed conversation's sub-agents are long over.
-      if (!sub.done && item.status === 'done' && this.replay === 'none') item.status = 'running';
+      else if (!sub.done && item.status === 'done' && this.replay === 'none') item.status = 'running';
     }
+    // A message to a sub-agent goes in its card (unified Grok Build's send_subagent_message).
+    const target = state.xai === true ? messageTarget(state.name, state.rawInput) : undefined;
+    const to = target === undefined ? undefined : this.subagentNames.get(target);
+    if (to !== undefined && !this.toolOwner.has(toolCallId)) this.toolOwner.set(toolCallId, to);
     const parent = this.subagentOf(toolCallId);
     if (parent !== undefined) {
       item.parentId = this.toolItemId(parent);
@@ -1046,6 +1231,22 @@ class AcpSession implements AgentSession {
       if (sub?.done === true && item.status === 'running' && this.replay === 'none') {
         sub.done = false;
         this.renderTool(parent);
+      }
+    }
+    const shell = this.shells.get(toolCallId);
+    if (shell !== undefined && item.detail?.type === 'command') {
+      // Left running in the background: open until its end is announced, with what it printed.
+      item.detail = {
+        ...item.detail,
+        background: true,
+        ...(shell.exitCode !== undefined ? { exitCode: shell.exitCode } : {}),
+      };
+      item.status = !shell.done ? 'running' : shell.outcome === 'completed' ? 'done' : 'error';
+      if (shell.output !== '') {
+        const { output, truncated } = truncateOutput(shell.output);
+        item.output = output;
+        if (truncated) item.outputTruncated = true;
+        else delete item.outputTruncated;
       }
     }
     const bg = this.backgroundCommands.get(toolCallId);
@@ -1089,6 +1290,13 @@ class AcpSession implements AgentSession {
 
   /** The sub-agent a call belongs to, by its `<conversation id>:` prefix (see `subagents`). */
   private subagentOf(toolCallId: string): string | undefined {
+    const owner = this.toolOwner.get(toolCallId);
+    if (owner !== undefined) {
+      this.subagents.get(owner)?.calls.add(toolCallId);
+      return owner;
+    }
+    // Unified Grok Build's sub-agents are known by their sessions, not by prefixes.
+    if (this.cfg.xai === true) return undefined;
     const at = toolCallId.indexOf(':');
     if (at <= 0) return undefined;
     const prefix = toolCallId.slice(0, at);
@@ -1130,6 +1338,322 @@ class AcpSession implements AgentSession {
       sub.done = true;
       this.renderTool(id);
     }
+  }
+
+  // ------------------------------------------- unified Grok Build (cfg.xai)
+
+  /**
+   * A sub-agent's card. One started in the background (its call completes at once, "Subagent
+   * started in background") is at work until something says it is done: a notification, or
+   * the agent's own news about it (see finishTask). One run in the foreground ends with its call.
+   */
+  private xaiTask(toolCallId: string, state: AcpToolState, item: ToolItem, sub: Subagent): void {
+    const text = item.output ?? '';
+    for (const id of subagentIds({ ...state, text })) this.subagentNames.set(id, toolCallId);
+    // A replayed conversation's sub-agents are long over.
+    if (this.replay !== 'none') sub.done = true;
+    else if (!sub.done && state.status === 'failed') sub.done = true;
+    else if (!sub.done && state.status === 'completed' && !startedInBackground(state.rawInput, text))
+      sub.done = true;
+    if (!sub.done) item.status = 'running';
+    else if (sub.outcome === 'failed' || sub.outcome === 'cancelled') item.status = 'error';
+    if (sub.done && sub.result !== undefined) {
+      const { output, truncated } = truncateOutput(sub.result);
+      item.output = output;
+      if (truncated) item.outputTruncated = true;
+    }
+  }
+
+  /**
+   * The sub-agent at work in session `sid`: the one bound to it, else the one the frame names
+   * (a parent call or sub-agent id in it or its `_meta`), else the earliest one at work that
+   * has no session yet. Undefined: none, and the frame is left out.
+   */
+  private taskOf(sid: string, ...sources: unknown[]): string | undefined {
+    const known = this.childSessions.get(sid) ?? this.subagentNames.get(sid);
+    const named = parentRef(...sources)
+      .map((ref) => (this.subagents.has(ref) ? ref : this.subagentNames.get(ref)))
+      .find((t) => t !== undefined);
+    let task = known ?? named;
+    if (task === undefined) {
+      const bound = new Set(this.childSessions.values());
+      for (const [id, sub] of this.subagents)
+        if (!sub.done && !bound.has(id)) {
+          task = id;
+          break;
+        }
+    }
+    if (task !== undefined) this.childSessions.set(sid, task);
+    return task;
+  }
+
+  /** An update of a sub-agent's session: its calls and messages, in its card. */
+  private onChildUpdate(sid: string, p: Rec): void {
+    const u = rec(p.update);
+    const kind = str(u.sessionUpdate) ?? '';
+    if (!['tool_call', 'tool_call_update', 'agent_message_chunk', 'agent_thought_chunk'].includes(kind))
+      return;
+    const task = this.taskOf(sid, u, p);
+    if (task === undefined) return;
+    if (kind === 'tool_call' || kind === 'tool_call_update') {
+      const id = str(u.toolCallId);
+      if (!id) return;
+      this.closeChildText(sid);
+      const key = childKey(sid, id);
+      this.toolOwner.set(key, task);
+      this.onToolUpdate({ ...u, toolCallId: key }, true);
+      return;
+    }
+    const text = blockText(u.content);
+    if (text === '') return;
+    const sort = kind === 'agent_message_chunk' ? 'text' : 'thinking';
+    const messageId = str(u.messageId);
+    const cur = this.childText.get(sid);
+    if (
+      cur?.kind === sort &&
+      (messageId === undefined || cur.messageId === undefined || cur.messageId === messageId)
+    ) {
+      const item = this.items.get(cur.id);
+      if (item?.kind === 'text' || item?.kind === 'thinking') {
+        item.text += text;
+        this.events.delta(cur.id, text);
+        return;
+      }
+    }
+    this.closeChildText(sid);
+    const id = this.nextItemId(`sub${sort}`);
+    this.childText.set(sid, { id, kind: sort, messageId });
+    this.upsertItem({
+      kind: sort,
+      id,
+      ts: Date.now(),
+      text,
+      streaming: true,
+      parentId: this.toolItemId(task),
+    });
+  }
+
+  private closeChildText(sid: string): void {
+    const cur = this.childText.get(sid);
+    this.childText.delete(sid);
+    const item = cur === undefined ? undefined : this.items.get(cur.id);
+    if ((item?.kind === 'text' || item?.kind === 'thinking') && item.streaming)
+      this.upsertItem({ ...item, streaming: false });
+  }
+
+  /**
+   * A sub-agent is done: its card ends, and so does every call of its own still open (nothing
+   * may come to close one it asked about), and what it still asks.
+   */
+  private finishTask(taskId: string, outcome: 'completed' | 'failed' | 'cancelled', result?: string): void {
+    const sub = this.subagents.get(taskId);
+    if (sub === undefined || sub.done) return;
+    sub.done = true;
+    sub.outcome = outcome;
+    if (result !== undefined && result.trim() !== '') sub.result = result;
+    for (const [itemId, p] of this.pending)
+      if (this.toolOwner.get(p.toolCallId) === taskId) {
+        this.settle(itemId, 'cancelled');
+        this.reply(p.rpcId, p.cancelled ?? { outcome: { outcome: 'cancelled' } });
+      }
+    for (const id of sub.calls) {
+      const t = this.tools.get(id);
+      if (t !== undefined && isOpen(t)) {
+        t.status = outcome === 'completed' ? 'completed' : 'failed';
+        this.renderTool(id);
+      }
+    }
+    for (const [sid, t] of this.childSessions) if (t === taskId) this.closeChildText(sid);
+    this.renderTool(taskId);
+  }
+
+  /** Sub-agents and shells at work in the background end with the session's work (a stop, a crash). */
+  private endBackground(outcome: 'failed' | 'cancelled'): void {
+    if (this.cfg.xai !== true) return;
+    for (const [id, sub] of this.subagents) if (!sub.done) this.finishTask(id, outcome);
+    for (const [id, sh] of this.shells)
+      if (!sh.done) {
+        sh.done = true;
+        sh.outcome = outcome;
+        this.renderTool(id);
+      }
+  }
+
+  /** A sub-agent an event names, by its call, its ids or its session. */
+  private taskNamed(ids: string[]): string | undefined {
+    for (const id of ids) {
+      const t = this.subagents.has(id) ? id : (this.subagentNames.get(id) ?? this.childSessions.get(id));
+      if (t !== undefined) return t;
+    }
+    return undefined;
+  }
+
+  /** A background shell an event names. */
+  private shellNamed(ev: XaiEvent, ids: string[]): string | undefined {
+    for (const [id, sh] of this.shells)
+      if (ev.toolCallId === id || ids.some((x) => x === id || sh.ids.has(x))) return id;
+    return undefined;
+  }
+
+  /**
+   * Unified Grok Build's own notifications (payloads not captured, read loosely, acp/grok.ts):
+   * ordinary session updates wrapped in `x.ai/session_notification` / `x.ai/session/update`,
+   * sub-agents that end, and shells left in the background (`x.ai/task_backgrounded`, their
+   * output, `x.ai/task_completed`).
+   */
+  private onXai(method: string, p: Rec): void {
+    if (!method.startsWith('x.ai/') && !method.startsWith('cursor/')) return;
+    const wrapped = wrappedUpdate(p);
+    if (wrapped !== undefined) {
+      this.onNotification('session/update', wrapped);
+      return;
+    }
+    if (this.replay !== 'none') return;
+    const ev = xaiEvent(method, p);
+    // The session's own id says nothing about which of its tasks this is.
+    const ids = ev.ids.filter((id) => id !== this.sessionId);
+    const task = this.taskNamed([...parentRef(p, p.notification, p.event, p.data), ...ids]);
+    if (task !== undefined) {
+      // The other ids it names (its session) are this sub-agent's too.
+      for (const id of ids)
+        if (!this.tools.has(id) && !this.subagentNames.has(id)) this.subagentNames.set(id, task);
+      if (ev.phase === 'ended') this.finishTask(task, ev.outcome ?? 'completed', ev.result ?? ev.output);
+      return;
+    }
+    let shell = this.shellNamed(ev, ids);
+    if (
+      shell === undefined &&
+      (ev.phase === 'backgrounded' || (ev.about === 'shell' && ev.phase === 'started'))
+    )
+      shell = this.backgroundShell(ev, ids);
+    const sh = shell === undefined ? undefined : this.shells.get(shell);
+    if (shell === undefined || sh === undefined) return;
+    for (const id of ids) if (id !== shell) sh.ids.add(id);
+    if (ev.output !== undefined && ev.phase !== 'backgrounded')
+      sh.output = ev.outputIsWhole === true ? ev.output : sh.output + ev.output;
+    if (ev.phase === 'ended' && !sh.done) {
+      sh.done = true;
+      sh.outcome = ev.outcome ?? 'completed';
+      if (ev.exitCode !== undefined) sh.exitCode = ev.exitCode;
+    }
+    this.renderTool(shell);
+  }
+
+  /** The call a shell left in the background came from: the one it names, else the last command of the session's own. */
+  private backgroundShell(ev: XaiEvent, ids: string[]): string | undefined {
+    let id = [ev.toolCallId, ...ids].find((x) => x !== undefined && this.tools.has(x));
+    if (id === undefined)
+      for (const [tid, t] of this.tools)
+        if (t.kind === 'execute' && !this.toolOwner.has(tid) && !this.shells.has(tid)) id = tid;
+    if (id === undefined) return undefined;
+    this.shells.set(id, { ids: new Set(), output: '', done: false });
+    return id;
+  }
+
+  /**
+   * The news unified Grok Build wakes on (a message it writes in the user's place): a
+   * sub-agent or shell it names by id is done, when the news says so.
+   */
+  private wokenBy(text: string): void {
+    if (!/\b(?:complet|finish|done|ended|exit|fail|error|cancel|kill|stopp)/i.test(text)) return;
+    const outcome = /\b(?:cancel|kill|stopp)/i.test(text)
+      ? 'cancelled'
+      : /\b(?:fail|error)/i.test(text)
+        ? 'failed'
+        : 'completed';
+    for (const [id, task] of this.subagentNames) if (text.includes(id)) this.finishTask(task, outcome);
+    for (const [id, sh] of this.shells)
+      if (!sh.done && [...sh.ids].some((x) => text.includes(x))) {
+        sh.done = true;
+        sh.outcome = outcome;
+        this.renderTool(id);
+      }
+  }
+
+  /**
+   * Unified Grok Build at work while no prompt of wandr's is out: it woke on its own (a
+   * sub-agent or shell it waits on is done) and runs a turn of its own, which starts here
+   * and ends once it is quiet (see quietWake). Its sub-agents' and shells' work is no turn.
+   */
+  private wakeOn(kind: string, u: Rec): void {
+    if (this.prompting || this.disposed) return;
+    const id = str(u.toolCallId);
+    const own = id !== undefined && !this.toolOwner.has(id) && !this.shells.has(id);
+    const starts =
+      kind === 'agent_message_chunk' ||
+      kind === 'agent_thought_chunk' ||
+      kind === 'user_message_chunk' ||
+      kind === 'plan' ||
+      (kind === 'tool_call' && own);
+    if (!this.waking) {
+      if (!starts) return;
+      this.waking = true;
+      this.beginTurn();
+    } else if (!starts && !(kind === 'tool_call_update' && own)) return;
+    this.endWakeTimer();
+    this.wakeTimer = setTimeout(() => this.quietWake(), WAKE_QUIET_MS);
+  }
+
+  private quietWake(): void {
+    this.wakeTimer = undefined;
+    if (!this.waking || this.prompting) return;
+    // Still at a step of its own, or waiting for the user: not over yet.
+    if (this.ownCallOpen() || this.pending.size > 0 || this.questions.size > 0) {
+      this.wakeTimer = setTimeout(() => this.quietWake(), WAKE_QUIET_MS);
+      return;
+    }
+    this.endWake('completed');
+  }
+
+  /** The turn the agent started by itself is over. */
+  private endWake(outcome: TurnItem['outcome']): void {
+    if (!this.waking) return;
+    this.waking = false;
+    this.endWakeTimer();
+    this.settleHeld(true);
+    this.finishOpenItems(outcome);
+    this.settleStrays();
+    this.emitTurn(outcome);
+    if (!this.prompting) this.status.turnActive = false;
+    this.status.emit();
+  }
+
+  private endWakeTimer(): void {
+    if (this.wakeTimer !== undefined) clearTimeout(this.wakeTimer);
+    this.wakeTimer = undefined;
+  }
+
+  /**
+   * Calls the agent only asked about and never reported (a sub-agent's, asked under the
+   * main session's id) end with the turn: nothing else would end them.
+   */
+  private settleStrays(): void {
+    for (const id of this.askedOnly) {
+      if (this.toolOwner.has(id)) continue;
+      this.askedOnly.delete(id);
+      const t = this.tools.get(id);
+      if (t !== undefined && isOpen(t)) {
+        t.status = this.denied.has(id) ? 'failed' : 'completed';
+        if (this.items.has(this.toolItemId(id))) this.renderTool(id);
+      }
+    }
+  }
+
+  /** An updateTodos call: the list after it, whether it replaces the list or updates some of it. */
+  private trackTodos(state: AcpToolState): void {
+    const call = todoCall(state.name, state.rawInput);
+    if (call === undefined) return;
+    if (!call.merge) this.todoList = call.todos;
+    else {
+      const list = [...this.todoList];
+      for (const t of call.todos) {
+        const at = list.findIndex((x) => x.id === t.id);
+        if (at < 0) list.push(t);
+        else list[at] = { ...t, text: t.text || (list[at]?.text ?? '') };
+      }
+      this.todoList = list;
+    }
+    state.todos = this.todoList;
   }
 
   /**
@@ -1177,6 +1701,14 @@ class AcpSession implements AgentSession {
   /** Replayed user chunks are buffered until the message is complete, so context preambles can be dropped. */
   private replayUserChunk(u: Rec): void {
     this.closeText();
+    // Unified Grok Build's own messages in the user's place (what it woke on, reminders):
+    // not the user's, but a turn of the agent's begins with one.
+    if (this.cfg.xai === true && metaOf(u).hideFromScrollback === true) {
+      this.flushReplayUser();
+      if (this.replayAgentSinceUser) this.emitTurn('completed');
+      this.replayAgentSinceUser = false;
+      return;
+    }
     const text = blockText(u.content);
     const messageId = str(u.messageId);
     const cur = this.replayUser;
@@ -1226,6 +1758,16 @@ class AcpSession implements AgentSession {
       this.onElicitation(rpcId, p);
       return;
     }
+    if (this.cfg.xai === true) {
+      if (method === 'cursor/ask_question' || method === 'x.ai/ask_user_question') {
+        this.onAsk(rpcId, method, p);
+        return;
+      }
+      if (method === 'cursor/create_plan' || method === 'x.ai/exit_plan_mode') {
+        this.onPlan(rpcId, method, p);
+        return;
+      }
+    }
     if (isClientSideMethod(method) && this.client) {
       const client = this.client;
       client.handle(method, p).then(
@@ -1242,12 +1784,20 @@ class AcpSession implements AgentSession {
 
   private onPermissionRequest(rpcId: string | number, p: Rec): void {
     const tc = rec(p.toolCall);
-    const toolCallId = str(tc.toolCallId) ?? `perm-${String(rpcId)}`;
-    this.closeText();
-    const state = mergeToolCall(this.tools.get(toolCallId), { ...tc, toolCallId });
+    const raw = str(tc.toolCallId) ?? `perm-${String(rpcId)}`;
+    const route = this.cfg.xai === true ? this.askRoute(raw, p, tc) : { key: raw };
+    const toolCallId = route.key;
+    if (route.task === undefined && route.hidden !== true) this.closeText();
     const known = this.tools.has(toolCallId);
-    this.tools.set(toolCallId, state);
-    if (known || state.title) this.renderTool(toolCallId);
+    const state = mergeToolCall(this.tools.get(toolCallId), { ...tc, toolCallId }, this.cfg.xai === true);
+    // A sub-agent's call that cannot be placed in its card: the approval card alone, no row
+    // in the main thread that nothing would ever end.
+    if (route.hidden !== true) {
+      if (route.task !== undefined) this.toolOwner.set(toolCallId, route.task);
+      this.tools.set(toolCallId, state);
+      if (!known && this.cfg.xai === true) this.askedOnly.add(toolCallId);
+      if (known || state.title) this.renderTool(toolCallId);
+    }
     const options = arr(p.options).filter(isRec);
     const view = toolView(state, this.opts.cwd);
     const item: PermissionItem = {
@@ -1273,6 +1823,113 @@ class AcpSession implements AgentSession {
     this.status.emit();
   }
 
+  /**
+   * Where a permission request of unified Grok Build's belongs: a sub-agent's session's (its
+   * card), or the main session's. One asked under the main session's id for a call it never
+   * reported, while the main agent is not at work and a sub-agent is, is the sub-agent's.
+   */
+  private askRoute(raw: string, p: Rec, tc: Rec): { key: string; task?: string; hidden?: boolean } {
+    const sid = str(p.sessionId);
+    if (sid !== undefined && this.sessionId !== undefined && sid !== this.sessionId) {
+      const key = childKey(sid, raw);
+      const task = this.taskOf(sid, p, tc);
+      return task === undefined ? { key, hidden: true } : { key, task };
+    }
+    const named = this.taskNamed(parentRef(p, tc));
+    if (named !== undefined) return { key: raw, task: named };
+    if (!this.tools.has(raw) && !this.prompting && !this.waking)
+      for (const [id, sub] of this.subagents) if (!sub.done) return { key: raw, task: id };
+    return { key: raw };
+  }
+
+  /** The id of the call a request names, as it is kept (a sub-agent's under its session). */
+  private requestCall(p: Rec): string | undefined {
+    const id = str(p.toolCallId) ?? str(metaOf(p).toolCallId) ?? str(rec(p.toolCall).toolCallId);
+    const sid = str(p.sessionId);
+    if (id === undefined) return undefined;
+    return sid !== undefined && this.sessionId !== undefined && sid !== this.sessionId
+      ? childKey(sid, id)
+      : id;
+  }
+
+  /** `cursor/ask_question`, `x.ai/ask_user_question`: a question card (acp/grok.ts has the shapes). */
+  private onAsk(rpcId: string | number, method: string, p: Rec): void {
+    const asks = askQuestions(p);
+    if (asks.length === 0) {
+      this.replyError(rpcId, -32602, 'no question to ask');
+      return;
+    }
+    this.closeText();
+    const item: QuestionItem = {
+      kind: 'question',
+      id: `question:${this.inst}:${String(rpcId)}`,
+      ts: Date.now(),
+      questions: askItemQuestions(asks),
+      status: 'pending',
+    };
+    const cursor = method.startsWith('cursor/');
+    this.questions.set(item.id, {
+      rpcId,
+      item,
+      accept: (answers) => (cursor ? cursorAnswer(asks, answers) : xaiAnswer(answers)),
+      cancel: cursor ? { outcome: { outcome: 'cancelled' } } : { outcome: 'cancelled' },
+    });
+    this.status.pending.add(item.id);
+    this.events.upsert(item);
+    this.standsFor(this.requestCall(p), item.id);
+    this.status.emit();
+  }
+
+  /**
+   * `cursor/create_plan`, `x.ai/exit_plan_mode`: the plan, then an approval card like Claude
+   * Code's ExitPlanMode. Allow approves it; deny (with what to change) asks for another.
+   */
+  private onPlan(rpcId: string | number, method: string, p: Rec): void {
+    const plan = planText(p);
+    this.closeText();
+    if (plan !== '')
+      this.upsertItem({
+        kind: 'text',
+        id: `plan:${this.inst}:${String(rpcId)}`,
+        ts: Date.now(),
+        text: `**Plan**
+
+${plan}`,
+        streaming: false,
+      });
+    const item: PermissionItem = {
+      kind: 'permission',
+      id: `perm:${this.inst}:plan:${String(rpcId)}`,
+      ts: Date.now(),
+      toolName: 'ExitPlanMode',
+      title: 'Ready to code? Approve the plan to leave plan mode',
+      input: { plan },
+      status: 'pending',
+      canAllowAlways: false,
+    };
+    const toolCallId = this.requestCall(p) ?? `plan-${String(rpcId)}`;
+    this.pending.set(item.id, {
+      rpcId,
+      toolCallId,
+      options: [],
+      item,
+      answer: (decision, message) =>
+        planAnswer(method, decision === 'deny' ? 'rejected' : 'approved', message?.trim() || undefined),
+      cancelled: planAnswer(method, 'cancelled', undefined),
+    });
+    this.status.pending.add(item.id);
+    this.events.upsert(item);
+    this.standsFor(this.requestCall(p), item.id);
+    this.status.emit();
+  }
+
+  /** The card stands for the call that asks (its generic row is nested under it, where it is not shown). */
+  private standsFor(toolCallId: string | undefined, cardId: string): void {
+    if (toolCallId === undefined) return;
+    this.askTools.set(toolCallId, cardId);
+    if (this.tools.has(toolCallId)) this.renderTool(toolCallId);
+  }
+
   private settle(itemId: string, status: PermissionItem['status']): Pending | undefined {
     const p = this.pending.get(itemId);
     if (!p) return undefined;
@@ -1288,11 +1945,11 @@ class AcpSession implements AgentSession {
   private cancelAllPending(): void {
     for (const id of this.pending.keys()) {
       const p = this.settle(id, 'cancelled');
-      if (p) this.reply(p.rpcId, { outcome: { outcome: 'cancelled' } });
+      if (p) this.reply(p.rpcId, p.cancelled ?? { outcome: { outcome: 'cancelled' } });
     }
     for (const id of this.questions.keys()) {
       const q = this.settleQuestion(id, 'cancelled');
-      if (q) this.reply(q.rpcId, { action: 'cancel' });
+      if (q) this.reply(q.rpcId, q.cancel);
     }
   }
 
@@ -1311,7 +1968,12 @@ class AcpSession implements AgentSession {
       questions: elicitQuestions(fields, str(p.message)),
       status: 'pending',
     };
-    this.questions.set(item.id, { rpcId, fields, item });
+    this.questions.set(item.id, {
+      rpcId,
+      item,
+      accept: (answers) => ({ action: 'accept', content: elicitContent(fields, answers) }),
+      cancel: { action: 'cancel' },
+    });
     this.status.pending.add(item.id);
     this.events.upsert(item);
     // Antigravity also shows the asking tool call ("Run ask_question"); the card replaces it.
@@ -1333,9 +1995,14 @@ class AcpSession implements AgentSession {
     return q;
   }
 
-  resolvePermission(itemId: string, decision: PermissionDecision, _message?: string): void {
+  resolvePermission(itemId: string, decision: PermissionDecision, message?: string): void {
     const p = this.pending.get(itemId);
     if (!p) return;
+    if (p.answer !== undefined) {
+      this.settle(itemId, decision === 'deny' ? 'denied' : 'allowed');
+      this.reply(p.rpcId, p.answer(decision, message));
+      return;
+    }
     const pick = (...kinds: string[]): string | undefined => {
       for (const k of kinds) {
         const o = p.options.find((x) => x.kind === k);
@@ -1363,7 +2030,7 @@ class AcpSession implements AgentSession {
 
   answerQuestion(itemId: string, answers: Record<string, string>): void {
     const q = this.settleQuestion(itemId, 'answered', answers);
-    if (q) this.reply(q.rpcId, { action: 'accept', content: elicitContent(q.fields, answers) });
+    if (q) this.reply(q.rpcId, q.accept(answers));
   }
 
   // ------------------------------------------------------------- turns
@@ -1382,8 +2049,9 @@ class AcpSession implements AgentSession {
   }
 
   private emitTurn(outcome: TurnItem['outcome'], error?: string, usage?: Rec): void {
-    // Ended for the next prompt (see send), the sub-agents carry on into its turn.
-    if (this.next === undefined) this.finishSubagents(false);
+    // Ended for the next prompt (see send), the sub-agents carry on into its turn. Unified
+    // Grok Build's outlive the turn: they end when it says so (see finishTask).
+    if (this.next === undefined && this.cfg.xai !== true) this.finishSubagents(false);
     const live = this.replay === 'none';
     const cost =
       live && this.costNow !== undefined && this.costAtTurnStart !== undefined
@@ -1562,6 +2230,11 @@ class AcpSession implements AgentSession {
       error = oneLine(detail.trim(), 300) || undefined;
     }
     this.finishOpenItems(outcome);
+    if (this.cfg.xai === true) {
+      this.settleStrays();
+      // A stop takes its sub-agents and shells with it (AcpAgentConfig.stopsBackground).
+      if (outcome === 'interrupted') this.endBackground('cancelled');
+    }
     this.emitTurn(outcome, outcome === 'error' ? (error ?? 'Turn failed') : undefined, usage);
     this.cancelRequested = false;
   }
@@ -1570,6 +2243,8 @@ class AcpSession implements AgentSession {
 
   async send(text: string, attachments?: Attachment[]): Promise<void> {
     if (this.disposed) throw new Error('Session is closed');
+    // A turn the agent started by itself ends where the user's begins.
+    if (this.waking && !this.prompting) this.endWake('completed');
     if (!this.prompting) {
       this.status.turnActive = true;
       this.status.emit();
@@ -1606,7 +2281,8 @@ class AcpSession implements AgentSession {
   /** A tool call of the agent's own is open: not a sub-agent's, not a command left running in the background. */
   private ownCallOpen(): boolean {
     for (const [id, t] of this.tools) {
-      if (!isOpen(t) || this.backgroundCommands.has(id)) continue;
+      if (!isOpen(t) || this.backgroundCommands.has(id) || this.shells.has(id)) continue;
+      if (this.toolOwner.has(id) || this.askedOnly.has(id)) continue;
       if (![...this.subagents.values()].some((s) => s.calls.has(id))) return true;
     }
     return false;
@@ -1622,6 +2298,14 @@ class AcpSession implements AgentSession {
   }
 
   async interrupt(): Promise<void> {
+    if (this.waking && !this.prompting && this.sessionId && this.proc) {
+      // A turn the agent started by itself: no prompt of wandr's to answer, so it ends here.
+      this.notify('session/cancel', { sessionId: this.sessionId });
+      this.cancelAllPending();
+      this.endBackground('cancelled');
+      this.endWake('interrupted');
+      return;
+    }
     if (!this.prompting || !this.sessionId || !this.proc) {
       // No prompt is running, but the agent may still ask (e.g. after its turn ended).
       this.cancelAllPending();
@@ -1905,10 +2589,20 @@ class AcpSession implements AgentSession {
     if (!sessionId) return;
     const target = this.modeMap.get(mode);
     // No bypass mode of the agent's own: wandr answers its permission requests,
-    // those already waiting included.
-    this.autoAllow = mode === 'bypassPermissions' && target === undefined;
+    // those already waiting included. Unless the session was opened in it (unified Grok
+    // Build's yoloMode): then the agent asks nothing.
+    this.autoAllow = mode === 'bypassPermissions' && target === undefined && this.metaMode !== mode;
+    if (target === undefined && this.metaMode !== undefined && this.metaMode !== mode && explicit) {
+      this.notice(
+        'info',
+        `${this.cfg.name} keeps the permission mode it started in until it restarts, so “${mode}” applies to the next chat.`,
+      );
+      return;
+    }
+    if (target === undefined && this.metaMode === mode) return;
     if (this.autoAllow) {
-      for (const id of this.pending.keys()) this.resolvePermission(id, 'allow');
+      // What the agent asks permission for; a plan still waits for the user.
+      for (const [id, p] of this.pending) if (p.answer === undefined) this.resolvePermission(id, 'allow');
       return;
     }
     if (!modes || target === undefined) {
@@ -1987,13 +2681,14 @@ class AcpSession implements AgentSession {
     const permissionMode: PermissionMode | undefined = this.autoAllow
       ? 'bypassPermissions'
       : this.modes
-        ? current !== undefined
-          ? reverse.get(current)
-          : undefined
-        : 'default';
+        ? ((current !== undefined ? reverse.get(current) : undefined) ?? this.metaMode)
+        : (this.metaMode ?? 'default');
     // Bypass is always there: the agent's own mode for it, or wandr allowing what it asks.
     const permissionModes: PermissionMode[] = PERMISSION_MODE_ORDER.filter(
-      (m) => m === 'bypassPermissions' || (this.modes ? this.modeMap.has(m) : m === 'default'),
+      (m) =>
+        m === 'bypassPermissions' ||
+        m === this.metaMode ||
+        (this.modes ? this.modeMap.has(m) : m === 'default'),
     );
     let modelOptions: ModelOption[] | undefined;
     if (this.models) {
@@ -2062,7 +2757,10 @@ class AcpSession implements AgentSession {
 async function probeSessions(cfg: AcpAgentConfig, limit: number): Promise<ResumableSession[]> {
   const env = agentEnv(cfg, undefined);
   const waiters = new Map<number, (v: Rec) => void>();
-  const proc = spawnAgent(cfg.command, cfg.args, {
+  // Through the shared host when there is one (see AcpSession.boot).
+  const leader = leaderArgsOf(cfg);
+  const seen = { answered: false };
+  const proc = spawnAgent(cfg.command, leader ?? cfg.args, {
     cwd: process.cwd(),
     env,
     onLine: (v) => {
@@ -2085,7 +2783,8 @@ async function probeSessions(cfg: AcpAgentConfig, limit: number): Promise<Resuma
       if (!proc.writeJson({ jsonrpc: '2.0', id, method, params })) resolve({});
     });
   const work = async (): Promise<ResumableSession[]> => {
-    const init = rec((await call('initialize', initializeParams())).result);
+    const init = rec((await call('initialize', initializeParams(cfg))).result);
+    seen.answered = Object.keys(init).length > 0;
     const caps = rec(init.agentCapabilities);
     const sc = rec(caps.sessionCapabilities);
     if (num(init.protocolVersion) !== ACP_PROTOCOL_VERSION || !hasCap(sc.list)) return [];
@@ -2113,12 +2812,17 @@ async function probeSessions(cfg: AcpAgentConfig, limit: number): Promise<Resuma
     return out;
   };
   const timeout = new Promise<ResumableSession[]>((resolve) => setTimeout(() => resolve([]), 10_000));
+  let list: ResumableSession[];
   try {
-    const list = await Promise.race([work(), timeout, proc.exited.then(() => [])]);
-    return list.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
+    list = await Promise.race([work(), timeout, proc.exited.then(() => [])]);
   } finally {
     await proc.kill(300);
   }
+  if (leader !== undefined && !seen.answered) {
+    leaderFailed.add(cfg.id);
+    return probeSessions(cfg, limit);
+  }
+  return list.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
 }
 
 const QUIET: AgentEvents = {
@@ -2163,6 +2867,8 @@ export function createAcpAdapter(cfg: AcpAgentConfig): AgentAdapter {
     ...(cfg.stopsBackground === true ? { stopsBackground: true } : {}),
     ...(cfg.promptsAnytime === true ? { stepMessages: true } : {}),
     ...(cfg.formerIds === undefined ? {} : { formerIds: cfg.formerIds }),
+    // Unified Grok Build copies a conversation for a side chat with session/fork.
+    ...(cfg.xai === true ? { canFork: true } : {}),
     ...(cfg.history === undefined ? {} : { history: cfg.history() }),
     ...(cfg.artifactRoots === undefined ? {} : { artifactRoots: () => cfg.artifactRoots ?? [] }),
     async detect() {
