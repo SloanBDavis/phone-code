@@ -13,6 +13,13 @@
  *   contextWindows           the windows it can run with, listed only when there are several
  * A window is chosen with `session/set_model` for the same model and `_meta.contextWindow`
  * (tokens); the agent refuses one the model does not list.
+ *
+ * Fast mode, a faster serving tier, is new in 2.0.x (the build of Cursor's agent): the 2.0.9
+ * build reads a model's other settings from `modelOptions` in its `_meta`
+ * (xai-grok-sampling-types types/model_option.rs: `{id, label, kind, values: [{value, label}],
+ * currentValue}`, kind `boolean` among others), and its `/model` guide picks one in the model
+ * id, `grok-4.7[fast=true]`, `[fast=false]` for the standard tier; the agent refuses a setting
+ * the model does not list, and the model's plain id keeps the session's settings.
  */
 import type { EffortOption } from '@wandr/protocol';
 import { arr, effortOptions, isRec, num, rec, str, type Rec } from '../shared/common.ts';
@@ -23,6 +30,33 @@ export interface ModelExtras {
   defaultEffort?: string;
   contextSizes?: number[];
   defaultContextSize?: number;
+  /** It has a fast mode; `on` is what the agent says it runs with. */
+  fast?: { on: boolean };
+}
+
+/** The setting id of fast mode in the model id (`grok-4.7[fast=true]`). */
+const FAST_SETTING = 'fast';
+
+/** The model id that turns its fast mode on or off. */
+export const withFast = (model: string, on: boolean): string => `${model}[${FAST_SETTING}=${String(on)}]`;
+
+/** A model id without the settings an agent may name in it (`grok-4.7[fast=true]` is `grok-4.7`). */
+export const baseModelId = (id: string): string => id.replace(/\[[^[\]]*\]$/, '');
+
+const truthy = (v: unknown): boolean => v === true || v === 'true';
+
+/** Its fast mode, from `_meta.modelOptions`: a boolean option with that id. */
+function fastOption(meta: Rec): { on: boolean } | undefined {
+  const o = arr(meta['modelOptions'])
+    .map(rec)
+    .find((x) => str(x['id']) === FAST_SETTING);
+  if (o === undefined) return undefined;
+  const kind = str(o['kind']) ?? str(o['type']);
+  const values = arr(o['values']).map((v) => (isRec(v) ? v['value'] : v));
+  const boolish =
+    values.length > 0 && values.every((v) => v === true || v === false || v === 'true' || v === 'false');
+  if (kind !== 'boolean' && !boolish) return undefined;
+  return { on: truthy(o['currentValue']) };
 }
 
 /** Grok Build's levels for a model that takes an effort but lists none (its legacy_session_effort_options). */
@@ -79,5 +113,7 @@ export function modelExtras(model: Rec): ModelExtras {
       out.defaultContextSize = total !== undefined && windows.includes(total) ? total : first;
     }
   }
+  const fast = fastOption(meta);
+  if (fast) out.fast = fast;
   return out;
 }

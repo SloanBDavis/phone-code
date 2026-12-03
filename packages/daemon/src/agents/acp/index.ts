@@ -29,7 +29,8 @@
  *   or the never-stabilized `models` field + session/set_model that Gemini CLI
  *   still sends. A model's thinking levels and context window sizes come from its
  *   `_meta` there where the agent gives them (Grok Build, acp/models.ts); a size is
- *   chosen with session/set_model and `_meta.contextWindow`.
+ *   chosen with session/set_model and `_meta.contextWindow`. So is whether a model has a
+ *   fast mode, turned on with session/set_model and the model id `<model>[fast=true]`.
  * - Thinking level: the config option with category "thought_level". A full option list
  *   without one (after a switch to a model that has none) takes the level away.
  * - Auth: an `auth_required` (-32000) error becomes a notice telling the user
@@ -72,7 +73,7 @@ import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions, Proces
 import { AcpClientSide, RpcError, isClientSideMethod } from './client.ts';
 import type { AcpAgentConfig } from './config.ts';
 import { rememberOptions, rememberedOptions } from './memory.ts';
-import { modelExtras, type ModelExtras } from './models.ts';
+import { baseModelId, modelExtras, withFast, type ModelExtras } from './models.ts';
 import { elicitContent, elicitFields, elicitQuestions, type ElicitField } from './elicitation.ts';
 import {
   PERMISSION_MODE_ORDER,
@@ -291,6 +292,10 @@ class AcpSession implements AgentSession {
   private wantContext: number | undefined;
   /** The size the agent was last told to keep (it keeps it across model switches). */
   private contextSet: number | undefined;
+  /** Fast mode as the user wants it; undefined leaves it to the agent. */
+  private wantFast: boolean | undefined;
+  /** Fast mode as the agent was last told (it keeps it across model switches). */
+  private fastSet: boolean | undefined;
   /**
    * "Bypass permissions" for an agent with no such mode of its own: wandr
    * allows what the agent asks permission for, without showing the question.
@@ -314,6 +319,7 @@ class AcpSession implements AgentSession {
     this.wantModel = opts.model;
     this.wantEffort = opts.effort;
     this.wantContext = opts.contextSize;
+    this.wantFast = opts.fast;
   }
 
   // ------------------------------------------------------------ lifecycle
@@ -1692,6 +1698,16 @@ class AcpSession implements AgentSession {
     this.emitMeta();
   }
 
+  async setFast(on: boolean): Promise<void> {
+    this.wantFast = on;
+    if (!this.sessionId) {
+      this.events.meta({ fast: on });
+      return;
+    }
+    await this.applyFast(true);
+    this.emitMeta();
+  }
+
   // ------------------------------------------------------ modes, models
 
   private applySessionState(res: Rec): void {
@@ -1722,7 +1738,12 @@ class AcpSession implements AgentSession {
         .map(rec)
         .map((x) => ({ id: str(x.modelId) ?? '', name: str(x.name) ?? str(x.modelId) ?? '' }))
         .filter((x) => x.id !== '');
-      this.models = { via: 'legacy', choices, current: str(m.currentModelId) };
+      const current = str(m.currentModelId);
+      this.models = {
+        via: 'legacy',
+        choices,
+        current: current === undefined ? undefined : baseModelId(current),
+      };
     }
   }
 
@@ -1742,7 +1763,9 @@ class AcpSession implements AgentSession {
       if (!configId) continue;
       const cat = str(o.category);
       const choices = selectValues(o.options);
-      const current = str(o.currentValue);
+      const value = str(o.currentValue);
+      // A model with its settings in the id (`grok-4.7[fast=true]`) is that model.
+      const current = cat === 'model' && value !== undefined ? baseModelId(value) : value;
       if (
         cat === 'model' &&
         (!this.models || this.models.configId === configId || this.models.via === 'legacy')
@@ -1779,6 +1802,7 @@ class AcpSession implements AgentSession {
       if (this.thought.choices.some((c) => c.id === this.wantEffort)) await this.applyEffort(this.wantEffort);
     }
     await this.applyContext(false);
+    await this.applyFast(false);
   }
 
   /** The context sizes the current model offers, and the one it runs with. */
@@ -1815,6 +1839,44 @@ class AcpSession implements AgentSession {
       this.contextSet = want;
     } catch (e) {
       this.notice('warn', `Could not change ${this.cfg.name}'s context window: ${rpcErrorText(e)}`);
+    }
+  }
+
+  /** Whether fast mode is on, when the current model has one. */
+  private fastOf(): boolean | undefined {
+    const ex = this.models?.current === undefined ? undefined : this.extras.get(this.models.current);
+    if (ex?.fast === undefined) return undefined;
+    // What the agent was told carries over to a model that has a fast mode (the 2.0.9 `/model`
+    // guide: a model's plain id keeps the session's settings).
+    return this.fastSet ?? ex.fast.on;
+  }
+
+  /**
+   * Turns fast mode on or off as wanted, when the current model has one.
+   * `explicit`: the user just picked it, so a model without one says so.
+   */
+  private async applyFast(explicit: boolean): Promise<void> {
+    const sessionId = this.sessionId;
+    const model = this.models?.current;
+    const want = this.wantFast;
+    if (!sessionId || model === undefined || want === undefined) return;
+    const now = this.fastOf();
+    if (now === undefined) {
+      if (explicit) {
+        const name = this.models?.choices.find((c) => c.id === model)?.name ?? model;
+        this.notice('info', `${this.cfg.name} has no fast mode for ${name}.`);
+      }
+      return;
+    }
+    if (want === now) return;
+    try {
+      await this.call('session/set_model', { sessionId, modelId: withFast(model, want) });
+      this.fastSet = want;
+    } catch (e) {
+      this.notice(
+        'warn',
+        `Could not turn ${this.cfg.name}'s fast mode ${want ? 'on' : 'off'}: ${rpcErrorText(e)}`,
+      );
     }
   }
 
@@ -1916,6 +1978,7 @@ class AcpSession implements AgentSession {
         : this.extras.get(model)?.defaultEffort;
     if (offered(effort)) await this.applyEffort(effort);
     await this.applyContext(false);
+    await this.applyFast(false);
   }
 
   private emitMeta(): void {
@@ -1944,6 +2007,7 @@ class AcpSession implements AgentSession {
         if (ex?.defaultEffort) o.defaultEffort = ex.defaultEffort;
         if (ex?.contextSizes) o.contextSizes = ex.contextSizes;
         if (ex?.defaultContextSize) o.defaultContextSize = ex.defaultContextSize;
+        if (ex?.fast) o.fast = true;
         return o;
       });
       const cur = this.models.current;
@@ -1982,6 +2046,7 @@ class AcpSession implements AgentSession {
       efforts: efforts ?? [],
       ...(this.thought?.current !== undefined ? { effort: this.thought.current } : {}),
       contextSize: this.contextOf()?.current ?? 0,
+      fast: this.fastOf() === true,
     });
   }
 

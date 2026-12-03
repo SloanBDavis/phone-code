@@ -232,6 +232,7 @@ export class SessionManager implements SessionHost {
     const model = params.model ?? parent.info.model;
     const effort = params.effort ?? parent.info.effort;
     const contextSize = params.contextSize ?? parent.info.contextSize;
+    const fast = params.fast ?? parent.info.fast;
     const fork = await parent.forkStart(adapter.canFork === true);
     const id = randomId(9);
     const session = ChatSession.create(
@@ -244,6 +245,7 @@ export class SessionManager implements SessionHost {
         ...(model === undefined ? {} : { model }),
         ...(effort === undefined ? {} : { effort }),
         ...(contextSize === undefined ? {} : { contextSize }),
+        ...(fast === undefined ? {} : { fast }),
         ...(permissionMode === undefined ? {} : { permissionMode }),
       },
       this.chatDeps(),
@@ -279,6 +281,7 @@ export class SessionManager implements SessionHost {
         ...(parent.info.model === undefined ? {} : { model: parent.info.model }),
         ...(parent.info.effort === undefined ? {} : { effort: parent.info.effort }),
         ...(parent.info.contextSize === undefined ? {} : { contextSize: parent.info.contextSize }),
+        ...(parent.info.fast === undefined ? {} : { fast: parent.info.fast }),
         // It writes text: nothing in the folder may change.
         ...(modes.includes('plan') ? { permissionMode: 'plan' as const } : {}),
       },
