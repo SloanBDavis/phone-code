@@ -124,15 +124,20 @@ jobs:
           path: release/npm/*.tgz
           if-no-files-found: error
 
-  # Bun cross-compiles the macOS binaries on Linux, where they cannot be signed, and
-  # the signature Bun embeds does not survive on the Intel target. Re-sign both ad hoc
-  # on a Mac (Apple Silicon refuses to run a binary without a valid signature).
+  # Bun cross-compiles the macOS binary on Linux, where it cannot be signed. Re-sign it ad
+  # hoc on a Mac (Apple silicon refuses to run a binary without a valid signature). This Mac
+  # is Apple silicon, so the darwin-arm64 smoke test runs here too, instead of waiting for a
+  # second Mac. (Macs with Apple silicon only: there is no Intel build.)
   sign-macos:
-    name: Sign macOS binaries
+    name: Sign and smoke test darwin-arm64
     needs: build
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
       - uses: actions/download-artifact@v4
         with:
           name: release
@@ -140,7 +145,7 @@ jobs:
       - name: Re-sign and repack
         working-directory: release
         run: |
-          for target in darwin-arm64 darwin-x64; do
+          for target in darwin-arm64; do
             tar -xzf "wandr-$target.tar.gz"
             codesign --force --sign - "wandr-$target/wandr"
             codesign --verify --verbose=2 "wandr-$target/wandr"
@@ -156,7 +161,16 @@ jobs:
             release/*.tar.gz
             release/SHA256SUMS
           if-no-files-found: error
+      - name: Install with install.sh
+        run: WANDR_BASE_URL="file://$PWD/release" WANDR_INSTALL="$RUNNER_TEMP/bin" sh install.sh --cli
+      - name: Verify the macOS code signature
+        run: codesign --verify --verbose=2 "$RUNNER_TEMP/bin/wandr"
+      - name: Pair and run a terminal
+        run: bun scripts/smoke-binary.ts "$RUNNER_TEMP/bin/wandr"
+      - name: Update with wandr update
+        run: bun scripts/smoke-update.ts "$RUNNER_TEMP/bin/wandr" "$PWD/release"
 
+  # Linux, each on its own runner (there are plenty: these do not queue).
   smoke:
     name: Smoke test ${{ matrix.target }}
     needs: sign-macos
@@ -166,8 +180,6 @@ jobs:
         include:
           - { os: ubuntu-latest, target: linux-x64 }
           - { os: ubuntu-24.04-arm, target: linux-arm64 }
-          - { os: macos-latest, target: darwin-arm64 }
-          - { os: macos-15-intel, target: darwin-x64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -182,9 +194,6 @@ jobs:
       # Exercises install.sh end to end: platform detection, checksum, install, --version.
       - name: Install with install.sh
         run: WANDR_BASE_URL="file://$PWD/release" WANDR_INSTALL="$RUNNER_TEMP/bin" sh install.sh
-      - name: Verify the macOS code signature
-        if: runner.os == 'macOS'
-        run: codesign --verify --verbose=2 "$RUNNER_TEMP/bin/wandr"
       - name: Pair and run a terminal
         run: bun scripts/smoke-binary.ts "$RUNNER_TEMP/bin/wandr"
       - name: Update with wandr update

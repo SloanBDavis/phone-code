@@ -29,7 +29,7 @@ Pairing codes expire after 5 minutes and work once. Press Enter in the `wandr` w
 
 The install script picks the binary for your OS and CPU, checks it against the release's `SHA256SUMS` and that it runs on your machine, and only then installs `wandr` to `~/.local/bin` (set `WANDR_INSTALL` to change that, `WANDR_VERSION=v0.1.0` to pin a version). Read it first if you like: [install.sh](../install.sh).
 
-On a Mac that can run the Mac app (Apple silicon, macOS 26 or newer) the script asks whether to install the command, the app or both. To skip the question, add `-s -- --cli`, `-s -- --app` or `-s -- --all` after `sh`. Anywhere else, and when there is no terminal to ask on, it installs the command.
+On a Mac that can run the Mac app (Apple silicon, macOS 26 or newer) the script asks whether to install the command, the app or both. To skip the question, add `-s -- --cli`, `-s -- --app` or `-s -- --all` after `sh`. Anywhere else, and when there is no terminal to ask on, it installs the command. Macs need Apple silicon: there is no build for Intel Macs.
 
 On a Mac with the app, the `wandr` command is the app's own `wandr` (`~/.local/bin/wandr` is a link into `Wandr.app`), not a second copy: there is one wandr, and updating the app updates the command.
 

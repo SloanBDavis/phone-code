@@ -78,6 +78,11 @@ if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_transla
   arch=arm64
 fi
 
+# Macs with Apple silicon only: there is no Intel build.
+if [ "$os" = darwin ] && [ "$arch" = x64 ]; then
+  die "wandr needs a Mac with Apple silicon; Intel Macs are not supported"
+fi
+
 # The Mac app: Apple silicon and macOS 26 or newer. Empty when it can run here.
 app_blocker=""
 if [ "$os" != darwin ]; then

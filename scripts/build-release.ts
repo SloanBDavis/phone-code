@@ -31,7 +31,6 @@ interface Target {
 
 const ALL: Target[] = [
   { name: 'darwin-arm64', bun: 'bun-darwin-arm64', os: 'darwin', cpu: 'arm64' },
-  { name: 'darwin-x64', bun: 'bun-darwin-x64-baseline', os: 'darwin', cpu: 'x64' },
   { name: 'linux-x64', bun: 'bun-linux-x64-baseline', os: 'linux', cpu: 'x64' },
   { name: 'linux-arm64', bun: 'bun-linux-arm64', os: 'linux', cpu: 'arm64' },
 ];
