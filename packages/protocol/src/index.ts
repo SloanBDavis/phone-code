@@ -127,6 +127,14 @@ export interface ModelOption {
   efforts?: EffortOption[];
   /** The level the agent uses for this model when none is chosen. */
   defaultEffort?: string;
+  /**
+   * Context window sizes, in tokens, this model can run with (`chat.setContextSize`,
+   * `CreateSessionParams.contextSize`), smallest first. Absent when the agent offers no
+   * choice for it (Grok Build lists them per model).
+   */
+  contextSizes?: number[];
+  /** The size the model runs with when none is chosen, in tokens. */
+  defaultContextSize?: number;
 }
 
 /**
@@ -183,6 +191,11 @@ export interface SessionInfo {
    * `ModelOption.efforts`.
    */
   efforts?: EffortOption[];
+  /**
+   * The context window chosen for this session, in tokens: one of the current model's
+   * `ModelOption.contextSizes`. Absent: the model's default.
+   */
+  contextSize?: number;
   /** True while there is activity the user has not seen (no subscriber when it happened). */
   unread?: boolean;
   /**
@@ -677,6 +690,12 @@ export type ClientMessage =
    */
   | { t: 'chat.setEffort'; sessionId: string; effort: string }
   /**
+   * Context window size, in tokens (one of the model's `ModelOption.contextSizes`). It
+   * applies to the model in use and to any later model that offers the same size; the
+   * session's `contextSize` follows.
+   */
+  | { t: 'chat.setContextSize'; sessionId: string; contextSize: number }
+  /**
    * Stop one running item, a ToolItem with `stoppable` (a sub-agent, a command left
    * running in the background), and nothing else: the turn and the other items go on.
    * Fails when the item is not running or cannot be stopped alone. Result: undefined
@@ -698,6 +717,8 @@ export interface CreateSessionParams {
   model?: string;
   /** Thinking level (an `EffortOption.id` of the model or session). */
   effort?: string;
+  /** Context window size in tokens (one of the model's `ModelOption.contextSizes`). */
+  contextSize?: number;
   permissionMode?: PermissionMode;
   /** Resume a past agent session (id from `history.list`). */
   resumeId?: string;

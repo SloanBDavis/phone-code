@@ -37,6 +37,8 @@ export interface AgentStartOptions {
   model?: string;
   /** Thinking level (EffortOption.id) to start with. */
   effort?: string;
+  /** Context window size in tokens (ModelOption.contextSizes) to start with. */
+  contextSize?: number;
   permissionMode?: PermissionMode;
   /** Native session id to resume (from listResumable or a previous run's onNativeSessionId). */
   resumeId?: string;
@@ -85,6 +87,8 @@ export interface AgentEvents {
     effort?: string;
     /** Thinking levels for this session when they do not depend on the model (ACP); [] clears. */
     efforts?: EffortOption[];
+    /** Context window size in effect, in tokens, when the agent offers a choice; 0 clears. */
+    contextSize?: number;
     /** Permission modes the agent can switch to (absent: all four). */
     permissionModes?: PermissionMode[];
     /** Slash commands the agent accepts in this session (replaces the previous list). */
@@ -133,6 +137,8 @@ export interface AgentSession {
   setModel(model: string): Promise<void>;
   /** Change the thinking level. Absent: the agent has no such setting. */
   setEffort?(effort: string): Promise<void>;
+  /** Change the context window size (tokens). Absent: the agent has no such setting. */
+  setContextSize?(size: number): Promise<void>;
   /**
    * The processes it runs now (the agent, and any it started for the agent).
    * Their descendants count as this chat's, so a dev server the agent starts

@@ -863,6 +863,11 @@ export class DemoTransport implements Transport {
         if (sim) this.touch(sim, { effort: msg.effort, updatedAt: sim.info.updatedAt });
         return;
       }
+      case 'chat.setContextSize': {
+        const sim = this.sims.get(msg.sessionId);
+        if (sim) this.touch(sim, { contextSize: msg.contextSize, updatedAt: sim.info.updatedAt });
+        return;
+      }
       case 'term.input': {
         this.sims.get(msg.sessionId)?.shell?.input(msg.data);
         return;

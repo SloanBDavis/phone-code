@@ -121,7 +121,7 @@ export class ChatSession implements LiveSession {
   private agent: AgentSession | undefined;
   private starting: Promise<AgentSession | undefined> | undefined;
   /** Picks made with no agent to tell, which one starting already may not have seen. */
-  private latePicks: Partial<Pick<SessionInfo, 'model' | 'effort' | 'permissionMode'>> = {};
+  private latePicks: Partial<Pick<SessionInfo, 'model' | 'effort' | 'contextSize' | 'permissionMode'>> = {};
   private generation = 0;
   private nativeSessionId: string | undefined;
   private titleLocked: boolean;
@@ -196,6 +196,7 @@ export class ChatSession implements LiveSession {
       status: 'idle',
       ...(params.model === undefined ? {} : { model: params.model }),
       ...(params.effort === undefined ? {} : { effort: params.effort }),
+      ...(params.contextSize === undefined ? {} : { contextSize: params.contextSize }),
       permissionMode: params.permissionMode ?? 'default',
       ...(side === undefined ? {} : { parentId: side.parentId }),
     };
@@ -298,6 +299,7 @@ export class ChatSession implements LiveSession {
           cwd: this.info.cwd,
           ...(this.info.model === undefined ? {} : { model: this.info.model }),
           ...(this.info.effort === undefined ? {} : { effort: this.info.effort }),
+          ...(this.info.contextSize === undefined ? {} : { contextSize: this.info.contextSize }),
           ...(this.info.permissionMode === undefined ? {} : { permissionMode: this.info.permissionMode }),
           ...(this.deps.tools === undefined ? {} : { mcpServers: this.deps.tools(this.info.id) }),
           ...(forkFrom !== undefined
@@ -328,12 +330,13 @@ export class ChatSession implements LiveSession {
     }
   }
 
-  /** The model, level and mode picked while the agent was starting, which it has not seen. */
+  /** The model, level, size and mode picked while the agent was starting, which it has not seen. */
   private passOnPicks(agent: AgentSession): void {
-    const { model, effort, permissionMode } = this.latePicks;
+    const { model, effort, contextSize, permissionMode } = this.latePicks;
     this.latePicks = {};
     if (model !== undefined) agent.setModel(model).catch(failed('setModel'));
     if (effort !== undefined) agent.setEffort?.(effort).catch(failed('setEffort'));
+    if (contextSize !== undefined) agent.setContextSize?.(contextSize).catch(failed('setContextSize'));
     if (permissionMode !== undefined)
       agent.setPermissionMode(permissionMode).catch(failed('setPermissionMode'));
   }
@@ -372,6 +375,10 @@ export class ChatSession implements LiveSession {
         if (meta.efforts !== undefined) {
           if (meta.efforts.length) this.info.efforts = meta.efforts;
           else delete this.info.efforts;
+        }
+        if (meta.contextSize !== undefined) {
+          if (meta.contextSize > 0) this.info.contextSize = meta.contextSize;
+          else delete this.info.contextSize;
         }
         if (meta.commands !== undefined) {
           this.commands = meta.commands;
@@ -1013,6 +1020,13 @@ export class ChatSession implements LiveSession {
     this.deps.host.changed('structure');
     if (this.agent === undefined) this.latePicks.effort = effort;
     this.agent?.setEffort?.(effort).catch((err: unknown) => log.warn('setEffort failed', err));
+  }
+
+  setContextSize(size: number): void {
+    this.info.contextSize = size;
+    this.deps.host.changed('structure');
+    if (this.agent === undefined) this.latePicks.contextSize = size;
+    this.agent?.setContextSize?.(size).catch((err: unknown) => log.warn('setContextSize failed', err));
   }
 
   /** The agent's own conversation id, once known (what history entries call resumeId). */
