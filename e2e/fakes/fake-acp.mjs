@@ -1189,7 +1189,8 @@ async function grokAsk(c, how) {
     rawInput: { _toolName: 'askQuestion' },
   });
   const xai = how !== 'cursor' && clientCaps['_meta']?.askUserQuestion === true;
-  const method = xai ? 'x.ai/ask_user_question' : 'cursor/ask_question';
+  // As Grok Build sends it: an ACP extension method, with the leading underscore.
+  const method = xai ? '_x.ai/ask_user_question' : 'cursor/ask_question';
   const res = xai
     ? await request(method, {
         sessionId: c.s.id,
@@ -1199,7 +1200,7 @@ async function grokAsk(c, how) {
             question: 'Which color?',
             header: 'Color',
             options: [{ label: 'Blue', description: 'Calm' }, { label: 'Red' }],
-            multiSelect: false,
+            multiSelect: null,
           },
           {
             question: 'Which platforms?',
@@ -1238,6 +1239,21 @@ async function grokAsk(c, how) {
   c.toolUpdate(id, { status: 'completed' });
   if (res.error) {
     await c.say(`Failed to reach the client for user question: ${res.error.message}`);
+    return;
+  }
+  // Grok reads only these outcomes, and answers that are a label or a list of labels; it
+  // takes anything else as declined.
+  const r = res.result ?? {};
+  const answers = Object.values(r.answers ?? {});
+  const takes =
+    !xai ||
+    (r.outcome === 'cancelled' && r.answers === undefined) ||
+    (['accepted', 'chat_about_this', 'skip_interview'].includes(r.outcome) &&
+      answers.every(
+        (v) => typeof v === 'string' || (Array.isArray(v) && v.every((x) => typeof x === 'string')),
+      ));
+  if (!takes) {
+    await c.say('User declined to answer the questions.');
     return;
   }
   await c.say(`Received (${method}): ${JSON.stringify(res.result)}`);

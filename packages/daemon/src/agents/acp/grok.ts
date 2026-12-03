@@ -447,9 +447,22 @@ export function cursorAnswer(asks: Ask[], answers: Record<string, string>): Rec 
   };
 }
 
-/** The answer to `x.ai/ask_user_question`: question text -> answer, as Claude's AskUserQuestion. A guess. */
-export function xaiAnswer(answers: Record<string, string>): Rec {
-  return { outcome: 'answered', answers };
+/**
+ * The answer to `_x.ai/ask_user_question`, as Grok Build takes it (seen against a live CLI):
+ * `{outcome: 'accepted', answers: {<question text>: <label>}}`, a list of labels for a
+ * multi-select question, and text typed instead of an option as the answer itself. Grok
+ * refuses any other outcome word or value, and reads an answer it cannot take as declined.
+ * Nothing answered at all: `{outcome: 'cancelled'}`.
+ */
+export function xaiAnswer(asks: Ask[], answers: Record<string, string>): Rec {
+  const out: Record<string, string | string[]> = {};
+  for (const a of asks) {
+    const p = picked(a, answers[a.question] ?? '');
+    const given = p.other === undefined ? p.labels : [...p.labels, p.other];
+    if (given.length === 0) continue;
+    out[a.question] = a.multi ? given : (given[0] ?? '');
+  }
+  return Object.keys(out).length === 0 ? { outcome: 'cancelled' } : { outcome: 'accepted', answers: out };
 }
 
 // ------------------------------------------------------------------ plans
