@@ -2,6 +2,7 @@ import type { JSX } from 'preact';
 import { useEffect } from 'preact/hooks';
 import type { SessionInfo } from '@wandr/protocol';
 import { archiveSession, copyLastResponse, deleteSession, renameSession } from '../lib/actions';
+import { focusedBrowser } from '../lib/browser-controls';
 import { ALT, MOD, SHIFT, composing, isTyping, keyOf, plain, withMod } from '../lib/keys';
 import { MAX_PANES, closePane, focusPane, focused, openBeside, openNew, panes, route } from '../lib/nav';
 import { canSideChat, startSideChat } from '../lib/side';
@@ -18,7 +19,14 @@ import { openComputer } from './sidebar';
  * runs the same commands (`window.wandrCommand`, see Mac/WebShell.swift).
  */
 
-type Group = 'General' | 'Chats' | 'In a chat' | 'Tiles' | 'Approvals and questions' | 'Lists and menus';
+type Group =
+  | 'General'
+  | 'Chats'
+  | 'In a chat'
+  | 'In a browser'
+  | 'Tiles'
+  | 'Approvals and questions'
+  | 'Lists and menus';
 
 interface Shortcut {
   group: Group;
@@ -79,6 +87,9 @@ function stepChat(by: 1 | -1): void {
 
 function focusComposer(): void {
   closeDrawer();
+  // A browser's "message box" is its address.
+  const browser = focusedBrowser();
+  if (browser) return browser.focusAddress();
   const el = paneRoot().querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]');
   el?.focus();
 }
@@ -95,8 +106,12 @@ function stepTile(by: 1 | -1): void {
   if (list.length < 2) return;
   const next = list[(focused.peek() + by + list.length) % list.length];
   if (next) focusPane(next.k);
-  // The new tile's message box, ready to type.
-  requestAnimationFrame(focusComposer);
+  // The new tile's message box, ready to type (a browser's page: to scroll and read).
+  requestAnimationFrame(() => {
+    const browser = focusedBrowser();
+    if (browser) browser.focusPage();
+    else focusComposer();
+  });
 }
 
 /** The bar's pickers, in their order: agent, model, thinking level, permissions, folder. */
@@ -150,21 +165,39 @@ export const COMMANDS = {
   },
   previousTile: (): void => stepTile(-1),
   nextTile: (): void => stepTile(1),
+  // The focused tile's browser; false when it is not one (the Mac app's Reload then reloads the app).
+  browserReload: (): boolean => {
+    const b = focusedBrowser();
+    b?.reload();
+    return b !== undefined;
+  },
+  browserBack: (): boolean => {
+    const b = focusedBrowser();
+    b?.back();
+    return b !== undefined;
+  },
+  browserForward: (): boolean => {
+    const b = focusedBrowser();
+    b?.forward();
+    return b !== undefined;
+  },
 } as const;
 
 export type Command = keyof typeof COMMANDS;
 
 const isCommand = (name: string): name is Command => Object.hasOwn(COMMANDS, name);
 
-/** Runs a command by name (the Mac app's menu calls this). */
-export function runCommand(name: string): void {
-  if (isCommand(name)) COMMANDS[name]();
+/** Runs a command by name (the Mac app's menu calls this): false when it had nothing to do it to. */
+export function runCommand(name: string): boolean {
+  if (!isCommand(name)) return false;
+  const r: unknown = COMMANDS[name]();
+  return r !== false;
 }
 
 declare global {
   interface Window {
     /** For the Mac app's menu (Mac/WebShell.swift). */
-    wandrCommand?: (name: string) => void;
+    wandrCommand?: (name: string) => boolean;
   }
 }
 
@@ -323,6 +356,33 @@ export const SHORTCUTS: Shortcut[] = [
   { group: 'In a chat', keys: [ALT, MOD, '1–5'], label: 'Agent, model, thinking, permissions, folder' },
   { group: 'In a chat', keys: ['esc'], label: 'Leave the message box' },
 
+  { group: 'In a browser', keys: [MOD, 'L'], label: 'Go to the address' },
+  {
+    group: 'In a browser',
+    keys: [MOD, 'R'],
+    label: 'Reload the page',
+    command: 'browserReload',
+    match: (e) => withMod(e) && key(e, 'r') && focusedBrowser() !== undefined,
+    whileTyping: true,
+  },
+  {
+    group: 'In a browser',
+    keys: [MOD, '['],
+    label: 'Back',
+    command: 'browserBack',
+    match: (e) => withMod(e) && (e.key === '[' || e.code === 'BracketLeft') && focusedBrowser() !== undefined,
+    whileTyping: true,
+  },
+  {
+    group: 'In a browser',
+    keys: [MOD, ']'],
+    label: 'Forward',
+    command: 'browserForward',
+    match: (e) =>
+      withMod(e) && (e.key === ']' || e.code === 'BracketRight') && focusedBrowser() !== undefined,
+    whileTyping: true,
+  },
+
   {
     group: 'Tiles',
     keys: [MOD, 'D'],
@@ -438,6 +498,7 @@ const GROUPS: Group[] = [
   'General',
   'Chats',
   'In a chat',
+  'In a browser',
   'Tiles',
   'Approvals and questions',
   'Lists and menus',

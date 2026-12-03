@@ -13,7 +13,7 @@ import { MAX_PANES, openBeside, openIds, openNew, panes, route, savedIds } from 
 import { canPairPhone, pairPhone } from '../lib/shell';
 import { conn, host, isDemo, queueHeld, sessions, sessionsLoaded } from '../lib/state';
 import { relTime } from '../lib/util';
-import { SESSION_DRAG, closeDrawer, wide } from '../ui/drawer';
+import { SESSION_DRAG, closeDrawer, sessionDragging, wide } from '../ui/drawer';
 import { GlassButton } from '../ui/glass';
 import { Glyph, glyphOf } from '../ui/glyph';
 import { Icon, Spinner } from '../ui/icons';
@@ -256,6 +256,7 @@ function SessionRow({
         draggable={wide.value}
         onDragStart={(e) => {
           e.dataTransfer?.setData(SESSION_DRAG, s.id);
+          sessionDragging.value = true;
           e.dataTransfer?.setData('text/plain', s.title);
           if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copyMove';
         }}

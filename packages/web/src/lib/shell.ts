@@ -34,7 +34,7 @@ export function pairPhone(): void {
  * A request to the Mac app and its answer. Undefined from an app that does not answer
  * (before 0.5.4); an error the app gives is thrown.
  */
-async function ask(message: { type: string } & Record<string, unknown>): Promise<unknown> {
+export async function ask(message: { type: string } & Record<string, unknown>): Promise<unknown> {
   const h = handler();
   if (!h) return undefined;
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a WebKit message handler, not a window

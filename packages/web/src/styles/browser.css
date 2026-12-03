@@ -1,4 +1,4 @@
-/* A browser panel (screens/browser.tsx): an address bar over the page. */
+/* A browser panel (screens/browser.tsx): one slim bar over the page, like Safari's compact tab bar. */
 .browser-screen {
   display: flex;
   flex-direction: column;
@@ -8,85 +8,178 @@
 }
 
 .browser-bar {
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: calc(var(--safe-top) + 6px) calc(var(--safe-right) + 14px) 8px calc(var(--safe-left) + 14px);
+  gap: 6px;
+  min-height: 42px;
+  padding: calc(var(--safe-top) + 6px) calc(var(--safe-right) + 10px) 6px calc(var(--safe-left) + 10px);
+  border-bottom: 0.5px solid var(--sep);
+  background: var(--bg);
 }
 
-.browser-steps > button:disabled {
+.browser-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Small, quiet controls: an icon, a fill under the pointer. */
+.browser-tool,
+.browser-bar .glass-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--label-2);
+  cursor: pointer;
+  transition:
+    background-color 140ms,
+    color 140ms;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.browser-bar .glass-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.browser-bar .glass-btn:active:not(:disabled) {
+  transform: none;
+}
+
+@media (hover: hover) {
+  .browser-tool:hover:not(:disabled),
+  .browser-bar .glass-btn:hover:not(:disabled) {
+    background: var(--chip);
+    color: var(--label);
+  }
+}
+
+.browser-tool:active:not(:disabled),
+.browser-bar .glass-btn:active:not(:disabled) {
+  background: var(--chip-pressed);
+  color: var(--label);
+}
+
+.browser-tool:disabled {
   color: var(--label-4);
   cursor: default;
 }
 
-.browser-steps > button:disabled:active {
-  transform: none;
-  background: none;
+.browser-tool:focus-visible,
+.browser-bar .glass-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
 }
 
+/* The address: a rounded field, the site centred until it is edited. */
 .browser-address-box {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: var(--bar-h);
-  padding: 0 6px 0 16px;
-  border-radius: var(--r-control);
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--chip);
   color: var(--label-3);
+  cursor: text;
+  transition:
+    background-color 140ms,
+    box-shadow 140ms;
 }
 
 .browser-address-box.editing {
-  box-shadow:
-    inset 0 0 0 1px var(--label-3),
-    0 10px 30px -14px var(--glass-shadow),
-    0 2px 6px -2px var(--glass-shadow-near);
+  justify-content: flex-start;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1.5px var(--label-3);
 }
 
 .browser-address-lead {
   flex: none;
   display: grid;
   place-items: center;
-  width: 16px;
+  width: 14px;
+  height: 14px;
+}
+
+.browser-address-lead img {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  object-fit: contain;
 }
 
 .browser-address {
-  flex: 1;
-  min-width: 0;
+  flex: 0 1 auto;
+  /* Sized to its text when not edited (field-sizing), so the site and its icon centre together. */
+  field-sizing: content;
+  min-width: 2ch;
+  max-width: 100%;
   height: 100%;
   padding: 0;
   border: 0;
   outline: 0;
   background: none;
   color: var(--label);
-  font: 500 14px/1 var(--font);
+  font: 500 13px/1 var(--font);
+  letter-spacing: -0.005em;
   text-overflow: ellipsis;
 }
 
-.browser-address::placeholder {
-  color: var(--label-3);
+.browser-address:placeholder-shown,
+.browser-address-box.editing .browser-address {
+  flex: 1;
+  field-sizing: fixed;
 }
 
 .browser-address-box:not(.editing) .browser-address {
   text-align: center;
 }
 
-.browser-reload {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--label-2);
-  cursor: pointer;
+.browser-address::placeholder {
+  color: var(--label-3);
 }
 
-.browser-reload:active {
-  background: var(--fill-2);
+/* The page loading: a thin line along the bar's bottom edge. */
+.browser-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--ink);
+  transform: scaleX(var(--p, 0));
+  transform-origin: left;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 260ms var(--ease-out),
+    opacity 240ms 220ms;
+}
+
+.browser-progress.on {
+  opacity: 0.55;
+  transition: transform 260ms var(--ease-out);
+}
+
+/* A frame says nothing of its progress: the line creeps on slowly until it has loaded. */
+.browser-progress.on.slow {
+  transition-duration: 2.4s;
 }
 
 .browser-body {
@@ -95,78 +188,230 @@
   min-height: 0;
   margin: 0 var(--safe-right) 0 var(--safe-left);
   overflow: auto;
-  border-top: 0.5px solid var(--sep);
 }
 
-.browser-blank,
-.browser-card {
+.browser-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+
+/* Where the Mac app lays its browser view; a picture of it while something is over it. */
+.browser-native {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.browser-snap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* A page that is not shown here: a short note, in the middle. */
+.browser-notice {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  max-width: 380px;
-  margin: 0 auto;
-  padding: 14vh 28px 40px;
+  justify-content: center;
+  gap: 4px;
+  padding: 24px;
+  background: var(--bg);
   text-align: center;
 }
 
-.browser-blank h2,
-.browser-card h2 {
-  margin: 16px 0 6px;
-  color: var(--label);
-  font: 700 21px/1.25 var(--font-display);
-  letter-spacing: -0.02em;
+.browser-notice p {
+  max-width: 340px;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
-.browser-blank p,
-.browser-card p {
-  margin: 0;
-  color: var(--label-2);
-  font: 400 15px/1.45 var(--font);
+.browser-notice-title {
+  color: var(--label);
+  font: 600 14px/1.35 var(--font);
+  letter-spacing: -0.01em;
 }
 
-.browser-card-actions {
+.browser-notice-text {
+  color: var(--label-2);
+  font: 400 13px/1.4 var(--font);
+}
+
+.browser-notice-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 10px;
-  margin-top: 22px;
+  gap: 8px;
+  margin-top: 10px;
 }
 
-.browser-card-actions:empty {
+.browser-notice-actions:empty {
   display: none;
 }
 
-.browser-server-icon {
+.browser-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: var(--chip);
+  color: var(--label);
+  font: 600 13px/1 var(--font);
+  cursor: pointer;
+  transition: background-color 140ms;
+}
+
+.browser-pill:hover {
+  background: var(--chip-pressed);
+}
+
+.browser-pill.primary {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.browser-pill.primary:hover {
+  opacity: 0.9;
+}
+
+/* A new panel: where to go. */
+.browser-start {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 22px 16px 32px;
+}
+
+.browser-picks h3 {
+  margin: 0 0 4px;
+  padding: 0 8px;
+  color: var(--label-3);
+  font: 600 12px/1.3 var(--font);
+  letter-spacing: 0.01em;
+}
+
+.browser-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--label);
+  font: 500 13.5px/1.3 var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .browser-pick:hover {
+    background: var(--fill-3);
+  }
+}
+
+.browser-pick:active {
+  background: var(--chip);
+}
+
+.browser-pick:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.browser-pick-icon {
+  flex: none;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--chip);
   color: var(--label-2);
 }
 
-.browser-blank .quick-pick-label {
-  font-family: var(--mono);
-  font-size: 14px;
+.browser-pick-label {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* A phone or a narrow tile: narrower steps, so the address keeps its room. */
-@container (max-width: 520px) {
-  .browser-bar {
-    gap: 6px;
-    padding-left: calc(var(--safe-left) + 10px);
-    padding-right: calc(var(--safe-right) + 10px);
-  }
+.browser-pick-label.mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
 
-  .browser-steps {
-    padding: 0 2px;
-  }
+.browser-pick-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label-3);
+  font-size: 12.5px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
-  .browser-steps > button {
+.browser-start-hint {
+  margin: 18vh auto 0;
+  max-width: 300px;
+  color: var(--label-3);
+  font: 400 13px/1.5 var(--font);
+  text-align: center;
+}
+
+/* A phone: a touch needs a little more room. */
+@media (pointer: coarse) {
+  .browser-tool,
+  .browser-bar .glass-btn {
     width: 34px;
+    height: 34px;
   }
 
   .browser-address-box {
-    padding-left: 12px;
+    height: 34px;
+  }
+
+  /* 16px: iOS zooms the page into a focused field with smaller text. */
+  .browser-address {
+    font-size: 16px;
+  }
+
+  .browser-pick {
+    min-height: 44px;
+    font-size: 15px;
+  }
+}
+
+/* A narrow tile: no forward button (back and the keyboard still go both ways). */
+@container (max-width: 360px) {
+  .browser-bar {
+    gap: 4px;
+    padding-left: calc(var(--safe-left) + 6px);
+    padding-right: calc(var(--safe-right) + 6px);
+  }
+
+  [data-testid='browser-forward']:disabled {
+    display: none;
   }
 }

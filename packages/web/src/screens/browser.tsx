@@ -1,35 +1,46 @@
 /**
  * A browser panel: a web page as a session of its own (kind `browser`), so it
  * is listed, tiled and opened again like a chat or a terminal. The daemon keeps
- * its address; this screen shows the page.
+ * its address (and, from the Mac app, the page's title); this screen shows the page.
  *
- * - A server on this computer (`localhost:5173`, or just `5173`) loads through
- *   the daemon's preview proxy, on the previews' own origin and with a ticket
- *   of this device's, so it works from a phone too.
- * - Any other site loads in a frame when it allows that: the daemon asks the
- *   site first (`browser.check`). One that refuses, or that a secure page cannot
- *   show (plain http), gets a card that opens it in the real browser instead of
- *   a blank frame.
+ * - In the Mac app, the page is a real browser: a native web view the app lays
+ *   over this panel's placeholder (lib/native-browser.ts). It loads any site,
+ *   with its own history, logins and downloads. It steps aside (a snapshot in its
+ *   place) while a menu, sheet or toast of this page is over it.
+ * - Elsewhere (a phone, a browser), a server on this computer (`localhost:5173`, or
+ *   just `5173`) loads through the daemon's preview proxy, on the previews' own
+ *   origin and with a ticket of this device's, so it works from a phone too. Any
+ *   other site loads in a frame when it allows that (the daemon asks it first,
+ *   `browser.check`); one that refuses gets a short note and a way to open it in
+ *   the real browser.
  *
- * Back and forward walk the addresses this panel went to (typed, or reported by
- * a local page as it moves). A frame's own history is the page's: going back in
- * it could take this app's page back too.
+ * In a frame, back and forward walk the addresses this panel went to (typed, or
+ * reported by a local page as it moves): a frame's own history is the page's, and
+ * going back in it could take this app's page back too.
  */
-import type { JSX, TargetedKeyboardEvent } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { JSX, TargetedKeyboardEvent, TargetedMouseEvent } from 'preact';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { PreviewServer, SessionInfo } from '@wandr/protocol';
-import '../styles/preview.css';
 import '../styles/browser.css';
 import { archiveSession, deleteSession, renameSession } from '../lib/actions';
+import { registerBrowser } from '../lib/browser-controls';
 import { client } from '../lib/client';
-import { isRecord } from '../lib/guards';
-import { conn, host, isDemo, sessionById } from '../lib/state';
+import { isRecord, isString } from '../lib/guards';
+import {
+  hasNativeBrowser,
+  listenNative,
+  native,
+  rectOf,
+  type NativeEvent,
+  type PageState,
+} from '../lib/native-browser';
+import { focusPane } from '../lib/nav';
+import { conn, host, isDemo, sessionById, sessions } from '../lib/state';
+import { load, save } from '../lib/storage';
 import { copyText, haptic, soon } from '../lib/util';
-import { usePaneButtons, wide } from '../ui/drawer';
-import { GlassButton, GlassSurface } from '../ui/glass';
-import { Glyph } from '../ui/glyph';
-import { Icon, Spinner } from '../ui/icons';
-import { openMenu, toast } from '../ui/overlay';
+import { PaneContext, drawerOpen, sessionDragging, usePaneButtons, wide } from '../ui/drawer';
+import { Icon, type IconName } from '../ui/icons';
+import { layerShown, openMenu, toast, toastShown } from '../ui/overlay';
 
 const LOCAL_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])$/i;
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
@@ -72,18 +83,18 @@ function targetOf(url: string): Target {
   return { kind: 'web', url: u.href };
 }
 
-/** The address as the bar shows it: without the scheme, and without a lone trailing slash. */
-function shown(url: string): string {
-  return url.replace(/^https?:\/\//, '').replace(/^([^/]+)\/$/, '$1');
-}
-
-/** The host (with its port) an address is on. */
+/** The host (with its port) an address is on: what the bar shows while it is not being edited. */
 function siteOf(url: string): string {
   try {
-    return new URL(url).host;
+    return new URL(url).host.replace(/^www\./, '');
   } catch {
     return url;
   }
+}
+
+/** An address as a list shows it: without the scheme, and without a lone trailing slash. */
+function shown(url: string): string {
+  return url.replace(/^https?:\/\//, '').replace(/^([^/]+)\/$/, '$1');
 }
 
 /** The app's address inside a preview's prefix (`/about?x=1`), or undefined when it is elsewhere. */
@@ -106,7 +117,12 @@ function framable(url: string): boolean {
 /** This page is served from this computer itself: its local servers can be opened as they are. */
 const onThisComputer = (): boolean => LOCAL_HOST.test(location.hostname);
 
-/** The addresses a panel went to, for back and forward. Kept while the app is open. */
+/** The Mac app runs wandr on this Mac: a browser view opens local servers directly. */
+const serversHere = (): boolean => window['__wandrLocal'] === true || onThisComputer();
+
+// ------------------------------------------------------------ addresses
+
+/** The addresses a panel went to, for back and forward in a frame. Kept while the app is open. */
 interface Trail {
   list: string[];
   at: number;
@@ -117,12 +133,36 @@ function trailOf(id: string, start: string | undefined): Trail {
   return trails.get(id) ?? { list: start === undefined ? [] : [start], at: start === undefined ? -1 : 0 };
 }
 
+const RECENT = 'pc.browserRecent';
+const isList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
+
+/** An address visited on this device, for a new panel's suggestions. */
+function remember(url: string): void {
+  save(RECENT, [url, ...load(RECENT, [], isList).filter((u) => u !== url)].slice(0, 12));
+}
+
+/** Where to go from a new panel: addresses visited here, then other browsers' addresses. */
+function recentAddresses(not: string): string[] {
+  const all = [
+    ...load(RECENT, [], isList),
+    ...sessions.value
+      .filter((s) => s.kind === 'browser' && s.id !== not && s.url !== undefined)
+      .toSorted((a, b) => b.updatedAt - a.updatedAt)
+      .map((s) => s.url ?? ''),
+  ];
+  return [...new Set(all)].filter((u) => u !== '' && targetOf(u).kind === 'web').slice(0, 6);
+}
+
 type View =
   | { state: 'blank' }
   | { state: 'loading' }
   | { state: 'frame'; src: string; local: boolean }
+  /** A browser view of the Mac app: `n` counts the loads asked of it (the first one attaches it). */
+  | { state: 'native'; src: string; n: number }
   | { state: 'refused' | 'unreachable' | 'insecure' | 'outside' | 'elsewhere' }
   | { state: 'error'; message: string };
+
+// ------------------------------------------------------------ parts
 
 /** A sandboxed frame: scripts run on the page's own origin, which reaches nothing of this one. */
 function Frame({
@@ -140,7 +180,7 @@ function Frame({
     <iframe
       ref={frameRef}
       src={src}
-      class="preview-frame"
+      class="browser-frame"
       title={title}
       data-testid="browser-frame"
       allow="clipboard-write; fullscreen"
@@ -154,8 +194,208 @@ function Frame({
   );
 }
 
-/** A page that is not shown here, said plainly, with the way to see it. */
-function Card({
+/** Whatever of this page is drawn over `el` now: a native view there would hide it. */
+function useCovered(el: { current: HTMLElement | null }): boolean {
+  const layer = layerShown.value;
+  const drawer = drawerOpen.value && !wide.value;
+  const dragging = sessionDragging.value;
+  const toasting = toastShown.value;
+  const [toastOver, setToastOver] = useState(false);
+  useEffect(() => {
+    if (!toasting) {
+      setToastOver(false);
+      return undefined;
+    }
+    // Once it is drawn: whether it is over this panel.
+    const f = requestAnimationFrame(() => {
+      const t = document.querySelector('[data-testid="toast"]')?.getBoundingClientRect();
+      const b = el.current?.getBoundingClientRect();
+      setToastOver(
+        t !== undefined &&
+          b !== undefined &&
+          t.left < b.right &&
+          t.right > b.left &&
+          t.top < b.bottom &&
+          t.bottom > b.top,
+      );
+    });
+    return () => cancelAnimationFrame(f);
+  }, [toasting, el]);
+  return layer || drawer || dragging || (toasting && toastOver);
+}
+
+/**
+ * The place of a browser view of the Mac app: the app lays the view over it and
+ * moves it with it (a tile resized, the sidebar moved, the window resized). While
+ * something of this page is over it, the view is hidden and a picture of it shows here.
+ */
+function NativePage({
+  id,
+  src,
+  n,
+  hidden,
+  onEvent,
+  children,
+}: {
+  id: string;
+  src: string;
+  n: number;
+  /** Not shown whatever covers it (a page that failed: the note is here instead). */
+  hidden: boolean;
+  onEvent: (e: NativeEvent) => void;
+  children?: JSX.Element | false;
+}): JSX.Element {
+  const ref = useRef<HTMLDivElement>(null);
+  const covered = useCovered(ref);
+  const visible = !covered && !hidden;
+  const [snap, setSnap] = useState<string | null>(null);
+  const visibleRef = useRef(visible);
+  const eventRef = useRef(onEvent);
+  const srcRef = useRef(src);
+  const rectRef = useRef<ReturnType<typeof rectOf> | null>(null);
+  useLayoutEffect(() => {
+    eventRef.current = onEvent;
+    srcRef.current = src;
+  });
+
+  // The view: made with the placeholder, moved with it, destroyed with it.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const off = listenNative(id, (e) => eventRef.current(e));
+    let last = rectOf(el);
+    rectRef.current = last;
+    void native('attach', { id, url: srcRef.current, rect: last, visible: visibleRef.current });
+    const sync = (): void => {
+      const r = rectOf(el);
+      if (r.x === last.x && r.y === last.y && r.width === last.width && r.height === last.height) return;
+      last = r;
+      rectRef.current = r;
+      void native('frame', { id, rect: r, visible: visibleRef.current });
+    };
+    // A size change (a tile's line dragged, the window resized) is followed frame by frame for
+    // a moment, so a move that comes with it (a transition) is followed too.
+    let until = 0;
+    let frame = 0;
+    const follow = (): void => {
+      sync();
+      frame = performance.now() < until ? requestAnimationFrame(follow) : 0;
+    };
+    const kick = (): void => {
+      sync();
+      until = performance.now() + 600;
+      if (frame === 0) frame = requestAnimationFrame(follow);
+    };
+    const ro = new ResizeObserver(kick);
+    ro.observe(el);
+    addEventListener('resize', kick);
+    // Anything else that moves it (a tile closed beside it): caught soon.
+    const poll = setInterval(sync, 400);
+    return () => {
+      off();
+      ro.disconnect();
+      removeEventListener('resize', kick);
+      clearInterval(poll);
+      cancelAnimationFrame(frame);
+      void native('detach', { id });
+    };
+  }, [id]);
+
+  // Another page asked for (typed, or the address moved on elsewhere).
+  const firstRef = useRef(true);
+  useEffect(() => {
+    if (firstRef.current) {
+      firstRef.current = false;
+      return;
+    }
+    void native('navigate', { id, url: srcRef.current });
+  }, [id, n]);
+
+  // Covered: a picture of the page takes its place, then the view hides. Uncovered: back.
+  useEffect(() => {
+    if (visible === visibleRef.current) return undefined;
+    const rect = (): ReturnType<typeof rectOf> | null =>
+      ref.current ? rectOf(ref.current) : rectRef.current;
+    if (visible) {
+      visibleRef.current = true;
+      void native('frame', { id, rect: rect(), visible: true });
+      // The view is drawn over it again before the picture goes.
+      const t = setTimeout(() => setSnap(null), 120);
+      return () => clearTimeout(t);
+    }
+    const state = { hidden: false, cancelled: false };
+    const hide = (): void => {
+      if (state.hidden || state.cancelled) return;
+      state.hidden = true;
+      visibleRef.current = false;
+      void native('frame', { id, rect: rect(), visible: false });
+    };
+    const picture = async (): Promise<void> => {
+      const url = await native('snapshot', { id });
+      if (typeof url !== 'string' || !url.startsWith('data:image/')) return hide();
+      const img = new Image();
+      img.src = url;
+      await img.decode().catch(() => undefined);
+      if (state.cancelled) return;
+      setSnap(url);
+      requestAnimationFrame(() => requestAnimationFrame(hide));
+    };
+    // Never long under the view: what covers it must be seen and reached.
+    const late = setTimeout(hide, 200);
+    if (hidden) hide();
+    else void picture();
+    return () => {
+      clearTimeout(late);
+      // Uncovered before it was hidden: it stays.
+      state.cancelled = true;
+    };
+  }, [visible, hidden, id]);
+
+  return (
+    <div
+      ref={ref}
+      class="browser-native"
+      data-testid="browser-native"
+      data-visible={visible}
+      data-session-id={id}
+    >
+      {snap !== null && !hidden && <img class="browser-snap" src={snap} alt="" data-testid="browser-snap" />}
+      {children}
+    </div>
+  );
+}
+
+/** The page loading: a thin line along the bar's bottom edge. */
+function Progress({
+  loading,
+  value,
+  slow,
+}: {
+  loading: boolean;
+  value: number;
+  /** A frame, which says nothing of its progress: the line creeps on. */
+  slow: boolean;
+}): JSX.Element {
+  const [run, setRun] = useState(0);
+  const wasRef = useRef(loading);
+  useLayoutEffect(() => {
+    if (loading && !wasRef.current) setRun((r) => r + 1);
+    wasRef.current = loading;
+  }, [loading]);
+  return (
+    <div
+      key={run}
+      class={`browser-progress ${loading ? 'on' : ''} ${slow ? 'slow' : ''}`}
+      style={{ '--p': String(loading ? Math.max(0.08, value) : 1) }}
+      data-testid="browser-progress"
+      data-loading={loading}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** A page that is not shown here, said in a line, with the way to see it. */
+function Notice({
   testid,
   title,
   text,
@@ -163,21 +403,55 @@ function Card({
 }: {
   testid: string;
   title: string;
-  text: string;
-  children?: JSX.Element | JSX.Element[] | false;
+  text?: string;
+  children?: JSX.Element | (JSX.Element | false)[] | false;
 }): JSX.Element {
   return (
-    <div class="browser-card" data-testid={testid}>
-      <Glyph kind="browser" size={46} />
-      <h2>{title}</h2>
-      <p>{text}</p>
-      <div class="browser-card-actions">{children}</div>
-    </div>
+    <output class="browser-notice" data-testid={testid}>
+      <p class="browser-notice-title">{title}</p>
+      {text !== undefined && <p class="browser-notice-text">{text}</p>}
+      <div class="browser-notice-actions">{children}</div>
+    </output>
   );
 }
 
-/** A blank panel: what it can open, and the servers running on this computer now. */
-function Blank({ go, machine }: { go: (url: string) => void; machine?: string }): JSX.Element {
+/** A small button of a notice or the start page. */
+function Pill({
+  label,
+  icon,
+  primary = false,
+  testid,
+  onClick,
+}: {
+  label: string;
+  icon?: IconName;
+  primary?: boolean;
+  testid: string;
+  onClick: () => void;
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      class={`browser-pill ${primary ? 'primary' : ''}`}
+      data-testid={testid}
+      onClick={onClick}
+    >
+      {label}
+      {icon && <Icon name={icon} size={13} stroke={2.2} />}
+    </button>
+  );
+}
+
+/** A new panel: the servers running on this computer now, and addresses visited lately. */
+function Start({
+  go,
+  machine,
+  sessionId,
+}: {
+  go: (url: string) => void;
+  machine?: string;
+  sessionId: string;
+}): JSX.Element {
   const [servers, setServers] = useState<PreviewServer[]>([]);
   const online = conn.value.status === 'open';
   useEffect(() => {
@@ -196,39 +470,90 @@ function Blank({ go, machine }: { go: (url: string) => void; machine?: string })
       alive = false;
     };
   }, [online, machine]);
-  const name = host.value?.name ?? 'your computer';
+  const recent = recentAddresses(sessionId);
+  const name = host.value?.name ?? 'this computer';
   return (
-    <div class="browser-blank" data-testid="browser-blank">
-      <Glyph kind="browser" size={58} />
-      <h2>Open a page</h2>
-      <p>
-        Type a port, like <code class="cmd">5173</code> for a server on {name}, or a web address.
-      </p>
+    <div class="browser-start" data-testid="browser-blank">
       {servers.length > 0 && (
-        <div class="quick-picks">
-          <div class="quick-group">
-            {servers.map((s) => (
-              <button
-                key={s.port}
-                type="button"
-                class="quick-pick"
-                data-testid="browser-server"
-                data-port={s.port}
-                onClick={() => go(`http://localhost:${s.port}/`)}
-              >
-                <span class="browser-server-icon">
-                  <Icon name="globe" size={16} stroke={2} />
-                </span>
-                <span class="quick-pick-label">localhost:{s.port}</span>
-                {s.process !== undefined && <span class="quick-pick-hint">{s.process}</span>}
-              </button>
-            ))}
-          </div>
-        </div>
+        <section class="browser-picks" aria-label={`Running on ${name}`}>
+          <h3>Running on {name}</h3>
+          {servers.map((s) => (
+            <button
+              key={s.port}
+              type="button"
+              class="browser-pick"
+              data-testid="browser-server"
+              data-port={s.port}
+              onClick={() => go(`http://localhost:${s.port}/`)}
+            >
+              <span class="browser-pick-icon">
+                <Icon name="code" size={15} stroke={2} />
+              </span>
+              <span class="browser-pick-label mono">localhost:{s.port}</span>
+              {s.process !== undefined && <span class="browser-pick-hint">{s.process}</span>}
+            </button>
+          ))}
+        </section>
+      )}
+      {recent.length > 0 && (
+        <section class="browser-picks" aria-label="Recent">
+          <h3>Recent</h3>
+          {recent.map((url) => (
+            <button
+              key={url}
+              type="button"
+              class="browser-pick"
+              data-testid="browser-recent"
+              onClick={() => go(url)}
+            >
+              <span class="browser-pick-icon">
+                <Icon name="globe" size={15} stroke={2} />
+              </span>
+              <span class="browser-pick-label">{siteOf(url)}</span>
+              <span class="browser-pick-hint">{shown(url)}</span>
+            </button>
+          ))}
+        </section>
+      )}
+      {servers.length === 0 && recent.length === 0 && (
+        <p class="browser-start-hint">
+          Type a port, like <code class="cmd">5173</code> for a server on {name}, or a web address.
+        </p>
       )}
     </div>
   );
 }
+
+/** A toolbar button: small and quiet. */
+function Tool({
+  icon,
+  label,
+  testid,
+  disabled = false,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  testid: string;
+  disabled?: boolean;
+  onClick: (e: TargetedMouseEvent<HTMLButtonElement>) => void;
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      class="browser-tool"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      data-testid={testid}
+      onClick={onClick}
+    >
+      <Icon name={icon} size={17} stroke={2.1} />
+    </button>
+  );
+}
+
+// ------------------------------------------------------------ the panel
 
 export default function BrowserScreen({
   sessionId,
@@ -240,6 +565,8 @@ export default function BrowserScreen({
 }): JSX.Element | null {
   const s = sessionById(sessionId);
   const pane = usePaneButtons();
+  const paneKey = useContext(PaneContext);
+  const [nativeViews] = useState(hasNativeBrowser);
   const [trail, setTrailState] = useState(() => trailOf(sessionId, s?.url));
   const trailRef = useRef(trail);
   const setTrail = (next: Trail): void => {
@@ -249,11 +576,15 @@ export default function BrowserScreen({
   };
   const [here, setHere] = useState<string | undefined>(trail.list[trail.at]);
   const [view, setView] = useState<View>(here === undefined ? { state: 'blank' } : { state: 'loading' });
-  const [typed, setTyped] = useState(here === undefined ? '' : shown(here));
+  const [typed, setTyped] = useState('');
   const [editing, setEditing] = useState(false);
   // A reload of the same page makes a new frame.
   const [nonce, setNonce] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  // What a browser view shows (its own history, title, progress), and a load that failed.
+  const [page, setPage] = useState<PageState | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [favicon, setFavicon] = useState<string | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const hereRef = useRef(here);
@@ -261,23 +592,45 @@ export default function BrowserScreen({
   // Addresses this panel sent: the session list echoing them back is not a move from elsewhere.
   const sent = useRef(new Set<string>());
   const machineRef = useRef(machine);
+  // A browser view on a preview's address (wandr on another computer): its pages map back to localhost.
+  const previewAtRef = useRef<{ origin: string; port: number } | null>(null);
+  // The address and title last kept by the daemon from a browser view.
+  const keptRef = useRef<{ url: string; title: string } | null>(null);
   useLayoutEffect(() => {
     hereRef.current = here;
     machineRef.current = machine;
   });
 
-  /** Shows `url`: through the proxy, in a frame when the site allows it, else a card. */
+  /** A browser view loads `src`: attached the first time, asked to navigate after that. */
+  const nav = (src: string): void => {
+    setFailed(null);
+    setView((v) =>
+      v.state === 'native' ? { state: 'native', src, n: v.n + 1 } : { state: 'native', src, n: 0 },
+    );
+  };
+
+  /** Shows `url`: in a browser view, through the proxy, in a frame when the site allows it, else a note. */
   const show = async (url: string): Promise<void> => {
     setLoaded(false);
-    setView({ state: 'loading' });
     const t = targetOf(url);
     const still = (): boolean => hereRef.current === url;
-    if (t.kind === 'local') {
-      // A browser of a linked computer: its local servers are that computer's, not this one's.
-      if (machineRef.current !== undefined) return setView({ state: 'elsewhere' });
+    const local = t.kind === 'local';
+    // A browser of a linked computer: its local servers are that computer's, not this one's.
+    if (local && machineRef.current !== undefined) return setView({ state: 'elsewhere' });
+    if (nativeViews && (!local || serversHere())) {
+      previewAtRef.current = null;
+      return nav(url);
+    }
+    if (!nativeViews) setView({ state: 'loading' });
+    if (local) {
       try {
         const ticket = await client.rpc({ t: 'preview.open', port: t.port, path: t.path });
         if (!still()) return;
+        const at = new URL(ticket.url, location.href);
+        if (nativeViews) {
+          previewAtRef.current = { origin: at.origin, port: t.port };
+          return nav(at.href);
+        }
         setView(
           framable(ticket.url) ? { state: 'frame', src: ticket.url, local: true } : { state: 'outside' },
         );
@@ -306,31 +659,84 @@ export default function BrowserScreen({
     showRef.current = show;
   });
 
+  /** Kept by the daemon: the address, and the page's title when there is one. */
+  const keep = (url: string, title?: string): void => {
+    remember(url);
+    const info = sessionById(sessionId);
+    if (url === info?.url && (title === undefined || title === '' || title === info.title)) return;
+    sent.current.add(url);
+    client
+      .rpc({ t: 'browser.go', sessionId, url, ...(title ? { title } : {}) })
+      .catch((err: unknown) =>
+        toast(err instanceof Error ? err.message : 'The address was not kept', 'warn'),
+      );
+  };
+
   /** Moves to `url`: on the trail (`push`), kept by the daemon, and shown unless it already is. */
-  const go = (url: string, opts: { push?: boolean; load?: boolean } = {}): void => {
-    const { push = true, load = true } = opts;
-    if (push) {
+  const go = (url: string, opts: { push?: boolean; load?: boolean; persist?: boolean } = {}): void => {
+    const { push = true, load: andShow = true, persist = true } = opts;
+    if (push && !nativeViews) {
       const t = trailRef.current;
       const list = [...t.list.slice(0, t.at + 1), url];
       setTrail({ list, at: list.length - 1 });
     }
     hereRef.current = url;
     setHere(url);
-    // Not over what is being typed (a local page moving on meanwhile).
-    if (document.activeElement !== inputRef.current) setTyped(shown(url));
-    if (load) void showRef.current(url);
-    if (url === sessionById(sessionId)?.url) return;
-    sent.current.add(url);
-    client
-      .rpc({ t: 'browser.go', sessionId, url })
-      .catch((err: unknown) =>
-        toast(err instanceof Error ? err.message : 'The address was not kept', 'warn'),
-      );
+    if (andShow) void showRef.current(url);
+    if (persist) keep(url);
   };
   const goRef = useRef(go);
   useLayoutEffect(() => {
     goRef.current = go;
   });
+
+  /** A browser view's address as this panel knows it: a preview's maps back to its localhost. */
+  const fromNative = (raw: string): string | undefined => {
+    let u: URL;
+    try {
+      u = new URL(raw);
+    } catch {
+      return undefined;
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined;
+    const p = previewAtRef.current;
+    if (p !== null && u.origin === p.origin) {
+      u.searchParams.delete('wandr_preview');
+      const rest = inside(`${u.pathname}${u.search}${u.hash}`, `/p/${p.port}`);
+      return rest === undefined ? undefined : `http://localhost:${p.port}${rest}`;
+    }
+    return u.href;
+  };
+
+  const onNative = (e: NativeEvent): void => {
+    if (e.kind === 'focus') {
+      focusPane(paneKey);
+      return;
+    }
+    if (e.kind === 'failed') {
+      const at = fromNative(e.url);
+      if (at !== undefined && at !== hereRef.current) go(at, { load: false, persist: false });
+      setFailed(e.message);
+      setPage((p) => (p === null ? null : { ...p, loading: false }));
+      return;
+    }
+    setPage(e);
+    if (e.loading) setFailed(null);
+    if (e.favicon !== undefined) setFavicon(e.favicon);
+    const at = fromNative(e.url);
+    if (at === undefined) return;
+    if (at !== hereRef.current) {
+      if (siteOf(at) !== siteOf(hereRef.current ?? '')) setFavicon(e.favicon ?? null);
+      go(at, { load: false, persist: false });
+    }
+    if (e.loading) return;
+    // Loaded: kept with its title, once per address and title.
+    const title = e.title.replace(/\s+/g, ' ').trim().slice(0, 200);
+    const k = keptRef.current;
+    if (k?.url === at && k.title === title) return;
+    keptRef.current = { url: at, title };
+    keep(at, title);
+  };
 
   // First shown: the page it was at. A blank one asks for an address (in the focused
   // pane only: focus moves the panes' focus too).
@@ -343,11 +749,11 @@ export default function BrowserScreen({
   }, []);
 
   // Moved to another address from another device: follow it.
-  const kept = s?.url;
+  const keptUrl = s?.url;
   useEffect(() => {
-    if (kept === undefined || sent.current.delete(kept) || kept === hereRef.current) return;
-    goRef.current(kept);
-  }, [kept]);
+    if (keptUrl === undefined || sent.current.delete(keptUrl) || keptUrl === hereRef.current) return;
+    goRef.current(keptUrl, { persist: false });
+  }, [keptUrl]);
 
   // A local page says where it is as it moves (the preview script, preview/rewrite.ts in the daemon).
   useEffect(() => {
@@ -368,23 +774,73 @@ export default function BrowserScreen({
     return () => removeEventListener('message', onMessage);
   }, []);
 
-  if (!s) return null;
+  const isNative = view.state === 'native';
+  const loading = isNative
+    ? (page?.loading ?? true) && failed === null
+    : view.state === 'loading' || (view.state === 'frame' && !loaded);
 
   const step = (by: 1 | -1): void => {
-    const at = trail.at + by;
-    const url = trail.list[at];
+    if (isNative) {
+      haptic('light');
+      void native(by < 0 ? 'back' : 'forward', { id: sessionId });
+      return;
+    }
+    const t = trailRef.current;
+    const at = t.at + by;
+    const url = t.list[at];
     if (url === undefined) return;
     haptic('light');
-    setTrail({ list: trail.list, at });
+    setTrail({ list: t.list, at });
     go(url, { push: false });
   };
 
   const reload = (): void => {
-    if (here === undefined) return;
+    const at = hereRef.current;
+    if (at === undefined) return;
     haptic('light');
+    if (isNative) {
+      setFailed(null);
+      void native('reload', { id: sessionId });
+      return;
+    }
     setNonce((n) => n + 1);
-    void show(here);
+    void show(at);
   };
+
+  const stop = (): void => {
+    void native('stop', { id: sessionId });
+  };
+
+  const focusAddress = (): void => {
+    const el = inputRef.current;
+    if (!el) return;
+    // The keyboard is the page's again (a browser view may have it).
+    if (isNative) void native('focus', { id: null });
+    el.focus();
+  };
+
+  // The keyboard and the Mac app's menu reach this panel when its tile is focused.
+  const controlsRef = useRef({
+    focusAddress: (): void => undefined,
+    focusPage: (): void => undefined,
+    back: (): void => undefined,
+    forward: (): void => undefined,
+    reload: (): void => undefined,
+  });
+  useLayoutEffect(() => {
+    const c = controlsRef.current;
+    c.focusAddress = focusAddress;
+    c.focusPage = () => {
+      if (isNative) void native('focus', { id: sessionId });
+      else frameRef.current?.focus();
+    };
+    c.back = () => step(-1);
+    c.forward = () => step(1);
+    c.reload = reload;
+  });
+  useEffect(() => registerBrowser(paneKey, controlsRef.current), [paneKey]);
+
+  if (!s) return null;
 
   const submit = (): void => {
     const url = parseAddress(typed);
@@ -394,7 +850,10 @@ export default function BrowserScreen({
     }
     setEditing(false);
     inputRef.current?.blur();
-    go(url);
+    if (url === hereRef.current) reload();
+    else go(url);
+    // The page has the keyboard once it is asked for, as in Safari.
+    if (isNative) void native('focus', { id: sessionId });
   };
 
   const onKey = (e: TargetedKeyboardEvent<HTMLInputElement>): void => {
@@ -403,7 +862,8 @@ export default function BrowserScreen({
       submit();
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      setTyped(here === undefined ? '' : shown(here));
+      e.stopPropagation();
+      setTyped(here ?? '');
       e.currentTarget.blur();
     }
   };
@@ -449,16 +909,16 @@ export default function BrowserScreen({
               ? []
               : [
                   {
+                    label: 'Copy Link',
+                    icon: 'link' as const,
+                    onSelect: () => void copyText(here).then((ok) => ok && toast('Copied', 'check')),
+                    testid: 'browser-copy',
+                  },
+                  {
                     label: 'Open in Browser',
                     icon: 'share' as const,
                     onSelect: () => void openOutside(),
                     testid: 'browser-open-browser',
-                  },
-                  {
-                    label: 'Copy Address',
-                    icon: 'copy' as const,
-                    onSelect: () => void copyText(here).then((ok) => ok && toast('Copied', 'check')),
-                    testid: 'browser-copy',
                   },
                 ]),
             {
@@ -492,22 +952,18 @@ export default function BrowserScreen({
 
   const site = here === undefined ? '' : siteOf(here);
   const openButton = (primary: boolean): JSX.Element => (
-    <button
-      type="button"
-      class={`btn ${primary ? 'btn-primary' : 'btn-secondary'}`}
-      data-testid="browser-open-outside"
+    <Pill
+      label="Open in Browser"
+      icon="share"
+      primary={primary}
+      testid="browser-open-outside"
       onClick={() => void openOutside()}
-    >
-      <Icon name="share" size={17} />
-      Open in Browser
-    </button>
+    />
   );
-  const retry = (
-    <button type="button" class="btn btn-secondary" data-testid="browser-retry" onClick={reload}>
-      Try Again
-    </button>
-  );
-  const busy = view.state === 'loading' || (view.state === 'frame' && !loaded);
+  const retry = <Pill label="Try Again" testid="browser-retry" onClick={reload} />;
+  const canBack = isNative ? page?.canGoBack === true : trail.at > 0;
+  const canForward = isNative ? page?.canGoForward === true : trail.at < trail.list.length - 1;
+  const progress = isNative ? (page?.progress ?? 0.1) : view.state === 'loading' ? 0.15 : 0.7;
 
   return (
     <div
@@ -515,36 +971,41 @@ export default function BrowserScreen({
       data-testid="screen-browser"
       data-session-id={sessionId}
       data-state={view.state}
+      data-native={nativeViews}
     >
       <div class="browser-bar">
         {pane.left}
-        {/* A blank panel has nowhere to go back to: the address gets the room. */}
-        {here !== undefined && (
-          <GlassSurface class="glass-group browser-steps">
-            <button
-              type="button"
-              aria-label="Back"
-              disabled={trail.at <= 0}
-              onClick={() => step(-1)}
-              data-testid="browser-back"
-            >
-              <Icon name="back" size={18} stroke={2.4} />
-            </button>
-            <button
-              type="button"
-              aria-label="Forward"
-              disabled={trail.at >= trail.list.length - 1}
-              onClick={() => step(1)}
-              data-testid="browser-forward"
-            >
-              <Icon name="forward" size={18} stroke={2.4} />
-            </button>
-          </GlassSurface>
-        )}
-        <GlassSurface class={`browser-address-box ${editing ? 'editing' : ''}`}>
-          {busy && (
+        <div class="browser-tools">
+          <Tool icon="back" label="Back" testid="browser-back" disabled={!canBack} onClick={() => step(-1)} />
+          <Tool
+            icon="forward"
+            label="Forward"
+            testid="browser-forward"
+            disabled={!canForward}
+            onClick={() => step(1)}
+          />
+          {here !== undefined &&
+            (isNative && loading ? (
+              <Tool icon="close" label="Stop" testid="browser-stop" onClick={stop} />
+            ) : (
+              <Tool icon="refresh" label="Reload" testid="browser-reload" onClick={reload} />
+            ))}
+        </div>
+        <label class={`browser-address-box ${editing ? 'editing' : ''}`}>
+          {!editing && here !== undefined && (
             <span class="browser-address-lead" aria-hidden="true">
-              <Spinner size={13} />
+              {favicon !== null ? (
+                <img
+                  src={favicon}
+                  alt=""
+                  width={14}
+                  height={14}
+                  referrerpolicy="no-referrer"
+                  onError={() => setFavicon(null)}
+                />
+              ) : (
+                <Icon name={targetOf(here).kind === 'local' ? 'code' : 'globe'} size={13} stroke={2.1} />
+              )}
             </span>
           )}
           <input
@@ -558,45 +1019,44 @@ export default function BrowserScreen({
             spellcheck={false}
             aria-label="Address"
             placeholder="Port or address"
-            value={typed}
+            value={editing ? typed : site}
+            title={here}
             data-testid="browser-address"
             onFocus={(e) => {
               setEditing(true);
-              // After the click that focused it, which would put the caret back.
               const el = e.currentTarget;
+              // The whole address while editing, selected (after the click that focused it,
+              // which would put the caret back).
+              const full = hereRef.current ?? '';
+              setTyped(full);
+              el.value = full;
               soon(() => el.select());
             }}
-            onBlur={() => {
-              setEditing(false);
-              // Left without going anywhere: the address it is at again.
-              if (here !== undefined) setTyped(shown(here));
-            }}
+            onBlur={() => setEditing(false)}
             onInput={(e) => setTyped(e.currentTarget.value)}
             onKeyDown={onKey}
           />
-          {here !== undefined && !editing && (
-            <button
-              type="button"
-              class="browser-reload"
-              aria-label="Reload"
-              onClick={reload}
-              data-testid="browser-reload"
-            >
-              <Icon name="refresh" size={15} stroke={2.3} />
-            </button>
-          )}
-        </GlassSurface>
-        <GlassButton
-          icon="ellipsis"
-          label="More"
-          onClick={(e) => more(e.currentTarget, s)}
-          testid="browser-more"
-        />
+        </label>
+        <Tool icon="ellipsis" label="More" testid="browser-more" onClick={(e) => more(e.currentTarget, s)} />
         {wide.value && pane.right}
+        <Progress loading={loading && here !== undefined} value={progress} slow={!isNative} />
       </div>
       <div class="browser-body">
         {view.state === 'blank' ? (
-          <Blank go={(url) => go(url)} {...(machine === undefined ? {} : { machine })} />
+          <Start
+            go={(url) => go(url)}
+            sessionId={sessionId}
+            {...(machine === undefined ? {} : { machine })}
+          />
+        ) : view.state === 'native' ? (
+          <NativePage id={sessionId} src={view.src} n={view.n} hidden={failed !== null} onEvent={onNative}>
+            {failed !== null && (
+              <Notice testid="browser-failed" title={`Couldn’t open ${site}`} text={failed}>
+                {retry}
+                {openButton(false)}
+              </Notice>
+            )}
+          </NativePage>
         ) : view.state === 'frame' ? (
           <Frame
             key={`${view.src}#${nonce}`}
@@ -606,53 +1066,49 @@ export default function BrowserScreen({
             onLoad={() => setLoaded(true)}
           />
         ) : view.state === 'refused' ? (
-          <Card
+          <Notice
             testid="browser-refused"
-            title={`${site} doesn’t allow being shown inside wandr`}
-            text="The site asks browsers not to show it inside other apps. It opens in your browser instead."
+            title={`${site} can’t be shown inside wandr`}
+            text="The site doesn’t allow other apps to show it."
           >
             {openButton(true)}
-          </Card>
+          </Notice>
         ) : view.state === 'unreachable' ? (
-          <Card
+          <Notice
             testid="browser-unreachable"
             title={`Couldn’t reach ${site}`}
-            text="Check the address, or try again in a moment."
+            text="Check the address, or try again."
           >
             {retry}
             {openButton(false)}
-          </Card>
+          </Notice>
         ) : view.state === 'insecure' ? (
-          <Card
+          <Notice
             testid="browser-insecure"
             title={`${site} isn’t secure`}
-            text="wandr is on a secure connection, so it shows only https sites. This one opens in your browser."
+            text="wandr is on a secure connection, so only https sites show here."
           >
             {openButton(true)}
-          </Card>
+          </Notice>
         ) : view.state === 'outside' ? (
-          <Card
+          <Notice
             testid="browser-outside"
             title="This server opens in your browser"
-            text="Previews are on another address than wandr here, so they cannot be shown inside it."
+            text="Previews are on another address than wandr here."
           >
             {openButton(true)}
-          </Card>
+          </Notice>
         ) : view.state === 'elsewhere' ? (
-          <Card
+          <Notice
             testid="browser-elsewhere"
             title={`${site} is on ${machine ?? 'another computer'}`}
-            text="Its local servers show only in wandr on that computer. Web addresses work here."
+            text="Its local servers show only in wandr on that computer."
           />
         ) : view.state === 'error' ? (
-          <Card testid="browser-error" title={`Couldn’t open ${site}`} text={view.message}>
+          <Notice testid="browser-error" title={`Couldn’t open ${site}`} text={view.message}>
             {retry}
-          </Card>
-        ) : (
-          <div class="center-pad">
-            <Spinner size={20} />
-          </div>
-        )}
+          </Notice>
+        ) : null}
       </div>
     </div>
   );

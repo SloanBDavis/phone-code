@@ -333,6 +333,19 @@ export const PaneContext = createContext(0);
 export const SESSION_DRAG = 'application/x-wandr-session';
 
 /**
+ * A chat row is being dragged out of the sidebar. Native views over the page (the Mac
+ * app's browser views) step aside meanwhile: the drop and its highlight are the page's.
+ */
+export const sessionDragging = signal(false);
+if (typeof addEventListener === 'function') {
+  const done = (): void => {
+    sessionDragging.value = false;
+  };
+  addEventListener('dragend', done, true);
+  addEventListener('drop', done, true);
+}
+
+/**
  * The buttons every main pane has. On a phone: the chats drawer and a new
  * chat. On a wide screen: a new chat beside this one, and closing the pane
  * when there are several.

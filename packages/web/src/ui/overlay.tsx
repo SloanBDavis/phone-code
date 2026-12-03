@@ -1,5 +1,5 @@
 import type { ComponentChildren, JSX, TargetedPointerEvent } from 'preact';
-import { signal } from '@preact/signals';
+import { computed, signal } from '@preact/signals';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { attachRefraction } from '../lib/glass';
 import { composing } from '../lib/keys';
@@ -52,6 +52,12 @@ const ANIM_MS = 320;
 
 /** Whether a sheet, menu or dialog is open (shortcuts of the page wait while one is). */
 export const overlayOpen = (): boolean => layers.peek().some((l) => !l.closing);
+
+/**
+ * The same, as a signal: what draws over the panes. The Mac app's browser views are
+ * native views over the page, so they step aside while one is open (screens/browser.tsx).
+ */
+export const layerShown = computed(() => layers.value.some((l) => !l.closing));
 
 // ------------------------------------------------------------ keyboard focus
 
@@ -635,6 +641,8 @@ interface ToastAction {
 }
 
 const toastMsg = signal<{ text: string; icon?: IconName; action?: ToastAction; n: number } | null>(null);
+/** A toast is showing (a browser view under it steps aside: screens/browser.tsx). */
+export const toastShown = computed(() => toastMsg.value !== null);
 let toastTimer: number | undefined;
 
 /** A short note at the bottom; with an action (Undo) it stays a little longer. */
