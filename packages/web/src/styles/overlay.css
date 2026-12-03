@@ -227,6 +227,41 @@
   color: var(--danger);
 }
 
+/* A small switch at the end of an on/off item, drawn like .switch. */
+.menu-switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--fill);
+  transition: background-color 250ms;
+}
+
+.menu-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.15),
+    0 2px 1px rgba(0, 0, 0, 0.06);
+  transition: transform 320ms var(--spring-bouncy);
+}
+
+.menu-switch.on {
+  background: var(--ink);
+}
+
+.menu-switch.on::after {
+  transform: translateX(16px);
+  background: var(--on-ink);
+}
+
 .menu-check {
   width: 22px;
   display: grid;

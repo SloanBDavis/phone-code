@@ -304,6 +304,8 @@ export interface MenuItem {
   lead?: ComponentChildren;
   /** Looks unavailable but stays tappable (e.g. to explain how to set it up). */
   dim?: boolean;
+  /** An on/off setting: a switch at the end shows which (instead of `checked`). */
+  toggle?: boolean;
   onSelect: () => void;
 }
 
@@ -311,6 +313,9 @@ export interface MenuSection {
   title?: string;
   items: MenuItem[];
 }
+
+/** The items of a menu that take focus. */
+const MENU_ITEMS = ':is([role="menuitem"], [role="menuitemcheckbox"]):not(:disabled)';
 
 /** Opens a glass context menu anchored to an element. */
 export function openMenu(anchor: Element, sections: MenuSection[], opts: { testid?: string } = {}): void {
@@ -410,7 +415,7 @@ function Menu({
   }, [anchor]);
 
   useLayerFocus(menuRef, close, (el) => {
-    const items = [...el.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
+    const items = [...el.querySelectorAll<HTMLElement>(MENU_ITEMS)];
     return items.find((x) => x.classList.contains('checked')) ?? items[0];
   });
 
@@ -418,7 +423,7 @@ function Menu({
   const onMenuKey = (e: KeyboardEvent): void => {
     const el = menuRef.current;
     if (!el) return;
-    const items = [...el.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
+    const items = [...el.querySelectorAll<HTMLElement>(MENU_ITEMS)];
     if (items.length === 0) return;
     const active = document.activeElement;
     const at = active instanceof HTMLElement ? items.indexOf(active) : -1;
@@ -470,7 +475,8 @@ function Menu({
                   <button
                     key={it.label}
                     type="button"
-                    role="menuitem"
+                    role={it.toggle === undefined ? 'menuitem' : 'menuitemcheckbox'}
+                    aria-checked={it.toggle}
                     class={`menu-item ${it.destructive ? 'destructive' : ''} ${it.checked ? 'checked' : ''} ${it.dim ? 'dim' : ''} ${it.lead ? 'has-lead' : ''}`}
                     disabled={it.disabled}
                     data-testid={it.testid}
@@ -491,6 +497,9 @@ function Menu({
                       {it.label}
                       {it.hint && <small>{it.hint}</small>}
                     </span>
+                    {it.toggle !== undefined && (
+                      <span class={`menu-switch ${it.toggle ? 'on' : ''}`} aria-hidden="true" />
+                    )}
                     {it.lead && it.checked ? (
                       <Icon name="check" size={17} stroke={2.4} />
                     ) : (

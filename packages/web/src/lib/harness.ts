@@ -156,6 +156,10 @@ export interface DraftChoices {
   contextSize?: number;
   /** The size the model runs with when none is sent. */
   defaultContextSize?: number;
+  /** The picked model has a fast mode. */
+  fastOffered: boolean;
+  /** Fast mode as chosen for it; undefined sends none, so the agent's own setting applies. */
+  fast?: boolean;
   mode: PermissionMode;
   modes: PermissionMode[];
   cwd: string;
@@ -174,6 +178,8 @@ export const draft = computed<DraftChoices>(() => {
   // Sizes belong to the model too.
   const contextSizes = cur?.contextSizes ?? [];
   const contextSize = contextSizes.find((n) => n === prefs.contextSize);
+  // So is fast mode.
+  const fastOffered = cur?.fast === true;
   const modes = info?.permissionModes ?? CLASSIC_MODES;
   const mode = modes.find((m) => m === prefs.mode) ?? 'default';
   return {
@@ -186,6 +192,8 @@ export const draft = computed<DraftChoices>(() => {
     contextSizes,
     ...(contextSize === undefined ? {} : { contextSize }),
     ...(cur?.defaultContextSize === undefined ? {} : { defaultContextSize: cur.defaultContextSize }),
+    fastOffered,
+    ...(fastOffered && prefs.fast !== undefined ? { fast: prefs.fast } : {}),
     mode,
     modes,
     cwd: folderOn(draftMachine.value, harness),
@@ -245,6 +253,10 @@ export function pickEffort(effort: string | undefined): void {
 
 export function pickContextSize(contextSize: number | undefined): void {
   setHarnessPrefs(draftHarness.peek(), { contextSize });
+}
+
+export function pickFast(fast: boolean): void {
+  setHarnessPrefs(draftHarness.peek(), { fast });
 }
 
 export function pickMode(mode: PermissionMode): void {
@@ -348,6 +360,7 @@ export async function startChat(text: string, attachments: Attachment[] = []): P
         ...(d.model ? { model: d.model } : {}),
         ...(d.effort ? { effort: d.effort } : {}),
         ...(d.contextSize === undefined ? {} : { contextSize: d.contextSize }),
+        ...(d.fast === undefined ? {} : { fast: d.fast }),
         permissionMode: d.mode,
         ...(worktree ? { worktree: { name: text.slice(0, 200) } } : {}),
         ...(machine === null ? {} : { machine }),

@@ -23,6 +23,7 @@ import {
   openTerminal,
   pickContextSize,
   pickEffort,
+  pickFast,
   pickHarness,
   pickMode,
   pickModel,
@@ -199,8 +200,9 @@ export function HarnessChip({
 }
 
 /**
- * The model, and under it the context window when the model offers more than one
- * size (Grok Build): one chip for both, since the sizes belong to the model.
+ * The model, and under it its fast mode and the context window when the model offers more
+ * than one size (Grok Build): one chip for all, since they belong to the model. Fast mode
+ * shows on the chip as a bolt.
  */
 export function ModelChip({ session }: { session?: SessionInfo }): JSX.Element | null {
   const d = draft.value;
@@ -224,11 +226,20 @@ export function ModelChip({ session }: { session?: SessionInfo }): JSX.Element |
   // The size is named on the chip only when it is not the model's usual one.
   const sizeNote =
     sizes.length > 1 && size !== undefined && size !== defaultSize ? ` · ${contextLabel(size)}` : '';
+  const fastOffered = session ? current?.fast === true : d.fastOffered;
+  const fast = fastOffered && (session ? session.fast : d.fast) === true;
+  const setFast = (on: boolean): void => {
+    setHarnessPrefs(harness, { fast: on });
+    if (session) client.send({ t: 'chat.setFast', sessionId: session.id, fast: on });
+  };
+  const modelName = modelLabel(model, models) ?? 'Default';
   return (
     <button
       type="button"
       class="chip"
       data-testid="composer-model"
+      data-fast={fast ? 'on' : undefined}
+      aria-label={`Model: ${modelName}${sizeNote}${fast ? ', fast mode' : ''}`}
       onClick={(e) =>
         openMenu(
           e.currentTarget,
@@ -249,13 +260,28 @@ export function ModelChip({ session }: { session?: SessionInfo }): JSX.Element |
                   : []),
                 ...models.map((m) => ({
                   label: m.name ?? m.id,
-                  ...(m.description ? { hint: m.description } : {}),
+                  hint: m.description,
                   checked: session ? m.id === current?.id : m.isDefault ? !model : m.id === model,
                   testid: `model-${m.id}`,
                   onSelect: () => set(m.id),
                 })),
               ],
             },
+            ...(fastOffered
+              ? [
+                  {
+                    items: [
+                      {
+                        label: 'Fast',
+                        hint: 'Faster replies, costs more',
+                        toggle: fast,
+                        testid: 'model-fast',
+                        onSelect: () => (session ? setFast(!fast) : pickFast(!fast)),
+                      },
+                    ],
+                  },
+                ]
+              : []),
             ...(sizes.length > 1
               ? [
                   {
@@ -275,8 +301,9 @@ export function ModelChip({ session }: { session?: SessionInfo }): JSX.Element |
         )
       }
     >
+      {fast && <Icon name="bolt" size={12} fill />}
       <span class="chip-text">
-        {modelLabel(model, models) ?? 'Default'}
+        {modelName}
         {sizeNote}
       </span>
     </button>
