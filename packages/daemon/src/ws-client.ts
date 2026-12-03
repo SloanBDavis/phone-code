@@ -623,6 +623,9 @@ export class Connection implements Subscriber {
       case 'chat.setContextSize':
         this.chat(msg.sessionId)?.setContextSize(msg.contextSize);
         return;
+      case 'chat.setFast':
+        this.chat(msg.sessionId)?.setFast(msg.fast);
+        return;
       case 'term.input':
         this.terminal(msg.sessionId)?.input(msg.data);
         return;

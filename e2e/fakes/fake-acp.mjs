@@ -49,8 +49,10 @@ const brainDir = (s) => path.join(os.homedir(), '.gemini/antigravity-cli/brain',
 // handlers/model_switch.rs, agent/config.rs acp_model_meta) describe it. Each model in `models`
 // carries its efforts and context windows in `_meta`; effort is the `reasoning_effort` option
 // (category thought_level) with only the levels the model lists, and it is gone for a model
-// without any; a window is chosen with session/set_model and `_meta.contextWindow`. `fast` is a
-// select of its own (2.0.6, as third parties saw it). No `modes`, and no usage_update.
+// without any; a window is chosen with session/set_model and `_meta.contextWindow`. A model with
+// a fast mode lists it in `_meta.modelOptions` (the 2.0.9 build's ModelOption), and set_model
+// turns it on with the model id `<model>[fast=true]` (its `/model` guide). No `modes`, and no
+// usage_update.
 const GROK = argv[0] === 'agent' && argv.includes('stdio');
 const effort = (id, label, isDefault = false) => ({
   id,
@@ -72,6 +74,7 @@ const GROK_MODELS = [
     ],
     window: 256000,
     windows: [256000, 500000],
+    fast: true,
   },
   {
     modelId: 'grok-4.5',
@@ -79,6 +82,7 @@ const GROK_MODELS = [
     efforts: [effort('low', 'Low'), effort('medium', 'Medium', true), effort('high', 'High')],
     window: 256000,
     windows: [256000],
+    fast: true,
   },
   { modelId: 'grok-code-fast', name: 'Grok Code Fast', efforts: [], window: 128000, windows: [128000] },
 ];
@@ -91,6 +95,18 @@ const grokWindow = (s) => {
     ? s.window
     : m.window;
 };
+/** Fast mode is on: the session's setting, on a model that has one. */
+const grokFast = (s) => grokModel(s).fast === true && s.fast === true;
+const fastOption = (s) => ({
+  id: 'fast',
+  label: 'Fast',
+  kind: 'boolean',
+  values: [
+    { value: 'false', label: 'Off' },
+    { value: 'true', label: 'On' },
+  ],
+  currentValue: s.fast === true ? 'true' : 'false',
+});
 function grokModels(s) {
   return {
     currentModelId: s.model,
@@ -109,6 +125,7 @@ function grokModels(s) {
             }
           : {}),
         ...(m.windows.length > 1 ? { contextWindows: m.windows } : {}),
+        ...(m.fast ? { modelOptions: [fastOption(s)] } : {}),
       },
     })),
   };
@@ -136,17 +153,6 @@ function grokOptions(s) {
           },
         ]
       : []),
-    // Only its id is known (2.0.6); the rest is a guess. wandr leaves it alone.
-    {
-      id: 'fast',
-      name: 'Fast',
-      type: 'select',
-      currentValue: s.fast ?? 'false',
-      options: [
-        { value: 'false', name: 'Off' },
-        { value: 'true', name: 'On' },
-      ],
-    },
   ];
 }
 /**
@@ -1029,6 +1035,7 @@ const SCENARIOS = [
   ],
   [/thinking level/i, (c) => c.say(`Thinking level: **${c.s.thought ?? (GROK ? 'none' : 'medium')}**.`)],
   [/context window/i, (c) => c.say(`Context window: **${grokWindow(c.s)}** tokens on ${c.s.model}.`)],
+  [/fast mode/i, (c) => c.say(`Fast mode: **${grokFast(c.s) ? 'on' : 'off'}** on ${c.s.model}.`)],
   [/hello/i, (c) => c.say('Hello! I am a **fake ACP agent**.\n\n- I stream text\n- I run tools\n')],
   [/keep checking/i, keepChecking],
   [
@@ -1365,13 +1372,24 @@ function grokSet(id, method, params, s) {
   const invalid = (why) => rpcError(id, -32602, 'Invalid params', why);
   if (!s) return invalid('unknown session id');
   if (method === 'session/set_model') {
-    const m = GROK_MODELS.find((x) => x.modelId === params.modelId);
-    if (!m) return invalid(`unknown model: ${params.modelId}`);
+    // Settings named in the id, `grok-4.6[fast=true]`; the plain id keeps the session's.
+    const asked = String(params.modelId);
+    const open = asked.endsWith(']') ? asked.indexOf('[') : -1;
+    const m = GROK_MODELS.find((x) => x.modelId === (open < 0 ? asked : asked.slice(0, open)));
+    if (!m) return invalid(`unknown model: ${asked}`);
+    const picks = (open < 0 ? '' : asked.slice(open + 1, -1))
+      .split(',')
+      .filter(Boolean)
+      .map((p) => p.split('='));
+    for (const [key, value] of picks)
+      if (!(m.fast && key === 'fast' && (value === 'true' || value === 'false')))
+        return invalid(`model '${m.modelId}' has no setting ${key}=${value}`);
     const window = params['_meta']?.contextWindow;
     if (window !== undefined && !(m.windows.includes(window) || m.window === window))
       return invalid(`model '${m.modelId}' does not support context window ${window}`);
     grokSwitch(s, m.modelId);
     if (window !== undefined) s.window = window;
+    for (const [, value] of picks) s.fast = value === 'true';
     result(id, {});
   } else if (params.configId === 'model') {
     if (!GROK_MODELS.some((x) => x.modelId === params.value))
@@ -1383,9 +1401,6 @@ function grokSet(id, method, params, s) {
     if (!grokModel(s).efforts.some((e) => e.id === params.value))
       return invalid('unknown reasoning_effort value');
     s.thought = params.value;
-    result(id, { configOptions: configOptions(s) });
-  } else if (params.configId === 'fast') {
-    s.fast = params.value;
     result(id, { configOptions: configOptions(s) });
   } else return invalid(`unknown config option: ${params.configId}`);
   save(s);

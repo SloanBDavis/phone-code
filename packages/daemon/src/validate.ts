@@ -52,6 +52,16 @@ function oneOf<T extends string>(o: Obj, key: string, values: readonly T[]): T {
   return found;
 }
 
+function bool(o: Obj, key: string): boolean {
+  const v = o[key];
+  if (typeof v !== 'boolean') throw new Invalid(`${key} must be a boolean`);
+  return v;
+}
+
+function optBool(o: Obj, key: string): boolean | undefined {
+  return o[key] === undefined || o[key] === null ? undefined : bool(o, key);
+}
+
 function optOneOf<T extends string>(o: Obj, key: string, values: readonly T[]): T | undefined {
   return o[key] === undefined || o[key] === null ? undefined : oneOf(o, key, values);
 }
@@ -136,6 +146,8 @@ function createParams(v: unknown): CreateSessionParams {
   if (effort !== undefined) out.effort = effort;
   const contextSize = optInt(p, 'contextSize', 1, Number.MAX_SAFE_INTEGER);
   if (contextSize !== undefined) out.contextSize = contextSize;
+  const fast = optBool(p, 'fast');
+  if (fast !== undefined) out.fast = fast;
   const mode = optOneOf(p, 'permissionMode', MODES);
   if (mode !== undefined) out.permissionMode = mode;
   const resumeId = optStr(p, 'resumeId', 512);
@@ -348,6 +360,8 @@ function parseObject(o: Obj): ClientMessage {
         sessionId: str(o, 'sessionId', ID_MAX, 1),
         contextSize: int(o, 'contextSize', 1, Number.MAX_SAFE_INTEGER),
       };
+    case 'chat.setFast':
+      return { t, sessionId: str(o, 'sessionId', ID_MAX, 1), fast: bool(o, 'fast') };
     case 'term.input':
       return { t, sessionId: str(o, 'sessionId', ID_MAX, 1), data: str(o, 'data', 1_000_000) };
     case 'term.resize':

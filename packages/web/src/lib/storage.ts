@@ -97,6 +97,8 @@ export interface HarnessPrefs {
   effort?: string;
   /** Context window size in tokens; offered again only while the model in use offers it. */
   contextSize?: number;
+  /** Fast mode; applies again only to a model that has one. */
+  fast?: boolean;
   mode?: string;
   cwd?: string;
 }
@@ -114,6 +116,7 @@ export function setHarnessPrefs(harness: string, patch: HarnessPrefs): void {
   if ('model' in patch && patch.model === undefined) delete next.model;
   if ('effort' in patch && patch.effort === undefined) delete next.effort;
   if ('contextSize' in patch && patch.contextSize === undefined) delete next.contextSize;
+  if ('fast' in patch && patch.fast === undefined) delete next.fast;
   if ('mode' in patch && patch.mode === undefined) delete next.mode;
   if ('cwd' in patch && patch.cwd === undefined) delete next.cwd;
   harnessPrefs.value = { ...harnessPrefs.value, [harness]: next };

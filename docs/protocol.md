@@ -102,6 +102,7 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `chat.setModel`       | `sessionId: string; model: string`                                                      |                                                                                                                                                                                                                                                                                                        |
 | `chat.setEffort`      | `sessionId: string; effort: string`                                                     | Thinking level. Claude Code applies it at once, Codex from the next turn, ACP agents through their `thought_level` option. The session's `effort` follows.                                                                                                                                             |
 | `chat.setContextSize` | `sessionId: string; contextSize: number`                                                | Context window size, in tokens (one of the model's `ModelOption.contextSizes`). It applies to the model in use and to any later model that offers the same size; the session's `contextSize` follows.                                                                                                  |
+| `chat.setFast`        | `sessionId: string; fast: boolean`                                                      | Fast mode on or off (for a model with `ModelOption.fast`). It applies to the model in use and to any later model that has a fast mode; the session's `fast` follows.                                                                                                                                   |
 | `chat.stopTask`       | `id: string; sessionId: string; itemId: string`                                         | Stop one running item, a ToolItem with `stoppable` (a sub-agent, a command left running in the background), and nothing else: the turn and the other items go on. Fails when the item is not running or cannot be stopped alone. Result: undefined                                                     |
 | `term.input`          | `sessionId: string; data: string`                                                       |                                                                                                                                                                                                                                                                                                        |
 | `term.resize`         | `sessionId: string; cols: number; rows: number`                                         |                                                                                                                                                                                                                                                                                                        |
@@ -266,6 +267,11 @@ export interface ModelOption {
   contextSizes?: number[];
   /** The size the model runs with when none is chosen, in tokens. */
   defaultContextSize?: number;
+  /**
+   * The model has a fast mode, a faster serving tier turned on and off with `chat.setFast`
+   * (`CreateSessionParams.fast`). Absent: it has none.
+   */
+  fast?: boolean;
 }
 
 /**
@@ -327,6 +333,8 @@ export interface SessionInfo {
    * `ModelOption.contextSizes`. Absent: the model's default.
    */
   contextSize?: number;
+  /** Fast mode is on (see `ModelOption.fast`). Absent: off, or the model has none. */
+  fast?: boolean;
   /** True while there is activity the user has not seen (no subscriber when it happened). */
   unread?: boolean;
   /**
@@ -827,6 +835,11 @@ export type ClientMessage =
    */
   | { t: 'chat.setContextSize'; sessionId: string; contextSize: number }
   /**
+   * Fast mode on or off (for a model with `ModelOption.fast`). It applies to the model in use
+   * and to any later model that has a fast mode; the session's `fast` follows.
+   */
+  | { t: 'chat.setFast'; sessionId: string; fast: boolean }
+  /**
    * Stop one running item, a ToolItem with `stoppable` (a sub-agent, a command left
    * running in the background), and nothing else: the turn and the other items go on.
    * Fails when the item is not running or cannot be stopped alone. Result: undefined
@@ -850,6 +863,8 @@ export interface CreateSessionParams {
   effort?: string;
   /** Context window size in tokens (one of the model's `ModelOption.contextSizes`). */
   contextSize?: number;
+  /** Fast mode on or off, for a model with `ModelOption.fast`. Absent: the agent's own choice. */
+  fast?: boolean;
   permissionMode?: PermissionMode;
   /** Resume a past agent session (id from `history.list`). */
   resumeId?: string;

@@ -868,6 +868,11 @@ export class DemoTransport implements Transport {
         if (sim) this.touch(sim, { contextSize: msg.contextSize, updatedAt: sim.info.updatedAt });
         return;
       }
+      case 'chat.setFast': {
+        const sim = this.sims.get(msg.sessionId);
+        if (sim) this.touch(sim, { fast: msg.fast, updatedAt: sim.info.updatedAt });
+        return;
+      }
       case 'term.input': {
         this.sims.get(msg.sessionId)?.shell?.input(msg.data);
         return;
