@@ -207,12 +207,16 @@ export function Transcript({
     const inner = contentRef.current;
     if (!el || !inner) return undefined;
     let last = inner.offsetHeight;
+    // How long the content was when it was last laid out: where the end was for a scroll
+    // that lands now (it was made against that layout, before what has come since).
+    let laidOut = el.scrollHeight;
     const ro = new ResizeObserver(() => {
       const h = inner.offsetHeight;
       const grew = h > last;
       last = h;
       if (stickRef.current && !touchingRef.current) el.scrollTop = el.scrollHeight;
       else if (grew) setShowJump(true);
+      laidOut = el.scrollHeight;
     });
     ro.observe(inner);
     ro.observe(el); // keyboard / composer height changes
@@ -249,6 +253,12 @@ export function Transcript({
     const onScroll = (): void => {
       const top = el.scrollTop;
       if (top < lastTop - 1 && el.scrollHeight >= lastBox.h && el.clientHeight === lastBox.c) leave();
+      // Moved down to the end: followed again. The end as it was laid out when the scroll was
+      // made: text that lands before the scroll reaches the page (a wheel or a scrollbar moves
+      // the view off the page's thread) is not something the reader stopped short of.
+      else if (top > lastTop && top + el.clientHeight >= Math.min(laidOut, el.scrollHeight) - STICK_PX)
+        stickRef.current = true;
+      laidOut = el.scrollHeight;
       lastTop = top;
       lastBox = { h: el.scrollHeight, c: el.clientHeight };
       if (frame) return;
