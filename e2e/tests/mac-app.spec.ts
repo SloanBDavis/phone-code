@@ -333,12 +333,15 @@ test('tiles: chats side by side, opened from the sidebar, kept for next time, cl
   await expect(panes).toHaveCount(2);
   await expect(panes.nth(1)).toHaveAttribute('data-focused', 'true');
 
-  // A third chat, then out of its tile and back in by a Cmd-click and by a drag from the sidebar.
+  // A third chat: a new chat has the whole area (the tiles are put away). Then the others
+  // join it by Cmd-clicks, one goes out of its tile and back in by a drag from the sidebar.
   await phone.testId('sidebar-new-chat').click();
-  await expect(panes).toHaveCount(2);
+  await expect(panes).toHaveCount(1);
   await focusedPane.getByTestId('composer-input').fill('third chat');
   await focusedPane.getByTestId('composer-send').click();
   await expect(focusedPane.getByTestId('chat-item-turn')).toHaveCount(1, { timeout: 20_000 });
+  await rows.filter({ hasText: 'first chat' }).click({ modifiers: ['ControlOrMeta'] });
+  await expect(panes).toHaveCount(2);
   await rows.filter({ hasText: 'second chat' }).click({ modifiers: ['ControlOrMeta'] });
   await expect(panes).toHaveCount(3);
   await expect(panes.nth(2).getByTestId('chat-item-user')).toContainText('second chat');
@@ -424,15 +427,15 @@ test('tiles: chats side by side, opened from the sidebar, kept for next time, cl
   await phone.page.reload();
   await expect(phone.testId('conn-state')).toHaveAttribute('data-status', 'open');
   await expect(panes).toHaveCount(2);
-  await expect(panes.nth(0).getByTestId('chat-item-user')).toContainText('first chat');
-  await expect(panes.nth(1).getByTestId('chat-item-user')).toContainText('third chat');
+  await expect(panes.nth(0).getByTestId('chat-item-user')).toContainText('third chat');
+  await expect(panes.nth(1).getByTestId('chat-item-user')).toContainText('first chat');
   expect(await widths()).toEqual([660, 300]);
   // A double-click evens them out.
   await line.dblclick();
   expect(await widths()).toEqual([480, 480]);
 
   // Deleting a chat closes its tile; the last tile has nothing to close.
-  await panes.nth(1).getByTestId('chat-title').click();
+  await panes.nth(0).getByTestId('chat-title').click();
   await phone.testId('menu-delete').click();
   await phone.testId('delete-dialog').getByRole('button', { name: 'Delete' }).click();
   await expect(panes).toHaveCount(1);

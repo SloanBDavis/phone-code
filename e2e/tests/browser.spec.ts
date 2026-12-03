@@ -241,6 +241,21 @@ test.describe('on a computer', () => {
     await expect(phone.testId('session-split-mark')).toHaveCount(0);
     await bothThemes(phone, 'split-restored');
 
+    // A new chat gets the whole area too, from the button and from the keyboard; the tiles wait.
+    await phone.testId('sidebar-new-chat').click();
+    await expect(panes).toHaveCount(1);
+    await expect(phone.testId('composer-input')).toBeVisible();
+    await expect(mark(alpha)).toBeVisible();
+    await expect(mark(beta)).toBeVisible();
+    await row(phone, alpha).click();
+    await expect(panes).toHaveCount(2);
+    await phone.page.keyboard.press('ControlOrMeta+n');
+    await expect(panes).toHaveCount(1);
+    await expect(mark(beta)).toBeVisible();
+    await row(phone, beta).click();
+    await expect(panes).toHaveCount(2);
+    expect(await widths()).toEqual(sized);
+
     // Put away again, and still there after a reload.
     await row(phone, gamma).click();
     await expect(panes).toHaveCount(1);

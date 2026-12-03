@@ -382,6 +382,14 @@ export function usePaneButtons(): { left: JSX.Element | null; right: JSX.Element
     left: (
       <GlassButton icon="sidebar" label="Chats" iconSize={22} onClick={openDrawer} testid="open-sidebar" />
     ),
-    right: <GlassButton icon="compose" label="New chat" iconSize={21} onClick={openNew} testid="new-chat" />,
+    right: (
+      <GlassButton
+        icon="compose"
+        label="New chat"
+        iconSize={21}
+        onClick={() => openNew()}
+        testid="new-chat"
+      />
+    ),
   };
 }

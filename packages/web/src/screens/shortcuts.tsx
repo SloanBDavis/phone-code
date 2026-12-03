@@ -104,7 +104,7 @@ const PICKERS = ['composer-harness', 'composer-model', 'composer-effort', 'compo
 
 export const COMMANDS = {
   newChat: (): void => {
-    openNew();
+    openNew(wide.peek());
     closeDrawer();
     requestAnimationFrame(focusComposer);
   },
