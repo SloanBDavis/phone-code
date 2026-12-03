@@ -675,6 +675,33 @@ const scenario = (re, fn) => scenarios.push({ re, fn });
 /** Images in the current user message: "image/png" per image block. */
 let turnImages = [];
 
+// Says exactly what follows `say verbatim:` (from the next line), streamed word by word:
+// any Markdown a test needs. First, so nothing in that text picks another scenario.
+scenario(/^say verbatim:/i, async (t, text) => {
+  t.newMessage();
+  await t.text(text.replace(/^say verbatim:[^\n]*\n?/i, ''), { delay: 12 });
+  t.endMessage('end_turn');
+  return 'said';
+});
+
+// Writes page.html in its folder with Write (no permission asked): a page with a script.
+scenario(/^write page/i, async (t) => {
+  const file = path.join(cwd, 'page.html');
+  const content =
+    '<!doctype html>\n<html>\n<head>\n<title>Fake page</title>\n<style>body { font: 16px system-ui; color: #123; }</style>\n</head>\n<body>\n<h1 id="title">Written on disk</h1>\n<p id="status">waiting for the script</p>\n<script>document.getElementById("status").textContent = "script ran in the file";</script>\n</body>\n</html>\n';
+  t.newMessage();
+  const id = await t.toolUse('Write', { file_path: file, content });
+  t.endMessage('tool_use');
+  fs.writeFileSync(file, content);
+  t.newMessage();
+  t.toolResult(id, `File created successfully at: ${file}`, {
+    structured: { type: 'create', filePath: file, content, structuredPatch: [], originalFile: null },
+  });
+  await t.text('I wrote `page.html`.');
+  t.endMessage('end_turn');
+  return 'page written';
+});
+
 // A local slash command, like the real CLI: one synthetic assistant message, no model call.
 scenario(/^\/(?:cost|usage|context)\b/, async (t, text) => {
   const body = text.startsWith('/context')

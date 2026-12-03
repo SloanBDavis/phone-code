@@ -629,6 +629,13 @@ export type ClientMessage =
   /** Opens a pull request for the branch checked out, pushing it first. Result: GitPr */
   | { t: 'git.createPr'; id: string; sessionId: string; title: string; body: string; draft?: boolean }
   /**
+   * A web page the chat's agent wrote (`.html`, `.htm`, `.svg`), as it is on disk now, to
+   * preview it. `path` is absolute, `~/…`, or relative to the chat's folder; only files
+   * inside the chat's folder or its repository are read (symlinks resolved), up to 2 MB.
+   * Result: FileText
+   */
+  | { t: 'file.read'; id: string; sessionId: string; path: string }
+  /**
    * Servers listening on this computer that a session's processes started (its
    * agent, its shell, or anything under them), e.g. a dev server on :5173.
    * `sessionId` limits it to that session's. Read every few seconds at most.
@@ -790,6 +797,13 @@ export interface SessionWorktree {
   path: string;
   /** The checkout it was made from (its top level). */
   repo: string;
+}
+
+/** `file.read`: a file's text. */
+export interface FileText {
+  /** Where it was read from (absolute, symlinks resolved). */
+  path: string;
+  text: string;
 }
 
 export interface FsListResult {
@@ -1106,6 +1120,7 @@ export interface RpcResults {
   /** `worktreeKept`: the chat's worktree had uncommitted changes, so it is still at this path. */
   'session.delete': { worktreeKept?: string } | undefined;
   'fs.list': FsListResult;
+  'file.read': FileText;
   'git.status': GitStatus | null;
   'git.diff': GitDiff;
   'git.commit': GitStatus;

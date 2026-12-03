@@ -358,6 +358,16 @@ export function activityOf(item: ChatItem): string {
   return `${verb(item)} ${item.title}`;
 }
 
+/** The page a finished step wrote or changed (an .html or .svg file), to preview; else undefined. */
+function pagePath(t: ToolItem): string | undefined {
+  const d = t.detail;
+  if (t.status !== 'done' || (d?.type !== 'diff' && d?.type !== 'file')) return undefined;
+  return PAGE_FILE.test(d.path) ? d.path : undefined;
+}
+
+/** What `file.read` reads (page-sheet.tsx is loaded only when one is opened). */
+export const PAGE_FILE = /\.(?:html?|svg)$/i;
+
 /** A command that keeps running after its call returned (a dev server, a watcher). */
 function isBackground(t: ToolItem): boolean {
   return t.detail?.type === 'command' && t.detail.background === true;
@@ -510,6 +520,27 @@ export function ToolRow({
   const [open, setOpen] = useState(startOpen);
   if (t.kind !== 'tool') return null;
   const hasBody = !!(t.detail || t.output || t.input !== undefined);
+  const page = pagePath(t);
+  const head = (
+    <button
+      type="button"
+      class="tool-head"
+      aria-expanded={open}
+      disabled={!hasBody}
+      onClick={() => setOpen(!open)}
+    >
+      <span class={`tool-icon ti-${t.name.toLowerCase()}`}>
+        <Icon name={toolIcon(t.name)} size={15} stroke={2.1} />
+      </span>
+      <span class="tool-label">
+        <span class="tool-verb">{verb(t)}</span>
+        <span class="tool-title">{t.title}</span>
+      </span>
+      <Meta t={t} />
+      <StatusMark t={t} />
+      {hasBody && <Icon name="forward" size={14} stroke={2.4} class="tool-chev" />}
+    </button>
+  );
   return (
     <div
       class={`tool-row ${open ? 'open' : ''} st-${t.status} ${nested ? 'nested' : ''}`}
@@ -518,24 +549,22 @@ export function ToolRow({
       data-status={t.status}
       data-background={isBackground(t) ? 'true' : undefined}
     >
-      <button
-        type="button"
-        class="tool-head"
-        aria-expanded={open}
-        disabled={!hasBody}
-        onClick={() => setOpen(!open)}
-      >
-        <span class={`tool-icon ti-${t.name.toLowerCase()}`}>
-          <Icon name={toolIcon(t.name)} size={15} stroke={2.1} />
-        </span>
-        <span class="tool-label">
-          <span class="tool-verb">{verb(t)}</span>
-          <span class="tool-title">{t.title}</span>
-        </span>
-        <Meta t={t} />
-        <StatusMark t={t} />
-        {hasBody && <Icon name="forward" size={14} stroke={2.4} class="tool-chev" />}
-      </button>
+      {page === undefined ? (
+        head
+      ) : (
+        <div class="tool-line">
+          {head}
+          <button
+            type="button"
+            class="tool-preview"
+            aria-label={`Preview ${page}`}
+            data-testid="tool-preview"
+            onClick={() => void import('./page-sheet').then((m) => m.openPageFile(sessionId, page))}
+          >
+            Preview
+          </button>
+        </div>
+      )}
       {t.images?.length ? <Thumbs pics={picsOf(sessionId, t.images)} variant="tool" /> : null}
       {open && (
         <div class="tool-body">

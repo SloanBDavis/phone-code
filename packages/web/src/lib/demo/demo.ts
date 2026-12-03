@@ -977,6 +977,10 @@ export class DemoTransport implements Transport {
         this.ok(msg.id, sim.info);
         return;
       }
+      case 'file.read':
+        // The simulated computer has no files on disk.
+        this.fail(msg.id, 'That file is on your computer');
+        return;
       case 'browser.check':
         // The simulated computer is not on the internet.
         this.ok(msg.id, { frame: 'unreachable', url: msg.url });
