@@ -3,6 +3,7 @@ import { useEffect } from 'preact/hooks';
 import { DEFAULT_AGENT, type PermissionMode, type SessionInfo } from '@wandr/protocol';
 import {
   CLASSIC_MODES,
+  contextLabel,
   currentModel,
   modelLabel,
   modelOptions,
@@ -20,6 +21,7 @@ import {
   draftWorktree,
   harnessList,
   openTerminal,
+  pickContextSize,
   pickEffort,
   pickHarness,
   pickMode,
@@ -196,6 +198,10 @@ export function HarnessChip({
   );
 }
 
+/**
+ * The model, and under it the context window when the model offers more than one
+ * size (Grok Build): one chip for both, since the sizes belong to the model.
+ */
 export function ModelChip({ session }: { session?: SessionInfo }): JSX.Element | null {
   const d = draft.value;
   const models = session ? sessionModels(session, host.value) : modelOptions(d.info);
@@ -208,6 +214,16 @@ export function ModelChip({ session }: { session?: SessionInfo }): JSX.Element |
     setHarnessPrefs(harness, { model: opt?.isDefault ? undefined : id });
     if (session) client.send({ t: 'chat.setModel', sessionId: session.id, model: id });
   };
+  const sizes = session ? (current?.contextSizes ?? []) : d.contextSizes;
+  const defaultSize = session ? current?.defaultContextSize : d.defaultContextSize;
+  const size = (session ? session.contextSize : d.contextSize) ?? defaultSize;
+  const setSize = (n: number): void => {
+    setHarnessPrefs(harness, { contextSize: n });
+    if (session) client.send({ t: 'chat.setContextSize', sessionId: session.id, contextSize: n });
+  };
+  // The size is named on the chip only when it is not the model's usual one.
+  const sizeNote =
+    sizes.length > 1 && size !== undefined && size !== defaultSize ? ` · ${contextLabel(size)}` : '';
   return (
     <button
       type="button"
@@ -240,12 +256,29 @@ export function ModelChip({ session }: { session?: SessionInfo }): JSX.Element |
                 })),
               ],
             },
+            ...(sizes.length > 1
+              ? [
+                  {
+                    title: 'Context window',
+                    items: sizes.map((n) => ({
+                      label: `${contextLabel(n)} tokens`,
+                      hint: n === defaultSize ? 'Default' : undefined,
+                      checked: n === size,
+                      testid: `context-${n}`,
+                      onSelect: () => (session ? setSize(n) : pickContextSize(n)),
+                    })),
+                  },
+                ]
+              : []),
           ],
           { testid: 'model-menu' },
         )
       }
     >
-      <span class="chip-text">{modelLabel(model, models) ?? 'Default'}</span>
+      <span class="chip-text">
+        {modelLabel(model, models) ?? 'Default'}
+        {sizeNote}
+      </span>
     </button>
   );
 }

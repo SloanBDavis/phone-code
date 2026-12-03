@@ -620,6 +620,9 @@ export class Connection implements Subscriber {
       case 'chat.setEffort':
         this.chat(msg.sessionId)?.setEffort(msg.effort);
         return;
+      case 'chat.setContextSize':
+        this.chat(msg.sessionId)?.setContextSize(msg.contextSize);
+        return;
       case 'term.input':
         this.terminal(msg.sessionId)?.input(msg.data);
         return;

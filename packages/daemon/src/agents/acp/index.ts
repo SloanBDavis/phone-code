@@ -27,7 +27,11 @@
  *   the phone (SessionInfo.permissionModes).
  * - Models: config option with category "model" (session/set_config_option),
  *   or the never-stabilized `models` field + session/set_model that Gemini CLI
- *   still sends.
+ *   still sends. A model's thinking levels and context window sizes come from its
+ *   `_meta` there where the agent gives them (Grok Build, acp/models.ts); a size is
+ *   chosen with session/set_model and `_meta.contextWindow`.
+ * - Thinking level: the config option with category "thought_level". A full option list
+ *   without one (after a switch to a model that has none) takes the level away.
  * - Auth: an `auth_required` (-32000) error becomes a notice telling the user
  *   to log in on the computer. wandr does not call `authenticate` for
  *   browser logins (that would open a browser on an unattended computer); it
@@ -68,6 +72,7 @@ import type { AgentAdapter, AgentEvents, AgentSession, AgentStartOptions, Proces
 import { AcpClientSide, RpcError, isClientSideMethod } from './client.ts';
 import type { AcpAgentConfig } from './config.ts';
 import { rememberOptions, rememberedOptions } from './memory.ts';
+import { modelExtras, type ModelExtras } from './models.ts';
 import { elicitContent, elicitFields, elicitQuestions, type ElicitField } from './elicitation.ts';
 import {
   PERMISSION_MODE_ORDER,
@@ -117,6 +122,12 @@ function conversationGone(e: unknown): boolean {
   return e instanceof AcpRpcError && (e.code === SESSION_NOT_FOUND || /\bnot found\b/i.test(e.message));
 }
 const REQUEST_CANCELLED = -32800;
+
+/** "500K", "1M": a context size the way people say it. */
+function contextLabel(tokens: number): string {
+  if (tokens >= 1_000_000) return `${Number((tokens / 1_000_000).toFixed(1))}M`;
+  return `${Math.round(tokens / 1000)}K`;
+}
 const MAX_MODELS = 100;
 const CANCEL_GRACE_MS = 15_000;
 
@@ -169,6 +180,10 @@ function clientCapabilities(): Rec {
     session: { notices: {}, configOptions: {} },
     // Unstable ACP form elicitation (acp/elicitation.ts); Antigravity asks its questions this way.
     elicitation: { form: {} },
+    // Cursor's CLI (`cursor-agent acp`, the Grok Build preset's fallback) offers a model's
+    // effort and context as options of their own only to a client that says it shows them;
+    // otherwise each combination is a model id (zed-industries/zed#57571). Others ignore it.
+    _meta: { parameterizedModelPicker: true },
   };
 }
 
@@ -270,6 +285,12 @@ class AcpSession implements AgentSession {
   private wantMode: PermissionMode;
   private wantModel: string | undefined;
   private wantEffort: string | undefined;
+  /** Each model's thinking levels and context sizes, from `models.availableModels[]._meta`. */
+  private extras = new Map<string, ModelExtras>();
+  /** The context size the user wants; it applies to each model that offers it. */
+  private wantContext: number | undefined;
+  /** The size the agent was last told to keep (it keeps it across model switches). */
+  private contextSet: number | undefined;
   /**
    * "Bypass permissions" for an agent with no such mode of its own: wandr
    * allows what the agent asks permission for, without showing the question.
@@ -292,6 +313,7 @@ class AcpSession implements AgentSession {
     this.wantMode = opts.permissionMode ?? 'default';
     this.wantModel = opts.model;
     this.wantEffort = opts.effort;
+    this.wantContext = opts.contextSize;
   }
 
   // ------------------------------------------------------------ lifecycle
@@ -1660,10 +1682,26 @@ class AcpSession implements AgentSession {
     this.emitMeta();
   }
 
+  async setContextSize(size: number): Promise<void> {
+    this.wantContext = size;
+    if (!this.sessionId) {
+      this.events.meta({ contextSize: size });
+      return;
+    }
+    await this.applyContext(true);
+    this.emitMeta();
+  }
+
   // ------------------------------------------------------ modes, models
 
   private applySessionState(res: Rec): void {
     if (Array.isArray(res.configOptions)) this.applyConfigOptions(res.configOptions);
+    if (isRec(res.models)) {
+      for (const x of arr(res.models.availableModels).map(rec)) {
+        const id = str(x.modelId);
+        if (id) this.extras.set(id, modelExtras(x));
+      }
+    }
     if (!this.modes && isRec(res.modes)) {
       const m = res.modes;
       const choices = arr(m.availableModes)
@@ -1689,6 +1727,15 @@ class AcpSession implements AgentSession {
   }
 
   private applyConfigOptions(options: unknown): void {
+    // Every answer that carries options carries all of them (ACP: session/new, set_config_option,
+    // config_option_update), so a thinking level missing from one is gone: Grok Build drops its
+    // reasoning_effort option for a model without efforts (grok-build session_config.rs).
+    if (
+      Array.isArray(options) &&
+      this.thought?.via === 'config' &&
+      !arr(options).some((o) => str(rec(o).id) === this.thought?.configId)
+    )
+      this.thought = undefined;
     for (const o of arr(options).map(rec)) {
       if (str(o.type) !== 'select') continue;
       const configId = str(o.id);
@@ -1730,6 +1777,44 @@ class AcpSession implements AgentSession {
     }
     if (this.wantEffort !== undefined && this.thought && this.wantEffort !== this.thought.current) {
       if (this.thought.choices.some((c) => c.id === this.wantEffort)) await this.applyEffort(this.wantEffort);
+    }
+    await this.applyContext(false);
+  }
+
+  /** The context sizes the current model offers, and the one it runs with. */
+  private contextOf(): { sizes: number[]; current: number } | undefined {
+    const ex = this.models?.current === undefined ? undefined : this.extras.get(this.models.current);
+    if (ex?.contextSizes === undefined || ex.defaultContextSize === undefined) return undefined;
+    // What the agent keeps applies to a model that offers it; another runs with its default
+    // (grok-build session/acp_session_impl/model_switch.rs).
+    const kept = this.contextSet;
+    const current = kept !== undefined && ex.contextSizes.includes(kept) ? kept : ex.defaultContextSize;
+    return { sizes: ex.contextSizes, current };
+  }
+
+  /**
+   * Tells the agent the context size wanted, when its model offers it and runs with another.
+   * `explicit`: the user just picked it, so a model that cannot take it says so.
+   */
+  private async applyContext(explicit: boolean): Promise<void> {
+    const sessionId = this.sessionId;
+    const model = this.models?.current;
+    const want = this.wantContext;
+    if (!sessionId || model === undefined || want === undefined) return;
+    const ctx = this.contextOf();
+    if (ctx === undefined || !ctx.sizes.includes(want)) {
+      if (explicit) {
+        const name = this.models?.choices.find((c) => c.id === model)?.name ?? model;
+        this.notice('info', `${this.cfg.name} cannot run ${name} with a ${contextLabel(want)} context.`);
+      }
+      return;
+    }
+    if (want === ctx.current) return;
+    try {
+      await this.call('session/set_model', { sessionId, modelId: model, _meta: { contextWindow: want } });
+      this.contextSet = want;
+    } catch (e) {
+      this.notice('warn', `Could not change ${this.cfg.name}'s context window: ${rpcErrorText(e)}`);
     }
   }
 
@@ -1815,7 +1900,22 @@ class AcpSession implements AgentSession {
       }
     } catch (e) {
       this.notice('warn', `Could not switch ${this.cfg.name} to ${model}: ${rpcErrorText(e)}`);
+      return;
     }
+    // The level and size wanted, on a model that offers them but would start with others.
+    // Grok Build keeps the level across a switch even when the new model does not list it
+    // (grok-build agent/handlers/model_switch.rs); its own picker then takes the model's
+    // default (slash/commands/model.rs), and so does wandr.
+    const thought = this.thought;
+    const offered = (id: string | undefined): id is string =>
+      id !== undefined && thought?.choices.some((c) => c.id === id) === true;
+    const effort = offered(this.wantEffort)
+      ? this.wantEffort
+      : offered(thought?.current)
+        ? undefined
+        : this.extras.get(model)?.defaultEffort;
+    if (offered(effort)) await this.applyEffort(effort);
+    await this.applyContext(false);
   }
 
   private emitMeta(): void {
@@ -1836,8 +1936,14 @@ class AcpSession implements AgentSession {
     if (this.models) {
       modelOptions = this.models.choices.slice(0, MAX_MODELS).map((c) => {
         const o: ModelOption = { id: c.id };
+        const ex = this.extras.get(c.id);
         if (c.name && c.name !== c.id) o.name = c.name;
         if (c.description) o.description = c.description;
+        else if (ex?.description) o.description = ex.description;
+        if (ex?.efforts) o.efforts = ex.efforts;
+        if (ex?.defaultEffort) o.defaultEffort = ex.defaultEffort;
+        if (ex?.contextSizes) o.contextSizes = ex.contextSizes;
+        if (ex?.defaultContextSize) o.defaultContextSize = ex.defaultContextSize;
         return o;
       });
       const cur = this.models.current;
@@ -1872,9 +1978,10 @@ class AcpSession implements AgentSession {
       ...(permissionMode !== undefined ? { permissionMode } : {}),
       permissionModes,
       ...(modelOptions !== undefined ? { models: modelOptions.map((o) => o.id), modelOptions } : {}),
-      ...(efforts !== undefined
-        ? { efforts, ...(this.thought?.current !== undefined ? { effort: this.thought.current } : {}) }
-        : {}),
+      // [] and 0 clear what a model switched away from had.
+      efforts: efforts ?? [],
+      ...(this.thought?.current !== undefined ? { effort: this.thought.current } : {}),
+      contextSize: this.contextOf()?.current ?? 0,
     });
   }
 
@@ -1990,6 +2097,7 @@ export function createAcpAdapter(cfg: AcpAgentConfig): AgentAdapter {
     source: cfg.source,
     ...(cfg.stopsBackground === true ? { stopsBackground: true } : {}),
     ...(cfg.promptsAnytime === true ? { stepMessages: true } : {}),
+    ...(cfg.formerIds === undefined ? {} : { formerIds: cfg.formerIds }),
     ...(cfg.history === undefined ? {} : { history: cfg.history() }),
     ...(cfg.artifactRoots === undefined ? {} : { artifactRoots: () => cfg.artifactRoots ?? [] }),
     async detect() {

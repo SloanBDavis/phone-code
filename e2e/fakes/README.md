@@ -347,6 +347,36 @@ or closing now stops them"). Other agents' cancel ends the turn alone.
 `session/new`, `load` and `resume`; a prompt starting with `/help` answers with the
 list. The echo reply lists the image content blocks it got.
 
+### As Grok Build
+
+Started as `agent stdio` (the Grok Build preset: `WANDR_GROK_BIN=…/fake-acp.mjs`) it plays
+Grok Build 2.0.x, as the user guide bundled in the 2.0.9 build (agent mode, `/model`,
+`/context-window`) and the 1.x source (github.com/xai-org/grok-build, `agent/session_config.rs`,
+`handlers/config_option.rs`, `handlers/model_switch.rs`, `acp_model_meta` in `agent/config.rs`)
+describe it. Never checked against the real CLI.
+
+- `initialize`: auth method `grok.com`, image and embedded-context prompts.
+- `session/new`, `load`, `resume`: `models` with three models, each with its efforts and
+  context windows in `_meta` (`supportsReasoningEffort`, `reasoningEffort`, `reasoningEfforts`
+  as `{id, value, label, description, default}`, `totalContextTokens`, and `contextWindows`
+  only when there are several): Grok 4.6 (Low, Medium, High by default, X-High; 256K by
+  default or 500K), Grok 4.5 (Low, Medium by default, High; 256K) and Grok Code Fast (no
+  efforts; 128K). `configOptions`: `model` (category `model`), `reasoning_effort` (category
+  `thought_level`, the current model's levels only, and left out for a model without any) and
+  `fast` (only its id is known; its shape is a guess). No `modes`, no `usage_update`.
+- `session/set_config_option`: answers the full option list and sends `config_option_update`.
+  A level the model does not list is refused with `-32602` and data `unknown reasoning_effort
+  value`. A model switch keeps the level, listed by the new model or not (wandr then picks the
+  model's default); a model without efforts drops it.
+- `session/set_model` with `_meta.contextWindow` (tokens) sets the window; one the model does
+  not list is refused with `-32602` and data `model '<id>' does not support context window <n>`.
+  The window is kept across switches and applies to each model that lists it.
+
+| prompt contains  | what happens                                                    |
+| ---------------- | --------------------------------------------------------------- |
+| `thinking level` | `Thinking level: **<level>**.`                                  |
+| `context window` | `Context window: **<tokens>** tokens on <model>.`, the one used |
+
 ## fake-tailscale.mjs
 
 Plays one state of the `tailscale` CLI, chosen with `FAKE_TAILSCALE_STATE`:

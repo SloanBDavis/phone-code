@@ -134,6 +134,8 @@ function createParams(v: unknown): CreateSessionParams {
   if (model !== undefined) out.model = model;
   const effort = optStr(p, 'effort', 64);
   if (effort !== undefined) out.effort = effort;
+  const contextSize = optInt(p, 'contextSize', 1, Number.MAX_SAFE_INTEGER);
+  if (contextSize !== undefined) out.contextSize = contextSize;
   const mode = optOneOf(p, 'permissionMode', MODES);
   if (mode !== undefined) out.permissionMode = mode;
   const resumeId = optStr(p, 'resumeId', 512);
@@ -340,6 +342,12 @@ function parseObject(o: Obj): ClientMessage {
       return { t, sessionId: str(o, 'sessionId', ID_MAX, 1), model: str(o, 'model', 200, 1) };
     case 'chat.setEffort':
       return { t, sessionId: str(o, 'sessionId', ID_MAX, 1), effort: str(o, 'effort', 64, 1) };
+    case 'chat.setContextSize':
+      return {
+        t,
+        sessionId: str(o, 'sessionId', ID_MAX, 1),
+        contextSize: int(o, 'contextSize', 1, Number.MAX_SAFE_INTEGER),
+      };
     case 'term.input':
       return { t, sessionId: str(o, 'sessionId', ID_MAX, 1), data: str(o, 'data', 1_000_000) };
     case 'term.resize':

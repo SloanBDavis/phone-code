@@ -21,6 +21,7 @@ import {
 } from '@wandr/protocol';
 import {
   agentDisplayName,
+  currentAgentId,
   type AdapterRegistry,
   type AgentAttachment,
   type AgentEvents,
@@ -107,6 +108,8 @@ function previewOf(item: ChatItem): string | undefined {
   return undefined;
 }
 
+const failed = (what: string) => (err: unknown) => log.warn(`${what} failed`, err);
+
 export class ChatSession implements LiveSession {
   readonly info: SessionInfo;
   private items: ChatItem[] = [];
@@ -118,6 +121,8 @@ export class ChatSession implements LiveSession {
   private loaded: Promise<void> | undefined;
   private agent: AgentSession | undefined;
   private starting: Promise<AgentSession | undefined> | undefined;
+  /** Picks made with no agent to tell, which one starting already may not have seen. */
+  private latePicks: Partial<Pick<SessionInfo, 'model' | 'effort' | 'contextSize' | 'permissionMode'>> = {};
   private generation = 0;
   private nativeSessionId: string | undefined;
   private titleLocked: boolean;
@@ -192,6 +197,7 @@ export class ChatSession implements LiveSession {
       status: 'idle',
       ...(params.model === undefined ? {} : { model: params.model }),
       ...(params.effort === undefined ? {} : { effort: params.effort }),
+      ...(params.contextSize === undefined ? {} : { contextSize: params.contextSize }),
       permissionMode: params.permissionMode ?? 'default',
       ...(side === undefined ? {} : { parentId: side.parentId }),
     };
@@ -217,8 +223,13 @@ export class ChatSession implements LiveSession {
     const status: SessionStatus =
       rec.info.status === 'running' || rec.info.status === 'waiting' ? 'idle' : rec.info.status;
     const info: SessionInfo = { ...rec.info, status };
-    if (info.agent !== undefined && info.agentName === undefined)
-      info.agentName = agentDisplayName(deps.adapters, info.agent);
+    if (info.agent !== undefined) {
+      // An agent renamed since (Cursor's CLI is Grok Build): the chat is the renamed one's.
+      info.agent = currentAgentId(deps.adapters, info.agent);
+      // Its name as the agent has it now; the saved one stays when the agent is gone.
+      if (deps.adapters[info.agent] !== undefined || info.agentName === undefined)
+        info.agentName = agentDisplayName(deps.adapters, info.agent);
+    }
     // Followed chats from before wandr knew which were opened: none counts as opened.
     if (
       info.agent !== undefined &&
@@ -286,12 +297,15 @@ export class ChatSession implements LiveSession {
     const forkFrom = this.fork !== undefined && 'from' in this.fork ? this.fork.from : undefined;
     this.suppressHistory =
       this.items.length > 0 && this.nativeSessionId !== undefined && forkFrom === undefined;
+    // What is picked from here on, the agent does not start with: it is passed on below.
+    this.latePicks = {};
     try {
       const agent = await adapter.start(
         {
           cwd: this.info.cwd,
           ...(this.info.model === undefined ? {} : { model: this.info.model }),
           ...(this.info.effort === undefined ? {} : { effort: this.info.effort }),
+          ...(this.info.contextSize === undefined ? {} : { contextSize: this.info.contextSize }),
           ...(this.info.permissionMode === undefined ? {} : { permissionMode: this.info.permissionMode }),
           ...(this.deps.tools === undefined ? {} : { mcpServers: this.deps.tools(this.info.id) }),
           ...(forkFrom !== undefined
@@ -307,6 +321,7 @@ export class ChatSession implements LiveSession {
         return undefined;
       }
       this.agent = agent;
+      this.passOnPicks(agent);
       return agent;
     } catch (err) {
       log.warn(`agent ${kind} failed to start for session ${this.info.id}`, err);
@@ -319,6 +334,17 @@ export class ChatSession implements LiveSession {
     } finally {
       this.suppressHistory = false;
     }
+  }
+
+  /** The model, level, size and mode picked while the agent was starting, which it has not seen. */
+  private passOnPicks(agent: AgentSession): void {
+    const { model, effort, contextSize, permissionMode } = this.latePicks;
+    this.latePicks = {};
+    if (model !== undefined) agent.setModel(model).catch(failed('setModel'));
+    if (effort !== undefined) agent.setEffort?.(effort).catch(failed('setEffort'));
+    if (contextSize !== undefined) agent.setContextSize?.(contextSize).catch(failed('setContextSize'));
+    if (permissionMode !== undefined)
+      agent.setPermissionMode(permissionMode).catch(failed('setPermissionMode'));
   }
 
   private eventsFor(gen: number): AgentEvents {
@@ -355,6 +381,10 @@ export class ChatSession implements LiveSession {
         if (meta.efforts !== undefined) {
           if (meta.efforts.length) this.info.efforts = meta.efforts;
           else delete this.info.efforts;
+        }
+        if (meta.contextSize !== undefined) {
+          if (meta.contextSize > 0) this.info.contextSize = meta.contextSize;
+          else delete this.info.contextSize;
         }
         if (meta.commands !== undefined) {
           this.commands = meta.commands;
@@ -980,19 +1010,29 @@ export class ChatSession implements LiveSession {
   setMode(mode: PermissionMode): void {
     this.info.permissionMode = mode;
     this.deps.host.changed('structure');
+    if (this.agent === undefined) this.latePicks.permissionMode = mode;
     this.agent?.setPermissionMode(mode).catch((err: unknown) => log.warn('setPermissionMode failed', err));
   }
 
   setModel(model: string): void {
     this.info.model = model;
     this.deps.host.changed('structure');
+    if (this.agent === undefined) this.latePicks.model = model;
     this.agent?.setModel(model).catch((err: unknown) => log.warn('setModel failed', err));
   }
 
   setEffort(effort: string): void {
     this.info.effort = effort;
     this.deps.host.changed('structure');
+    if (this.agent === undefined) this.latePicks.effort = effort;
     this.agent?.setEffort?.(effort).catch((err: unknown) => log.warn('setEffort failed', err));
+  }
+
+  setContextSize(size: number): void {
+    this.info.contextSize = size;
+    this.deps.host.changed('structure');
+    if (this.agent === undefined) this.latePicks.contextSize = size;
+    this.agent?.setContextSize?.(size).catch((err: unknown) => log.warn('setContextSize failed', err));
   }
 
   /** The agent's own conversation id, once known (what history entries call resumeId). */

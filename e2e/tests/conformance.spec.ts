@@ -14,7 +14,9 @@ import { REPO, type Daemon } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
 
 const ACP = join(REPO, 'e2e/fakes/fake-acp.mjs');
-test.use({ daemonOptions: { env: { WANDR_GEMINI_BIN: ACP, WANDR_ANTIGRAVITY_BIN: ACP } } });
+test.use({
+  daemonOptions: { env: { WANDR_GEMINI_BIN: ACP, WANDR_ANTIGRAVITY_BIN: ACP, WANDR_GROK_BIN: ACP } },
+});
 
 /** What to say to a fake for each scenario (e2e/fakes/README.md, "Every fake"). */
 const SAY = {
@@ -106,6 +108,16 @@ const HARNESSES: Harness[] = [
     midTurn: 'between steps',
     model: 'fake-flash',
     effort: 'deep',
+  },
+  {
+    // ACP, played as Grok Build: its models and their levels come from the CLI, per model.
+    agent: 'grok',
+    say: SAY,
+    busy: WRITING,
+    approvals: true,
+    midTurn: 'after the turn',
+    model: 'grok-4.5',
+    effort: 'low',
   },
 ];
 

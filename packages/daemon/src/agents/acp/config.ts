@@ -76,6 +76,11 @@ export interface AcpAgentConfig {
    * what a cancel does to background work.
    */
   stopsBackground?: boolean;
+  /**
+   * Ids it had before a rename: chats saved with one carry on with it, and an agents.json
+   * entry with one and no command of its own still tunes it.
+   */
+  formerIds?: string[];
 }
 
 type Preset = Omit<AcpAgentConfig, 'source' | 'env' | 'versionArgs' | 'artifactRoots'> & {
@@ -85,7 +90,16 @@ type Preset = Omit<AcpAgentConfig, 'source' | 'env' | 'versionArgs' | 'artifactR
   versionArgs?: string[] | null;
   /** Where the official installer puts the binary (`~/` = home), tried when `command` is not on PATH. */
   fallbackPaths?: string[];
+  /** The agent's earlier CLI, run when the current one is not installed but that one is. */
+  formerly?: Launch;
 };
+
+interface Launch {
+  command: string;
+  args: string[];
+  loginArgs?: string[];
+  fallbackPaths?: string[];
+}
 
 /** Registry-confirmed launch lines (registry ids in comments where they differ). */
 export const ACP_PRESETS: readonly Preset[] = [
@@ -95,7 +109,28 @@ export const ACP_PRESETS: readonly Preset[] = [
   { id: 'goose', name: 'goose', command: 'goose', args: ['acp'] },
   { id: 'kimi', name: 'Kimi CLI', command: 'kimi', args: ['acp'] }, // kimi, kimi-code
   { id: 'copilot', name: 'GitHub Copilot', command: 'copilot', args: ['--acp'] }, // github-copilot-cli
-  { id: 'cursor', name: 'Cursor', command: 'cursor-agent', args: ['acp'] },
+  // Grok Build 2.0.x, which Cursor's CLI became on 2026-11-30 (2.0.5). Its ACP server is still
+  // `grok agent stdio`, as in 1.x: the user guide bundled in the 2.0.9 build (agent mode) and the
+  // 1.x source (github.com/xai-org/grok-build); `grok acp` is only a Cursor alias for it. Sign-in
+  // is `grok login`. Its installers put `grok` in ~/.grok/bin and link it from ~/.local/bin
+  // (x.ai/cli/unified/install.sh). Someone with only Cursor's CLI runs `cursor-agent acp`
+  // (registry entry `cursor`, 2026.12.02), which `cursor-agent update --channel grok` turns into
+  // Grok Build too. The id was `cursor`, so chats saved with it are this agent's.
+  {
+    id: 'grok',
+    formerIds: ['cursor'],
+    name: 'Grok Build',
+    command: 'grok',
+    args: ['agent', 'stdio'],
+    loginArgs: ['login'],
+    fallbackPaths: ['~/.grok/bin/grok', '~/.local/bin/grok'],
+    formerly: {
+      command: 'cursor-agent',
+      args: ['acp'],
+      loginArgs: ['login'],
+      fallbackPaths: ['~/.local/bin/cursor-agent'],
+    },
+  },
   {
     id: 'auggie',
     name: 'Auggie CLI',
@@ -138,10 +173,19 @@ export const ACP_PRESETS: readonly Preset[] = [
 
 const expandHome = (f: string): string => (f.startsWith('~/') ? join(homedir(), f.slice(2)) : f);
 
-function presetCommand(p: Preset): string {
-  if (p.fallbackPaths === undefined || Bun.which(p.command) !== null) return p.command;
-  const found = p.fallbackPaths.map(expandHome).find(existsSync);
-  return found ?? p.command;
+/** The installed command: on PATH, else where its installer puts it. */
+function installed(l: Launch): string | undefined {
+  if (Bun.which(l.command) !== null) return l.command;
+  return (l.fallbackPaths ?? []).map(expandHome).find(existsSync);
+}
+
+/** How to start a preset: its CLI, else its earlier one when only that is installed. */
+function presetLaunch(p: Preset): Launch {
+  const now = installed(p);
+  if (now !== undefined) return { ...p, command: now };
+  const before = p.formerly === undefined ? undefined : installed(p.formerly);
+  if (p.formerly !== undefined && before !== undefined) return { ...p.formerly, command: before };
+  return p;
 }
 
 /** The new-session sheet's terminal tile; the native harnesses' ids are added by the caller. */
@@ -223,24 +267,31 @@ export function loadAcpAgents(
   const user = readUserEntries(agentsFile(), new Set([...RESERVED, ...reserved]));
   const byId = new Map<string, AcpAgentConfig>();
   for (const p of ACP_PRESETS) {
+    // A command from the environment stands in for the current CLI, with its arguments.
+    const launch = env[binEnvName(p.id)] ? p : presetLaunch(p);
     byId.set(p.id, {
       id: p.id,
       name: p.name,
-      command: presetCommand(p),
-      args: [...p.args],
+      command: launch.command,
+      args: [...launch.args],
       env: { ...p.env },
       versionArgs: p.versionArgs === undefined ? ['--version'] : p.versionArgs,
       source: 'builtin',
-      ...(p.loginArgs ? { loginArgs: [...p.loginArgs] } : {}),
+      ...(launch.loginArgs ? { loginArgs: [...launch.loginArgs] } : {}),
       ...(p.monogram === undefined ? {} : { monogram: p.monogram }),
       ...(p.errorReplyPrefix === undefined ? {} : { errorReplyPrefix: p.errorReplyPrefix }),
       ...(p.artifactRoots === undefined ? {} : { artifactRoots: p.artifactRoots.map(expandHome) }),
       ...(p.history === undefined ? {} : { history: p.history }),
       ...(p.promptsAnytime === true ? { promptsAnytime: true } : {}),
       ...(p.stopsBackground === true ? { stopsBackground: true } : {}),
+      ...(p.formerIds === undefined ? {} : { formerIds: [...p.formerIds] }),
     });
   }
-  for (const u of user) {
+  const renames = new Map(ACP_PRESETS.flatMap((p) => (p.formerIds ?? []).map((old) => [old, p.id] as const)));
+  for (const entry of user) {
+    const renamed = renames.get(entry.id);
+    // An entry for a renamed preset that only tunes it (env, disabled) tunes it under its new id.
+    const u = renamed !== undefined && entry.command === undefined ? { ...entry, id: renamed } : entry;
     const base = byId.get(u.id);
     if (u.disabled === true) {
       byId.delete(u.id);
@@ -265,6 +316,7 @@ export function loadAcpAgents(
       ...(base?.history === undefined ? {} : { history: base.history }),
       ...(base?.promptsAnytime === true ? { promptsAnytime: true } : {}),
       ...(base?.stopsBackground === true ? { stopsBackground: true } : {}),
+      ...(base?.formerIds === undefined ? {} : { formerIds: base.formerIds }),
     });
   }
   for (const c of byId.values()) {
