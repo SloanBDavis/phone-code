@@ -124,56 +124,11 @@ jobs:
           path: release/npm/*.tgz
           if-no-files-found: error
 
-  # Bun cross-compiles the macOS binary on Linux, where it cannot be signed. Re-sign it ad
-  # hoc on a Mac (Apple silicon refuses to run a binary without a valid signature). This Mac
-  # is Apple silicon, so the darwin-arm64 smoke test runs here too, instead of waiting for a
-  # second Mac. (Macs with Apple silicon only: there is no Intel build.)
-  sign-macos:
-    name: Sign and smoke test darwin-arm64
-    needs: build
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - uses: actions/download-artifact@v4
-        with:
-          name: release
-          path: release
-      - name: Re-sign and repack
-        working-directory: release
-        run: |
-          for target in darwin-arm64; do
-            tar -xzf "wandr-$target.tar.gz"
-            codesign --force --sign - "wandr-$target/wandr"
-            codesign --verify --verbose=2 "wandr-$target/wandr"
-            tar -czf "wandr-$target.tar.gz" "wandr-$target"
-            rm -rf "wandr-$target"
-          done
-          shasum -a 256 wandr-*.tar.gz > SHA256SUMS
-          cat SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-signed
-          path: |
-            release/*.tar.gz
-            release/SHA256SUMS
-          if-no-files-found: error
-      - name: Install with install.sh
-        run: WANDR_BASE_URL="file://$PWD/release" WANDR_INSTALL="$RUNNER_TEMP/bin" sh install.sh --cli
-      - name: Verify the macOS code signature
-        run: codesign --verify --verbose=2 "$RUNNER_TEMP/bin/wandr"
-      - name: Pair and run a terminal
-        run: bun scripts/smoke-binary.ts "$RUNNER_TEMP/bin/wandr"
-      - name: Update with wandr update
-        run: bun scripts/smoke-update.ts "$RUNNER_TEMP/bin/wandr" "$PWD/release"
-
-  # Linux, each on its own runner (there are plenty: these do not queue).
+  # Linux, each on its own runner (there are plenty: these do not queue), as soon as the
+  # build is done. darwin-arm64 is tested in the mac-app job, on the Mac that signs it.
   smoke:
     name: Smoke test ${{ matrix.target }}
-    needs: sign-macos
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -189,7 +144,7 @@ jobs:
           bun-version-file: package.json
       - uses: actions/download-artifact@v4
         with:
-          name: release-signed
+          name: release
           path: release
       # Exercises install.sh end to end: platform detection, checksum, install, --version.
       - name: Install with install.sh
@@ -212,11 +167,19 @@ jobs:
 
   # The Mac app (apple/), with its own wandr inside. Ad hoc signed, not notarized:
   # install.sh installs it with curl, which macOS does not hold back.
+  #
+  # It is also the one Mac a release needs: Bun cross-compiles the macOS command on Linux,
+  # where it cannot be signed, so once the app is built this job re-signs it ad hoc (Apple
+  # silicon refuses to run a binary without a valid signature) and smoke tests it. Macs with
+  # Apple silicon only: there is no Intel build.
   mac-app:
-    name: Build the Mac app
+    name: Build the Mac app, sign and smoke test darwin-arm64
     needs: version
     runs-on: macos-26
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -271,6 +234,52 @@ jobs:
           path: |
             release-app/Wandr-mac.zip
             release-app/Wandr-mac.zip.sha256
+          if-no-files-found: error
+      # The build job runs beside this one (needing it would start the app later); it is
+      # usually done long before the app is.
+      - name: Wait for the command-line build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 1 90); do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].name' | grep -qx release; then
+              exit 0
+            fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+              --jq '.jobs[] | select(.name == "Build release artifacts") | .conclusion' | grep -Eqx 'failure|cancelled'; then
+              echo "::error::the command-line build failed"
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "::error::the command-line build was not done after 15 minutes"
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: Re-sign darwin-arm64 and repack
+        working-directory: release
+        run: |
+          tar -xzf wandr-darwin-arm64.tar.gz
+          codesign --force --sign - wandr-darwin-arm64/wandr
+          codesign --verify --verbose=2 wandr-darwin-arm64/wandr
+          tar -czf wandr-darwin-arm64.tar.gz wandr-darwin-arm64
+          rm -rf wandr-darwin-arm64
+          shasum -a 256 wandr-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      - name: Smoke test darwin-arm64
+        run: |
+          WANDR_BASE_URL="file://$PWD/release" WANDR_INSTALL="$RUNNER_TEMP/cmd-bin" sh install.sh --cli
+          codesign --verify --verbose=2 "$RUNNER_TEMP/cmd-bin/wandr"
+          bun scripts/smoke-binary.ts "$RUNNER_TEMP/cmd-bin/wandr"
+          bun scripts/smoke-update.ts "$RUNNER_TEMP/cmd-bin/wandr" "$PWD/release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-signed
+          path: |
+            release/*.tar.gz
+            release/SHA256SUMS
           if-no-files-found: error
 
   publish:
