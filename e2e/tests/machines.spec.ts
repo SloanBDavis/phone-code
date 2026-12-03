@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { Chat } from '../lib/chat.ts';
 import { Daemon, REPO } from '../lib/daemon.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { record } from '../lib/json.ts';
-import { call, callFails, list, newChat as newChatOver } from '../lib/protocol.ts';
+import { isRecord, record } from '../lib/json.ts';
+import { call, callFails, item, list, newChat as newChatOver } from '../lib/protocol.ts';
 import {
   closeSidebar,
   currentId,
@@ -416,6 +416,43 @@ test("a side chat of a linked computer's chat starts there", async ({ daemon }) 
   expect(String(side['id']).startsWith(`${id}~`)).toBe(true);
   expect(side['parentId']).toBe(parent);
   there.close();
+  await call(ws, { t: 'machines.unlink', machine: id });
+  ws.close();
+});
+
+test("one background task of a linked computer's chat stops alone, through the hub", async ({ daemon }) => {
+  const box = await otherComputer();
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const id = await linkFrom(ws, box);
+  const remoteId = await newChatOver(ws, 'claude', box.folder('stop-there'), { machine: id });
+  ws.send({ t: 'sub', sessionId: remoteId });
+  await ws.waitFor((f) => f.t === 'chat.snapshot' && f['sessionId'] === remoteId);
+  await call(ws, { t: 'chat.send', sessionId: remoteId, text: 'helpers at work' });
+  /** The latest state of the tool call whose input has this description. */
+  const tool = (description: string): Record<string, unknown> | undefined =>
+    ws.frames
+      .filter((f) => f.t === 'chat.item' && f['sessionId'] === remoteId)
+      .map(item)
+      .findLast(
+        (i) => i['kind'] === 'tool' && isRecord(i['input']) && i['input']['description'] === description,
+      );
+  await ws.until(() => tool('Watch the logs')?.['stoppable'] === true, 15_000);
+  await ws.until(() => tool('Watch the sources')?.['stoppable'] === true, 15_000);
+
+  expect(await callFails(ws, { t: 'chat.stopTask', sessionId: remoteId, itemId: 'nothing-here' })).toContain(
+    'It is not running.',
+  );
+  const agent = String(tool('Watch the logs')?.['id']);
+  await call(ws, { t: 'chat.stopTask', sessionId: remoteId, itemId: agent });
+  await ws.until(() => tool('Watch the logs')?.['status'] === 'done', 15_000);
+  // The command was not touched.
+  expect(tool('Watch the sources')?.['status']).toBe('running');
+  await call(ws, {
+    t: 'chat.stopTask',
+    sessionId: remoteId,
+    itemId: String(tool('Watch the sources')?.['id']),
+  });
+  await ws.until(() => tool('Watch the sources')?.['status'] === 'done', 15_000);
   await call(ws, { t: 'machines.unlink', machine: id });
   ws.close();
 });

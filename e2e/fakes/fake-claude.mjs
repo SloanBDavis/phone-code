@@ -261,6 +261,8 @@ function onControl(msg) {
   const req = msg.request ?? {};
   switch (req.subtype) {
     case 'initialize':
+      // The host shows a Stop for each background task: interrupts spare them (2.1.334).
+      if (req.perTaskStopAffordance === true) perTaskStop = true;
       return respond(msg.request_id, {
         // Shaped like 2.1.330's list: built-ins flagged, skills and custom commands tagged in the description.
         commands: [
@@ -366,6 +368,21 @@ function onControl(msg) {
         sources: [],
         applied: { model, effort },
       });
+    case 'stop_task': {
+      const task = bgTasks.get(req.task_id);
+      if (!task)
+        return out({
+          type: 'control_response',
+          response: {
+            subtype: 'error',
+            request_id: msg.request_id,
+            error: `No task found with ID: ${req.task_id}`,
+          },
+        });
+      // The notification follows the response: the task ends on a later tick.
+      task.stop();
+      return respond(msg.request_id, {});
+    }
     case 'set_max_thinking_tokens':
       if (req.thinking_display !== undefined) thinkingDisplay = req.thinking_display ?? 'omitted';
       return respond(msg.request_id, {});
@@ -380,6 +397,8 @@ function onControl(msg) {
           },
         });
       respond(msg.request_id, { still_queued: [] });
+      // Without the host's per-task Stop, an interrupt also kills the background tasks.
+      if (!perTaskStop) for (const task of bgTasks.values()) task.stop();
       if (current && !current.aborted) {
         current.aborted = true;
         for (const fn of current.onAbort) fn();
@@ -1019,6 +1038,119 @@ scenario(/todo/i, async (t) => {
 
 /** A `system` frame of this session. */
 const sys = (fields) => out({ type: 'system', ...fields, uuid: randomUUID(), session_id: sessionId });
+
+/**
+ * Background tasks that run until they end or are stopped (`helpers at work`), by task id.
+ * `stop_task` stops one, as 2.1.334 does: a task_notification with status `stopped`.
+ */
+const bgTasks = new Map();
+/** The host declared `perTaskStopAffordance` in `initialize`. */
+let perTaskStop = false;
+
+/** Lists the live background tasks after a change, as `background_tasks_changed` does. */
+function listTasks() {
+  sys({ subtype: 'background_tasks_changed', tasks: [...bgTasks.values()].map((t) => t.info) });
+}
+
+/** Registers a background task; `run(stopped)` does its work until done or until `stopped` resolves. */
+function bgTask(info, toolUseId, run) {
+  const { promise: stopped, resolve } = Promise.withResolvers();
+  bgTasks.set(info.task_id, { info, stop: () => resolve(true) });
+  listTasks();
+  void run(stopped).then((how) => {
+    bgTasks.delete(info.task_id);
+    sys({
+      subtype: 'task_notification',
+      task_id: info.task_id,
+      tool_use_id: toolUseId,
+      status: how,
+      summary: '',
+    });
+    listTasks();
+    return undefined;
+  });
+}
+
+// A sub-agent and a command, both in the background for up to a minute, then a slow answer
+// (time to press Stop while both run). Each can be stopped alone with stop_task.
+scenario(/helpers at work/i, async (t) => {
+  t.newMessage();
+  const agentInput = {
+    description: 'Watch the logs',
+    prompt: 'Watch the logs until told to stop.',
+    subagent_type: 'general-purpose',
+    run_in_background: true,
+  };
+  const aid = await t.toolUse('Agent', agentInput);
+  const cmdInput = { command: 'npm run watch', description: 'Watch the sources', run_in_background: true };
+  const cid = await t.toolUse('Bash', cmdInput);
+  t.endMessage('tool_use');
+  const agentId = `a${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  const shellId = `b${randomUUID().replace(/-/g, '').slice(0, 8)}`;
+  const file = path.join(os.tmpdir(), `fake-claude-bg-${randomUUID()}.output`);
+  fs.writeFileSync(file, 'watching\n');
+  const agentInfo = {
+    task_id: agentId,
+    task_type: 'local_agent',
+    subagent_type: 'general-purpose',
+    description: agentInput.description,
+  };
+  bgTask(agentInfo, aid, async (stopped) => {
+    const sub = makeTurn();
+    sub.parent = aid;
+    sub.agentId = agentId;
+    startSubagent(agentId, aid, agentInput.description, agentInput.prompt);
+    const bid = `toolu_fake_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
+    sub.assistant({
+      type: 'tool_use',
+      id: bid,
+      name: 'Bash',
+      input: { command: 'tail -f app.log', description: 'Watch' },
+    });
+    const killed = await Promise.race([stopped, sleep(60_000).then(() => false)]);
+    sub.toolResult(bid, killed ? 'Interrupted' : 'quiet', { isError: killed });
+    if (!killed) sub.assistant({ type: 'text', text: 'The logs stayed quiet.' });
+    return killed ? 'stopped' : 'completed';
+  });
+  sys({
+    subtype: 'task_started',
+    ...agentInfo,
+    tool_use_id: aid,
+    is_backgrounded: true,
+    prompt: agentInput.prompt,
+  });
+  t.toolResult(
+    aid,
+    [
+      {
+        type: 'text',
+        text: `Async agent launched successfully. (This tool result is internal metadata.)\nagentId: ${agentId} (internal ID - do not mention to user.)\nThe agent is working in the background.`,
+      },
+    ],
+    { structured: { status: 'async_launched', agentId } },
+  );
+  bgTask(
+    { task_id: shellId, task_type: 'local_bash', description: cmdInput.description },
+    cid,
+    async (stopped) => {
+      for (let n = 1; n <= 60; n++) {
+        if (await Promise.race([stopped, sleep(1000).then(() => false)])) return 'stopped';
+        fs.appendFileSync(file, `change ${n}\n`);
+      }
+      return 'completed';
+    },
+  );
+  t.toolResult(
+    cid,
+    `Command running in background with ID: ${shellId}. Output is being written to: ${file}. You will be notified when it completes.`,
+    { structured: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: shellId } },
+  );
+  t.newMessage();
+  const words = Array.from({ length: 60 }, (_, i) => `note${i + 1}`).join(' ');
+  await t.text(`Both are running in the background. ${words}`, { delay: 100 });
+  t.endMessage('end_turn');
+  return 'started';
+});
 
 // A sub-agent started in the background, as Claude Code 2.1.330 runs one: the Agent call
 // answers at once ("Async agent launched … agentId: <id>") and the turn ends; the
