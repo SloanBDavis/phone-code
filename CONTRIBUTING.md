@@ -87,16 +87,16 @@ The usual flow:
 
 1. Bump `version` in `packages/daemon/package.json` and commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The [release workflow](.github/workflows/release.yml) cross-compiles all four targets (`bun run release`), smoke-tests each on a native runner (install script, macOS code signature, pairing and a terminal round trip), then creates the GitHub release with the tarballs and `SHA256SUMS`. It fails if the tag does not match the package version.
+3. The [release workflow](.github/workflows/release.yml) cross-compiles all three targets (macOS on Apple silicon, Linux x64 and arm64; Intel Macs are not supported) (`bun run release`), smoke-tests each on a native runner (install script, macOS code signature, pairing and a terminal round trip), then creates the GitHub release with the tarballs and `SHA256SUMS`. It fails if the tag does not match the package version.
 4. Publish to npm by hand from the `npm-packages` artifact of that workflow run (or a local `bun run release`). Platform packages first, the launcher last, so `wandr` never points at versions that do not exist yet:
 
    ```sh
-   for f in wandr-darwin-arm64 wandr-darwin-x64 wandr-linux-arm64 wandr-linux-x64; do
+   for f in wandr-darwin-arm64 wandr-linux-arm64 wandr-linux-x64; do
      npm publish --access public "$f-0.2.0.tgz"
    done
    npm publish wandr-0.2.0.tgz
    ```
 
-   The platform packages are scoped (`@wandr/<os>-<arch>`), so the publishing account needs the `wandr` npm organization. The launcher (`wandr`) lists all four as optional dependencies; npm installs only the one matching the user's OS and CPU, the same scheme esbuild and Biome use.
+   The platform packages are scoped (`@wandr/<os>-<arch>`), so the publishing account needs the `wandr` npm organization. The launcher (`wandr`) lists all three as optional dependencies; npm installs only the one matching the user's OS and CPU, the same scheme esbuild and Biome use.
 
 `bun run release` locally produces the same `release/` directory (git-ignored): `wandr-<os>-<arch>.tar.gz`, `SHA256SUMS`, and `npm/` with the package directories and their `npm pack` tarballs. `bun scripts/smoke-binary.ts <path to wandr>` checks a binary end to end.
