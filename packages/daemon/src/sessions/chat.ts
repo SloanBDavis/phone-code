@@ -954,6 +954,21 @@ export class ChatSession implements LiveSession {
     this.agent?.interrupt().catch((err: unknown) => log.warn(`interrupt failed in ${this.info.id}`, err));
   }
 
+  /** Stop one running item alone (ToolItem.stoppable); the turn and the rest go on. */
+  async stopTask(itemId: string): Promise<void> {
+    const at = this.index.get(itemId);
+    const item = at === undefined ? undefined : this.items[at];
+    if (item?.kind !== 'tool' || item.status !== 'running') throw new UserError('It is not running.');
+    const agent = this.agent;
+    if (agent?.stopTask === undefined || item.stoppable !== true)
+      throw new UserError('This cannot be stopped on its own.');
+    try {
+      await agent.stopTask(itemId);
+    } catch (err) {
+      throw new UserError(`Could not stop it: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   resolvePermission(itemId: string, decision: PermissionDecision, message?: string): void {
     this.agent?.resolvePermission(itemId, decision, message);
   }

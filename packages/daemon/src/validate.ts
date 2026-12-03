@@ -303,6 +303,13 @@ function parseObject(o: Obj): ClientMessage {
     }
     case 'chat.unqueue':
       return { t, sessionId: str(o, 'sessionId', ID_MAX, 1), itemId: str(o, 'itemId', ID_MAX, 1) };
+    case 'chat.stopTask':
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        sessionId: str(o, 'sessionId', ID_MAX, 1),
+        itemId: str(o, 'itemId', ID_MAX, 1),
+      };
     case 'chat.interrupt':
     case 'chat.sendQueued':
       return { t, sessionId: str(o, 'sessionId', ID_MAX, 1) };

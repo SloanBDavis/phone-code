@@ -213,6 +213,12 @@ export class AcpClientSide {
     return {};
   }
 
+  /** The terminal runs a process that has not exited (wandr's own: it can be killed). */
+  running(terminalId: string): boolean {
+    const t = this.terms.get(terminalId);
+    return t !== undefined && t.exit === undefined;
+  }
+
   releaseTerminal(params: Rec): Rec {
     const t = this.term(params);
     this.signal(t, 'SIGKILL');
