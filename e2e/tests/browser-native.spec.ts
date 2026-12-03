@@ -275,6 +275,55 @@ test('a browser panel is a native view laid over its placeholder, and its bar fo
   await expect.poll(async () => sent(phone)).toEqual([{ type: 'browser.detach', id }]);
 });
 
+test('a chat dropped under the view: it moves with its tile, and with the line between them', async ({
+  phone,
+  daemon,
+}) => {
+  const ws = await WsClient.connect(daemon, await daemon.pairToken());
+  const chat = str(
+    record(
+      await call(ws, {
+        t: 'session.create',
+        params: { kind: 'agent', agent: 'claude', cwd: daemon.project, title: 'Under the page' },
+      }),
+    ),
+    'id',
+  );
+  await asMacApp(phone);
+  const id = await openAt(phone, 'example.com');
+  const tall = (await placeholder(phone))?.height ?? 0;
+
+  // Dragged from the sidebar to the lower part of the browser's tile, and dropped: stacked.
+  await clear(phone);
+  const from = await row(phone, chat).boundingBox();
+  const tile = await phone.testId('pane').boundingBox();
+  if (from === null || tile === null) throw new Error('no row or tile');
+  await phone.page.mouse.move(from.x + 60, from.y + from.height / 2);
+  await phone.page.mouse.down();
+  await phone.page.mouse.move(tile.x + tile.width / 2, tile.y + tile.height * 0.92, { steps: 10 });
+  await expect(phone.testId('pane-drop')).toHaveAttribute('data-zone', 'bottom');
+  await expect(phone.testId('browser-native')).toHaveAttribute('data-visible', 'false');
+  await phone.page.mouse.up();
+  await expect(phone.testId('pane')).toHaveCount(2);
+  await expect(phone.testId('browser-native')).toHaveAttribute('data-visible', 'true');
+  await expect.poll(async () => (await last(phone, 'browser.frame'))?.rect).toEqual(await placeholder(phone));
+  expect((await placeholder(phone))?.height ?? 0).toBeLessThan(tall * 0.6);
+  expect(await last(phone, 'browser.frame')).toMatchObject({ id, visible: true });
+  expect(await types(phone)).not.toContain('browser.detach');
+
+  // The line across, dragged down: the view grows with its tile.
+  await clear(phone);
+  const line = await phone.testId('tile-divider').boundingBox();
+  if (line === null) throw new Error('no divider');
+  const short = (await placeholder(phone))?.height ?? 0;
+  await phone.page.mouse.move(tile.x + tile.width / 2, line.y + line.height / 2);
+  await phone.page.mouse.down();
+  await phone.page.mouse.move(tile.x + tile.width / 2, line.y + line.height / 2 + 120, { steps: 8 });
+  await phone.page.mouse.up();
+  await expect.poll(async () => (await last(phone, 'browser.frame'))?.rect).toEqual(await placeholder(phone));
+  expect((await placeholder(phone))?.height ?? 0).toBeGreaterThan(short + 100);
+});
+
 test('another chat opened: the view goes, and comes back where it was', async ({ phone, daemon }) => {
   const ws = await WsClient.connect(daemon, await daemon.pairToken());
   const other = str(
