@@ -80,6 +80,12 @@ export function SwipeRow({
   const onMove = (e: TargetedPointerEvent<HTMLDivElement>): void => {
     const s = gestureRef.current;
     if (!s) return;
+    // A mouse with no button down is not swiping: its release went elsewhere (a drag of the
+    // row took it). The row settles instead of following the pointer.
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      onUp(true);
+      return;
+    }
     const dx = e.clientX - s.x0;
     const dy = e.clientY - s.y0;
     if (s.mode === 'idle') {
@@ -191,6 +197,12 @@ export function SwipeRow({
         onPointerMove={onMove}
         onPointerUp={() => onUp(false)}
         onPointerCancel={() => onUp(true)}
+        onDragStartCapture={() => {
+          // Dragged (to a tile): not a swipe. The browser sends no release for it.
+          const s = gestureRef.current;
+          gestureRef.current = null;
+          if (s?.mode === 'h') set(isOpen ? -width : 0, true);
+        }}
         onLostPointerCapture={(e) => {
           // Only the capture this row took; the implicit one on a child moving here is not an end.
           if (e.target === e.currentTarget) onUp(true);
