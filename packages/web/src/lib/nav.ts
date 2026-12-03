@@ -76,18 +76,21 @@ export const panes = computed<Pane[]>(() => leaves(layout.value));
 
 const frac = (x: unknown, d: number): number => (typeof x === 'number' && x > 0.05 && x < 0.95 ? x : d);
 
-/** The tiles of before (two, three or four, laid out by count) as a tree. */
-function oldGrid<T>(items: T[]): Tree<T> | null {
-  const v = load<Record<string, unknown>>(OLD_SPLITS, {}, isRecord);
+/** The tiles of before (two, three or four, laid out by count, with their `lines`) as a tree. */
+function oldGrid<T>(items: T[], lines: unknown): Tree<T> | null {
+  const v = isRecord(lines) ? lines : {};
   const s = {
     col: frac(v['col'], 0.5),
     row: frac(v['row'], 0.5),
     a: frac(v['a'], 1 / 3),
     b: frac(v['b'], 2 / 3),
   };
-  const lines = s.a < s.b ? s : { ...s, a: 1 / 3, b: 2 / 3 };
   // Three were in a row in a main area at least 1260 points wide (beside the sidebar).
-  return gridOf(items, lines, typeof innerWidth === 'number' && innerWidth >= 1580);
+  return gridOf(
+    items,
+    s.a < s.b ? s : { ...s, a: 1 / 3, b: 2 / 3 },
+    typeof innerWidth === 'number' && innerWidth >= 1580,
+  );
 }
 
 /** A tree of routes from storage: each chat once, at most four. */
@@ -123,6 +126,7 @@ function restoreSaved(): SavedSplit | null {
           .map(parseHash)
           .filter((r): r is Route => r !== null)
           .slice(0, MAX_PANES),
+        v['splits'],
       )
     : routesFrom(v['tree']);
   return tree && leaves(tree).length > 1 ? { tree } : null;
@@ -197,7 +201,7 @@ function restoreLayout(): { tree: Tree<Route>; focus: number } | null {
     .filter((r): r is Route => r !== null)
     .filter((r, i, all) => all.findIndex((x) => same(x, r)) === i)
     .slice(0, MAX_PANES);
-  const tree = oldGrid(routes);
+  const tree = oldGrid(routes, load<unknown>(OLD_SPLITS, null, isRecord));
   return tree && { tree, focus: load(OLD_FOCUS, 0, isNumber) };
 }
 
