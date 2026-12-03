@@ -651,10 +651,11 @@ export type ClientMessage =
   | { t: 'preview.open'; id: string; port: number; path?: string }
   /**
    * A browser's address changed (typed in, or the page moved on): the session
-   * keeps it (`SessionInfo.url`) and is named after its host unless renamed.
-   * http and https only. Result: SessionInfo
+   * keeps it (`SessionInfo.url`) and is named after the page's `title` when the
+   * app knows it (the Mac app's browser views), else after its host, unless
+   * renamed. http and https only. Result: SessionInfo
    */
-  | { t: 'browser.go'; id: string; sessionId: string; url: string }
+  | { t: 'browser.go'; id: string; sessionId: string; url: string; title?: string }
   /**
    * Whether a page lets itself be shown in a frame of the app: the daemon asks
    * the site and reads its X-Frame-Options and CSP frame-ancestors. Not for local

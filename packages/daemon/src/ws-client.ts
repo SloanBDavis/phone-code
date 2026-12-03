@@ -524,7 +524,7 @@ export class Connection implements Subscriber {
         this.rpc(msg.id, () => {
           const s = manager.get(msg.sessionId);
           if (!(s instanceof BrowserSession)) throw new RpcError('no such browser');
-          s.go(msg.url);
+          s.go(msg.url, msg.title);
           return s.info;
         });
         return;

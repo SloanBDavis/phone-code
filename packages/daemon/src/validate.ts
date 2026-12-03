@@ -304,13 +304,16 @@ function parseObject(o: Obj): ClientMessage {
     }
     case 'session.commands':
       return { t, id: str(o, 'id', ID_MAX, 1), sessionId: str(o, 'sessionId', ID_MAX, 1) };
-    case 'browser.go':
+    case 'browser.go': {
+      const title = optStr(o, 'title', 1000);
       return {
         t,
         id: str(o, 'id', ID_MAX, 1),
         sessionId: str(o, 'sessionId', ID_MAX, 1),
         url: str(o, 'url', URL_MAX, 1),
+        ...(title === undefined ? {} : { title }),
       };
+    }
     case 'browser.check':
       return { t, id: str(o, 'id', ID_MAX, 1), url: str(o, 'url', URL_MAX, 1) };
     case 'sub': {

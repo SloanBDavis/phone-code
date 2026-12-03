@@ -85,7 +85,7 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `file.read`           | `id: string; sessionId: string; path: string`                                           | A web page the chat's agent wrote (`.html`, `.htm`, `.svg`), as it is on disk now, to preview it. `path` is absolute, `~/…`, or relative to the chat's folder; only files inside the chat's folder or its repository are read (symlinks resolved), up to 2 MB. Result: FileText                        |
 | `preview.list`        | `id: string; sessionId?: string`                                                        | Servers listening on this computer that a session's processes started (its agent, its shell, or anything under them), e.g. a dev server on :5173. `sessionId` limits it to that session's. Read every few seconds at most. Result: PreviewServer[]                                                     |
 | `preview.open`        | `id: string; port: number; path?: string`                                               | Opens `http://localhost:<port><path>` through the daemon's preview proxy, on the previews' own origin (`HostInfo.preview`). Any port a program of the user's listens on, except the daemon's own. Fails with the reason when previews have no address. Result: PreviewTicket                           |
-| `browser.go`          | `id: string; sessionId: string; url: string`                                            | A browser's address changed (typed in, or the page moved on): the session keeps it (`SessionInfo.url`) and is named after its host unless renamed. http and https only. Result: SessionInfo                                                                                                            |
+| `browser.go`          | `id: string; sessionId: string; url: string; title?: string`                            | A browser's address changed (typed in, or the page moved on): the session keeps it (`SessionInfo.url`) and is named after the page's `title` when the app knows it (the Mac app's browser views), else after its host, unless renamed. http and https only. Result: SessionInfo                        |
 | `browser.check`       | `id: string; url: string`                                                               | Whether a page lets itself be shown in a frame of the app: the daemon asks the site and reads its X-Frame-Options and CSP frame-ancestors. Not for local servers (those go through the preview proxy). Result: BrowserFraming                                                                          |
 | `cursor.connect`      | `id: string`                                                                            | Installs (or removes) wandr's hooks in Cursor's user hooks (~/.cursor/hooks.json, keeping every other hook). Answered with the new `HostInfo.cursor`.                                                                                                                                                  |
 | `cursor.disconnect`   | `id: string`                                                                            |                                                                                                                                                                                                                                                                                                        |
@@ -786,10 +786,11 @@ export type ClientMessage =
   | { t: 'preview.open'; id: string; port: number; path?: string }
   /**
    * A browser's address changed (typed in, or the page moved on): the session
-   * keeps it (`SessionInfo.url`) and is named after its host unless renamed.
-   * http and https only. Result: SessionInfo
+   * keeps it (`SessionInfo.url`) and is named after the page's `title` when the
+   * app knows it (the Mac app's browser views), else after its host, unless
+   * renamed. http and https only. Result: SessionInfo
    */
-  | { t: 'browser.go'; id: string; sessionId: string; url: string }
+  | { t: 'browser.go'; id: string; sessionId: string; url: string; title?: string }
   /**
    * Whether a page lets itself be shown in a frame of the app: the daemon asks
    * the site and reads its X-Frame-Options and CSP frame-ancestors. Not for local

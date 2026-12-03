@@ -973,7 +973,11 @@ export class DemoTransport implements Transport {
         const sim = this.sims.get(msg.sessionId);
         if (!sim) return this.fail(msg.id, 'Session not found');
         const url = new URL(msg.url);
-        this.touch(sim, { url: url.href, title: url.host, preview: url.href.replace(/^https?:\/\//, '') });
+        this.touch(sim, {
+          url: url.href,
+          title: msg.title ?? url.host,
+          preview: url.href.replace(/^https?:\/\//, ''),
+        });
         this.ok(msg.id, sim.info);
         return;
       }

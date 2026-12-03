@@ -74,14 +74,21 @@ export class BrowserSession implements LiveSession {
     return new BrowserSession(host, { ...rec.info, status: 'idle' }, rec.titleLocked);
   }
 
-  /** Moves to `raw` (typed, or where the page went): kept, and named after it unless renamed. */
-  go(raw: string): void {
+  /**
+   * Moves to `raw` (typed, or where the page went): kept, and named after it unless
+   * renamed: after the page's own title when the app knows it, else its host. The same
+   * address without a title changes nothing (the title it has stays).
+   */
+  go(raw: string, pageTitle?: string): void {
     const url = webUrl(raw);
-    if (url.href === this.info.url) return;
+    const named = pageTitle?.replace(/\s+/g, ' ').trim().slice(0, 200) ?? '';
+    const moved = url.href !== this.info.url;
+    const title = this.titleLocked || (!moved && named === '') ? this.info.title : named || titleOf(url);
+    if (!moved && title === this.info.title) return;
     this.info.url = url.href;
     this.info.preview = previewOf(url);
-    this.info.updatedAt = Date.now();
-    if (!this.titleLocked) this.info.title = titleOf(url);
+    if (moved) this.info.updatedAt = Date.now();
+    this.info.title = title;
     this.host.changed('structure');
   }
 
