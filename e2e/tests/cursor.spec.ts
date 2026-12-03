@@ -80,7 +80,8 @@ function hook(daemon: Daemon, event: string, input: Record<string, unknown>): Pr
     let out = '';
     p.stdout.on('data', (c: Buffer) => (out += c.toString()));
     p.once('error', fail);
-    p.once('exit', () => {
+    // 'close', not 'exit': the hook can exit before what it printed has been read.
+    p.once('close', () => {
       try {
         ok(parse(out));
       } catch {
