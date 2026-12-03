@@ -331,23 +331,23 @@ async function background(c) {
   });
   c.toolUpdate(id, { name: 'invoke_subagent', status: 'completed', rawInput });
   await c.say('Started a background worker.');
-  const s = c.s;
-  backgroundWork = (async () => {
+  worker(c.s, 6);
+}
+
+/** A sub-agent at work in the background for `secs` seconds: one `sleep` of its own. */
+function worker(s, secs) {
+  job('agent', async (stopped) => {
     const call = `${randomUUID()}:call_${randomUUID().slice(0, 8)}`;
-    const input = { CommandLine: 'sleep 6', toolSummary: 'sleep 6' };
+    const input = { CommandLine: `sleep ${secs}`, toolSummary: `sleep ${secs}` };
     update(s, {
       sessionUpdate: 'tool_call',
       toolCallId: call,
-      title: 'sleep 6',
+      title: `sleep ${secs}`,
       kind: 'execute',
       status: 'in_progress',
       rawInput: input,
     });
-    const killed = await Promise.race([
-      sleep(6000).then(() => false),
-      new Promise((resolve) => (killWorker = () => resolve(true))),
-    ]);
-    killWorker = null;
+    const killed = await Promise.race([sleep(secs * 1000).then(() => false), stopped]);
     update(s, {
       sessionUpdate: 'tool_call_update',
       toolCallId: call,
@@ -360,12 +360,8 @@ async function background(c) {
         messageId: randomUUID(),
         content: { type: 'text', text: 'The background worker finished.' },
       });
-    backgroundWork = null;
-  })();
+  });
 }
-
-/** Ends the background worker early (manage_subagents kill_all). */
-let killWorker = null;
 
 /** agy's manage_subagents: list them, then kill_all, which ends the worker. */
 async function stopSubagents(c) {
@@ -379,15 +375,30 @@ async function stopSubagents(c) {
       status: 'in_progress',
       rawInput,
     });
-    if (Action === 'kill_all') killWorker?.();
+    if (Action === 'kill_all') for (const j of jobs) if (j.kind === 'agent') j.stop();
     await sleep(200);
     c.toolUpdate(id, { name: 'manage_subagents', status: 'completed', rawInput });
   }
   await c.say('Stopped the worker.');
 }
 
-/** A sub-agent or command at work in the background: every turn waits for it (as agy's do). */
-let backgroundWork = null;
+/**
+ * Sub-agents and commands at work in the background: every turn waits for them (as agy's
+ * do). As agy (since 1.5.10), session/cancel stops them all.
+ */
+const jobs = new Set();
+
+/** Starts background work; `run(stopped)` works until it is done or `stopped` resolves. */
+function job(kind, run) {
+  const { promise: stopped, resolve } = Promise.withResolvers();
+  const j = { kind, stop: () => resolve(true) };
+  j.done = run(stopped).finally(() => jobs.delete(j));
+  jobs.add(j);
+  return j;
+}
+
+/** Resolves when all background work is over; null when there is none. */
+const backgroundWork = () => (jobs.size === 0 ? null : Promise.all([...jobs].map((j) => j.done)));
 
 /**
  * A command left running in the background, the way agy 1.5.18 runs one: `run_command`
@@ -406,21 +417,117 @@ async function backgroundCommand(c) {
   await sleep(600);
   c.detach(id);
   await c.say('Started the tick loop in the background.');
-  backgroundWork = (async () => {
-    for (const n of [2, 3]) {
-      await sleep(2500);
+  tickLoop(c, id, log, [2500, 2500, 4000]);
+}
+
+/** A command at work in the background: a tick in its log after each wait but the last, then its report. */
+function tickLoop(c, id, log, waits) {
+  job('command', async (stopped) => {
+    let n = 1;
+    for (const [i, ms] of waits.entries()) {
+      if (await Promise.race([sleep(ms).then(() => false), stopped])) {
+        c.toolUpdate(id, {
+          name: 'run_command',
+          status: 'failed',
+          rawOutput: { output: 'Command was canceled.', exit_code: 130 },
+        });
+        return;
+      }
+      if (i === waits.length - 1) break;
+      n += 1;
       fs.appendFileSync(log, `tick ${n}\n`);
     }
-    await sleep(4000);
-    const text = 'Command exited with code 0.\n\nCommand output:\ntick 1\r\ntick 2\r\ntick 3\r\n';
+    const ticks = Array.from({ length: n }, (_, i) => `tick ${i + 1}\r\n`).join('');
+    const text = `Command exited with code 0.\n\nCommand output:\n${ticks}`;
     c.toolUpdate(id, {
       name: 'run_command',
       status: 'completed',
       content: [{ type: 'content', content: { type: 'text', text } }],
       rawOutput: { output: text, exit_code: 0 },
     });
-    backgroundWork = null;
-  })();
+  });
+}
+
+/**
+ * agy with work of its own and helpers: a sub-agent and a command left running in the
+ * background (~20 s each), then a step of its own (`sleep 6`, a prompt sent meanwhile waits
+ * for it), then it says it is done and the turn stays open for the helpers.
+ */
+async function helpersAndAStep(c) {
+  const sub = `call_${randomUUID().slice(0, 8)}`;
+  const rawInput = { Prompt: 'Watch the logs.', Role: 'Log Watcher', TypeName: 'self' };
+  c.tool(sub, {
+    name: 'invoke_subagent',
+    title: 'Run invoke_subagent',
+    kind: 'other',
+    status: 'in_progress',
+    rawInput,
+  });
+  c.toolUpdate(sub, { name: 'invoke_subagent', status: 'completed', rawInput });
+  worker(c.s, 20);
+  const id = `call_${randomUUID().slice(0, 8)}`;
+  const cmd = 'npm run watch';
+  const input = { CommandLine: cmd, WaitMsBeforeAsync: 500, toolSummary: 'Watch' };
+  c.tool(id, { name: 'run_command', title: cmd, kind: 'execute', status: 'in_progress', rawInput: input });
+  const log = path.join(brainDir(c.s), '.system_generated/tasks/task-3.log');
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  fs.writeFileSync(log, 'tick 1\n');
+  await sleep(600);
+  c.detach(id);
+  tickLoop(c, id, log, [3000, 3000, 3000, 3000, 3000, 3000]);
+  await c.say('Started a log watcher and the watch command. Now checking the build myself.');
+  const step = `call_${randomUUID().slice(0, 8)}`;
+  const stepInput = { CommandLine: 'sleep 6', toolSummary: 'Build' };
+  c.tool(step, {
+    name: 'run_command',
+    title: 'sleep 6',
+    kind: 'execute',
+    status: 'in_progress',
+    rawInput: stepInput,
+  });
+  await sleep(6000);
+  c.check();
+  c.toolUpdate(step, {
+    name: 'run_command',
+    status: 'completed',
+    rawOutput: { output: 'Command exited with code 0.', exit_code: 0 },
+  });
+  await c.say('The build is fine.');
+}
+
+/**
+ * A command in a terminal the client runs (`terminal/create`), left running: the call stays
+ * in_progress, the agent says it started it, and the turn waits for its exit, as any
+ * background work. Killed by the client, it fails with the signal.
+ */
+async function terminalInBackground(c) {
+  if (!clientCaps.terminal) {
+    await c.say('This client has no terminals.');
+    return;
+  }
+  const id = `call_${randomUUID().slice(0, 8)}`;
+  const command = 'while true; do echo serving; sleep 1; done';
+  c.tool(id, { title: 'serve', kind: 'execute', status: 'in_progress', rawInput: { command } });
+  const t = await request('terminal/create', { sessionId: c.s.id, command, cwd: c.s.cwd });
+  const terminalId = t.result.terminalId;
+  c.toolUpdate(id, { status: 'in_progress', content: [{ type: 'terminal', terminalId }] });
+  c.detach(id);
+  await c.say('Started the server in a terminal.');
+  const s = c.s;
+  job('command', async () => {
+    const exit = await request('terminal/wait_for_exit', { sessionId: s.id, terminalId });
+    await request('terminal/release', { sessionId: s.id, terminalId });
+    const code = exit.result?.exitCode;
+    c.toolUpdate(id, {
+      status: code === 0 ? 'completed' : 'failed',
+      rawOutput: { exitCode: code ?? null, signal: exit.result?.signal ?? null },
+    });
+    update(s, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: randomUUID(),
+      content: { type: 'text', text: `The server stopped (${exit.result?.signal ?? `exit ${code}`}).` },
+    });
+  });
 }
 
 /**
@@ -815,6 +922,8 @@ const SCENARIOS = [
   [/failing/i, failing],
   [/edit file/i, editFile],
   [/read outside/i, readOutside],
+  [/helpers and a step/i, helpersAndAStep],
+  [/terminal in the background/i, terminalInBackground],
   [/terminal/i, terminal],
   [/delegate/i, delegate],
   [/tick loop/i, backgroundCommand],
@@ -925,8 +1034,8 @@ async function prompt(id, params) {
     const ended = await Promise.race([work.then(() => 'done'), handedOver.then(() => 'handed')]);
     if (ended === 'done') {
       mine.handOver = () => undefined;
-      if (backgroundWork)
-        await Promise.race([backgroundWork, new Promise((resolve) => (mine.handOver = resolve))]);
+      const bg = backgroundWork();
+      if (bg) await Promise.race([bg, new Promise((resolve) => (mine.handOver = resolve))]);
     }
     if (mine.aborted) stopReason = 'cancelled';
     // An agent may call a turn the next prompt ended "cancelled" (agy says end_turn).
@@ -1111,6 +1220,8 @@ async function onMessage(msg) {
       return prompt(id, params);
     case 'session/cancel':
       if (current && current.sessionId === params.sessionId) current.aborted = true;
+      // agy 1.5.10: "canceling or closing now stops" the session's sub-agents and background tasks.
+      if (AGY) for (const j of jobs) j.stop();
       return undefined;
     default:
       if (id !== undefined) return rpcError(id, -32601, `Method not found: ${method}`);

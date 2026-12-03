@@ -69,6 +69,13 @@ export interface AcpAgentConfig {
    * Preset-specific: ACP lets an agent refuse a second prompt.
    */
   promptsAnytime?: boolean;
+  /**
+   * session/cancel also stops the sub-agents and commands it runs in the background, and
+   * it offers no way to stop only its own turn: the app says so before it stops a turn
+   * while such work runs (AgentInfo.stopsBackground). Preset-specific: ACP v1 does not say
+   * what a cancel does to background work.
+   */
+  stopsBackground?: boolean;
 }
 
 type Preset = Omit<AcpAgentConfig, 'source' | 'env' | 'versionArgs' | 'artifactRoots'> & {
@@ -112,6 +119,8 @@ export const ACP_PRESETS: readonly Preset[] = [
   // task.md, walkthrough.md, screenshots) and its transcript, which "All chats" searches.
   // A prompt sent while one runs ends that one (end_turn) and is taken up after the current
   // step, also in the middle of a step (seen with 1.5.18): it never refuses one.
+  // session/cancel stops the session's sub-agents and background tasks too (changelog 1.5.10:
+  // "canceling or closing now stops them"); nothing in its ACP stops one of them alone.
   {
     id: 'antigravity',
     name: 'Antigravity',
@@ -123,6 +132,7 @@ export const ACP_PRESETS: readonly Preset[] = [
     artifactRoots: [`~/${ANTIGRAVITY_BRAIN}`],
     history: antigravityHistory,
     promptsAnytime: true,
+    stopsBackground: true,
   },
 ];
 
@@ -227,6 +237,7 @@ export function loadAcpAgents(
       ...(p.artifactRoots === undefined ? {} : { artifactRoots: p.artifactRoots.map(expandHome) }),
       ...(p.history === undefined ? {} : { history: p.history }),
       ...(p.promptsAnytime === true ? { promptsAnytime: true } : {}),
+      ...(p.stopsBackground === true ? { stopsBackground: true } : {}),
     });
   }
   for (const u of user) {
@@ -253,6 +264,7 @@ export function loadAcpAgents(
       ...(base?.artifactRoots === undefined ? {} : { artifactRoots: base.artifactRoots }),
       ...(base?.history === undefined ? {} : { history: base.history }),
       ...(base?.promptsAnytime === true ? { promptsAnytime: true } : {}),
+      ...(base?.stopsBackground === true ? { stopsBackground: true } : {}),
     });
   }
   for (const c of byId.values()) {

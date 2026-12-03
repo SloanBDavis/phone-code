@@ -101,6 +101,7 @@ Protocol version: **1** (`PROTOCOL_VERSION`).
 | `chat.setMode`      | `sessionId: string; permissionMode: PermissionMode`                                     |                                                                                                                                                                                                                                                                                                        |
 | `chat.setModel`     | `sessionId: string; model: string`                                                      |                                                                                                                                                                                                                                                                                                        |
 | `chat.setEffort`    | `sessionId: string; effort: string`                                                     | Thinking level. Claude Code applies it at once, Codex from the next turn, ACP agents through their `thought_level` option. The session's `effort` follows.                                                                                                                                             |
+| `chat.stopTask`     | `id: string; sessionId: string; itemId: string`                                         | Stop one running item, a ToolItem with `stoppable` (a sub-agent, a command left running in the background), and nothing else: the turn and the other items go on. Fails when the item is not running or cannot be stopped alone. Result: undefined                                                     |
 | `term.input`        | `sessionId: string; data: string`                                                       |                                                                                                                                                                                                                                                                                                        |
 | `term.resize`       | `sessionId: string; cols: number; rows: number`                                         |                                                                                                                                                                                                                                                                                                        |
 | `push.subscribe`    | `id: string; subscription: unknown`                                                     |                                                                                                                                                                                                                                                                                                        |
@@ -202,6 +203,17 @@ export interface AgentInfo {
   setupHint?: string;
   /** Slash commands known before a session exists (built-ins). See SlashCommand. */
   commands?: SlashCommand[];
+  /**
+   * Stopping its turn (`chat.interrupt`) also stops the sub-agents and commands it
+   * runs in the background, and it has no way to stop the turn alone. The app says so
+   * before it stops a turn while such work runs.
+   */
+  stopsBackground?: true;
+  /**
+   * A message sent while it works goes out as soon as its current step is done (it is
+   * taken into the running turn), not when the whole turn ends.
+   */
+  stepMessages?: true;
 }
 
 /** A slash command the agent accepts as the start of a message ("/compact"). */
@@ -557,6 +569,12 @@ export interface ToolItem extends ItemBase {
    * then it is the QuestionItem's id and the row is not shown on its own.
    */
   parentId?: string;
+  /**
+   * While `running`: this one item (a sub-agent, a command left running in the
+   * background) can be stopped alone with `chat.stopTask`, leaving the rest of
+   * the chat's work running. Absent: the agent offers no way to stop it alone.
+   */
+  stoppable?: true;
 }
 
 export type ToolDetail =
@@ -788,6 +806,12 @@ export type ClientMessage =
    * through their `thought_level` option. The session's `effort` follows.
    */
   | { t: 'chat.setEffort'; sessionId: string; effort: string }
+  /**
+   * Stop one running item, a ToolItem with `stoppable` (a sub-agent, a command left
+   * running in the background), and nothing else: the turn and the other items go on.
+   * Fails when the item is not running or cannot be stopped alone. Result: undefined
+   */
+  | { t: 'chat.stopTask'; id: string; sessionId: string; itemId: string }
   // --- terminal
   | { t: 'term.input'; sessionId: string; data: string }
   | { t: 'term.resize'; sessionId: string; cols: number; rows: number }
@@ -1157,6 +1181,7 @@ export interface RpcResults {
   'session.archive': SessionInfo;
   'session.commands': SlashCommand[];
   'chat.send': { itemId: string };
+  'chat.stopTask': undefined;
   'push.subscribe': undefined;
   'push.unsubscribe': undefined;
   'cursor.connect': CursorStatus;

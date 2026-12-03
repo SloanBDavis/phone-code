@@ -78,9 +78,16 @@ export class ClaudeMapper {
     private readonly live: boolean,
   ) {}
 
-  private upsert(item: ChatItem): void {
-    if (item.kind === 'tool') this.tools.set(item.id, item);
-    else if (item.kind === 'text' || item.kind === 'thinking') this.texts.set(item.id, item);
+  private upsert(input: ChatItem): void {
+    let item = input;
+    if (item.kind === 'tool') {
+      // A background task the CLI can stop alone (stop_task), while it runs.
+      const tool: ToolItem = { ...item };
+      if (tool.status === 'running' && this.taskOf(tool.id) !== undefined) tool.stoppable = true;
+      else delete tool.stoppable;
+      item = tool;
+      this.tools.set(tool.id, tool);
+    } else if (item.kind === 'text' || item.kind === 'thinking') this.texts.set(item.id, item);
     this.sink.upsert(item);
   }
 
@@ -392,8 +399,9 @@ export class ClaudeMapper {
       const bg = this.live && !isError && rawName === 'Bash' ? backgroundTask(text) : undefined;
       if (bg !== undefined) {
         if (detail?.type === 'command') detail = { ...detail, background: true };
-        this.upsert({ ...tool, status: 'running', output: '', ...(detail ? { detail } : {}) });
+        // Followed first: the card then knows its task (stoppable).
         this.followBackground(id, bg.taskId, bg.file);
+        this.upsert({ ...tool, status: 'running', output: '', ...(detail ? { detail } : {}) });
         continue;
       }
       // Stopping a background command (TaskStop, KillShell) ends its card.
@@ -489,6 +497,13 @@ export class ClaudeMapper {
     void read();
   }
 
+  /** The CLI's task id of a tool item that started a background command or sub-agent. */
+  taskOf(toolId: string): string | undefined {
+    for (const [taskId, id] of this.agents) if (id === toolId) return taskId;
+    for (const [taskId, task] of this.background) if (task.toolId === toolId) return taskId;
+    return undefined;
+  }
+
   /** A sub-agent started in the background (the CLI's `task_started`), or woken again. */
   startAgent(taskId: string, toolId: string): void {
     if (!this.live || !this.tools.has(toolId)) return;
@@ -579,6 +594,19 @@ export class ClaudeMapper {
     this.agents.clear();
   }
 
+  /** The call belongs to a sub-agent still running in the background. */
+  private inBackgroundAgent(tool: ToolItem): boolean {
+    const running = new Set(this.agents.values());
+    const seen = new Set<string>();
+    let parent = tool.parentId;
+    while (parent !== undefined && !seen.has(parent)) {
+      if (running.has(parent) && this.tools.get(parent)?.status === 'running') return true;
+      seen.add(parent);
+      parent = this.tools.get(parent)?.parentId;
+    }
+    return false;
+  }
+
   /** End of turn: close streams; tools that never got a result failed unless the turn completed. */
   endTurn(outcome: 'completed' | 'interrupted' | 'error'): void {
     this.closeStreams();
@@ -589,6 +617,8 @@ export class ClaudeMapper {
         const input = rec(tool.input);
         // A background command outlives the turn: its card ends when the command does.
         if (input.run_in_background === true) continue;
+        // So do the calls of a sub-agent in the background (an interrupt spares it).
+        if (this.inBackgroundAgent(tool)) continue;
         this.upsert({
           ...tool,
           status: 'error',

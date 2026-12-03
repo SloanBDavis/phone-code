@@ -13,7 +13,7 @@
  * from a real SDK <-> CLI session (see e2e/fakes/README.md).
  *
  * Control protocol (both directions are JSON lines):
- *   us -> cli  {type:'control_request', request_id, request:{subtype:'initialize'|'interrupt'|'set_permission_mode'|'set_model', ...}}
+ *   us -> cli  {type:'control_request', request_id, request:{subtype:'initialize'|'interrupt'|'stop_task'|'set_permission_mode'|'set_model', ...}}
  *   cli -> us  {type:'control_response', response:{subtype:'success'|'error', request_id, response?, error?}}
  *   cli -> us  {type:'control_request', request_id, request:{subtype:'can_use_tool', tool_name, input, permission_suggestions, tool_use_id, ...}}
  *   us -> cli  {type:'control_response', response:{subtype:'success', request_id, response:{behavior:'allow', updatedInput, updatedPermissions?} | {behavior:'deny', message}}}
@@ -287,7 +287,9 @@ class ClaudeSession implements AgentSession {
   }
 
   private async initialize(): Promise<void> {
-    const init = this.request({ subtype: 'initialize' });
+    // wandr has a Stop for each background task (stop_task): declared, the CLI's interrupt
+    // stops only the turn and spares the sub-agents in the background (absent, it kills them).
+    const init = this.request({ subtype: 'initialize', perTaskStopAffordance: true });
     // In print mode the CLI leaves the thinking display to the API, whose default for current
     // models is "omitted": thinking blocks arrive empty. Ask for summaries, as the TUI shows them.
     // Older CLIs answer with an error; thinking then stays empty, as before.
@@ -970,6 +972,13 @@ class ClaudeSession implements AgentSession {
       this.interruptRequested = false;
       this.notice('warn', `Interrupt failed: ${errorMessage(e)}`);
     }
+  }
+
+  /** Stops one background command or sub-agent with the CLI's `stop_task` (by its task id). */
+  async stopTask(itemId: string): Promise<void> {
+    const taskId = this.mapper.taskOf(itemId);
+    if (taskId === undefined || !this.proc) throw new Error('not a task that runs');
+    await this.request({ subtype: 'stop_task', task_id: taskId }, 10_000);
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {

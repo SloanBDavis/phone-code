@@ -107,6 +107,8 @@ async function detectAll(adapters: AdapterRegistry): Promise<AgentInfo[]> {
     if (d.commands !== undefined) info.commands = d.commands;
     if (d.setupHint !== undefined) info.setupHint = d.setupHint;
     if (impl === 'acp') info.source = a.source ?? 'builtin';
+    if (a.stopsBackground === true) info.stopsBackground = true;
+    if (a.stepMessages === true) info.stepMessages = true;
     return info;
   });
 }

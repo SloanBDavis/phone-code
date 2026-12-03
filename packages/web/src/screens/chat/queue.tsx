@@ -1,5 +1,6 @@
 import type { JSX } from 'preact';
-import type { QueuedMessage, SessionInfo } from '@wandr/protocol';
+import { DEFAULT_AGENT, type QueuedMessage, type SessionInfo } from '@wandr/protocol';
+import { agentInfo, hostOf } from '../../lib/harness';
 import { picsOf } from '../../lib/images';
 import { chatOf, queueHeld } from '../../lib/state';
 import { Icon } from '../../ui/icons';
@@ -7,7 +8,8 @@ import { Thumbs } from '../../ui/thumbs';
 
 /**
  * The messages that wait for the agent, oldest first, at the top of the composer.
- * They go out by themselves as soon as the agent can take one. After a turn that
+ * They go out by themselves as soon as the agent can take one (for some agents, once
+ * the step they are on is done: "After this step"). After a turn that
  * was stopped or failed they stay, and the line above them says so and sends them.
  */
 export function Queue({
@@ -27,11 +29,16 @@ export function Queue({
   const queued = (session.queued ?? []).filter((m) => !sent.includes(m.id));
   if (queued.length === 0) return null;
   const held = queueHeld(session);
+  // An agent that takes a message into its running turn: it waits for the current step only.
+  const afterStep =
+    !held &&
+    session.status === 'running' &&
+    agentInfo(session.agent ?? DEFAULT_AGENT, hostOf(session.machine?.id ?? null))?.stepMessages === true;
   return (
     <div class="queue" data-testid="queue" data-held={held}>
       <div class="queue-head">
         <span data-testid="queue-label">
-          {held ? 'Paused' : 'Queued'}
+          {held ? 'Paused' : afterStep ? 'After this step' : 'Queued'}
           {queued.length > 1 && ` · ${queued.length}`}
         </span>
         {held && (

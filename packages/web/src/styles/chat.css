@@ -1888,6 +1888,19 @@
   padding-right: 14px;
 }
 
+/* Stops the one item the sheet shows (and nothing else): red, as an action that ends work. */
+.watch-stop {
+  gap: 7px;
+  padding: 0 14px;
+  color: var(--danger);
+  font: 600 15px/1 var(--font);
+}
+
+.watch-stop .stop-square {
+  width: 10px;
+  height: 10px;
+}
+
 .running-title {
   flex: 0 1 auto;
   min-width: 0;

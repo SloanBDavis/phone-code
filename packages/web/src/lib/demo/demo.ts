@@ -814,6 +814,23 @@ export class DemoTransport implements Transport {
         sim.abort?.();
         return;
       }
+      case 'chat.stopTask': {
+        const sim = this.sims.get(msg.sessionId);
+        const item = sim?.items.find((x) => x.id === msg.itemId);
+        if (!sim || item?.kind !== 'tool' || item.status !== 'running' || item.stoppable !== true) {
+          this.fail(msg.id, 'This cannot be stopped on its own.');
+          return;
+        }
+        const stopped: ToolItem = {
+          ...item,
+          status: 'error',
+          output: `${item.output ?? ''}\nStopped`.trim(),
+        };
+        delete stopped.stoppable;
+        this.put(sim, stopped);
+        this.ok(msg.id);
+        return;
+      }
       case 'chat.permission': {
         const sim = this.sims.get(msg.sessionId);
         const item = sim?.items.find((x) => x.id === msg.itemId);

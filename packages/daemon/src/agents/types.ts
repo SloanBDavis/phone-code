@@ -119,6 +119,12 @@ export interface AgentSession {
   acceptsMessage?(): boolean;
   /** Stop the current turn (like pressing Esc in the TUI). */
   interrupt(): Promise<void>;
+  /**
+   * Stop one running tool item alone (a sub-agent, a background command): the turn and
+   * everything else goes on. Only for items the adapter marked `stoppable`; rejects
+   * otherwise. Absent: nothing can be stopped alone.
+   */
+  stopTask?(itemId: string): Promise<void>;
   /** Answer a PermissionItem the adapter upserted. The adapter upserts its new status. */
   resolvePermission(itemId: string, decision: PermissionDecision, message?: string): void;
   /** Answer a QuestionItem the adapter upserted. The adapter upserts its new status. */
@@ -172,6 +178,10 @@ export interface AgentAdapter {
   canFork?: boolean;
   /** Where an ACP agent's entry comes from. */
   source?: 'builtin' | 'config';
+  /** Stopping a turn also stops what it runs in the background (AgentInfo.stopsBackground). */
+  stopsBackground?: boolean;
+  /** A message sent while it works goes out after its current step (AgentInfo.stepMessages). */
+  stepMessages?: boolean;
   /** Is the CLI installed? Cheap; called at startup and cached. */
   detect(): Promise<{
     available: boolean;

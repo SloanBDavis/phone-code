@@ -1042,9 +1042,21 @@ class AcpSession implements AgentSession {
         };
       } else if (read === undefined && item.status === 'done') this.readDocument(toolCallId, d.path);
     }
+    // A process wandr runs for it (a client terminal) can be stopped alone: wandr owns it.
+    if (item.status === 'running' && this.ownTerminals(state).length > 0) item.stoppable = true;
     // The question card is this tool call's UI: nest the generic row under it, where it is not shown.
     const ask = this.askTools.get(toolCallId);
     this.upsertItem(ask === undefined ? item : { ...item, parentId: ask });
+  }
+
+  /** The terminals wandr runs for a tool call whose process has not exited. */
+  private ownTerminals(state: AcpToolState): string[] {
+    const client = this.client;
+    if (client === undefined) return [];
+    return state.content.flatMap((c) => {
+      const term = str(c.terminalId);
+      return c.type === 'terminal' && term !== undefined && client.running(term) ? [term] : [];
+    });
   }
 
   /** The sub-agent a call belongs to, by its `<conversation id>:` prefix (see `subagents`). */
@@ -1604,6 +1616,20 @@ class AcpSession implements AgentSession {
     return Promise.resolve();
   }
 
+  /**
+   * Stops one tool call's command when wandr runs it (a client terminal): its process group
+   * is killed, as terminal/kill does, and the agent sees it exit. ACP v1 has no request to
+   * stop one tool call or sub-agent of the agent's own, so nothing else can be stopped alone.
+   */
+  async stopTask(itemId: string): Promise<void> {
+    const prefix = `tool:${this.inst}:`;
+    const state = itemId.startsWith(prefix) ? this.tools.get(itemId.slice(prefix.length)) : undefined;
+    const terms = state === undefined ? [] : this.ownTerminals(state);
+    if (terms.length === 0) throw new Error('not a command wandr runs');
+    for (const terminalId of terms) this.client?.killTerminal({ terminalId });
+    return Promise.resolve();
+  }
+
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     this.wantMode = mode;
     if (!this.sessionId) {
@@ -1962,6 +1988,8 @@ export function createAcpAdapter(cfg: AcpAgentConfig): AgentAdapter {
     ...(cfg.monogram === undefined ? {} : { monogram: cfg.monogram }),
     impl: 'acp',
     source: cfg.source,
+    ...(cfg.stopsBackground === true ? { stopsBackground: true } : {}),
+    ...(cfg.promptsAnytime === true ? { stepMessages: true } : {}),
     ...(cfg.history === undefined ? {} : { history: cfg.history() }),
     ...(cfg.artifactRoots === undefined ? {} : { artifactRoots: () => cfg.artifactRoots ?? [] }),
     async detect() {

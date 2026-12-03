@@ -593,6 +593,18 @@ export class Connection implements Subscriber {
       case 'chat.interrupt':
         this.chat(msg.sessionId)?.interrupt();
         return;
+      case 'chat.stopTask': {
+        const s = this.chat(msg.sessionId);
+        if (s === undefined) {
+          this.send({ t: 'res', id: msg.id, ok: false, error: 'session not found' });
+          return;
+        }
+        this.rpc(msg.id, async () => {
+          await s.stopTask(msg.itemId);
+          return undefined;
+        });
+        return;
+      }
       case 'chat.permission':
         this.chat(msg.sessionId)?.resolvePermission(msg.itemId, msg.decision, msg.message);
         return;
