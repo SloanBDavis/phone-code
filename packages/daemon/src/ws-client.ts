@@ -13,6 +13,7 @@ import {
 import type { DeviceRecord, DeviceStore } from './auth/devices.ts';
 import { connectCursor, cursorStatus, disconnectCursor } from './cursor/hooks.ts';
 import { listDirectory } from './fs-list.ts';
+import { readPage } from './fs-read.ts';
 import { commit, createPr, currentPr, GhUnavailable, push as pushBranch } from './git/actions.ts';
 import { diffWorktree } from './git/diff.ts';
 import { cleanDraft, commitPrompt, defaultBase, prPrompt } from './git/drafts.ts';
@@ -434,6 +435,9 @@ export class Connection implements Subscriber {
         return;
       case 'fs.list':
         this.rpc(msg.id, () => listDirectory(msg.path));
+        return;
+      case 'file.read':
+        this.rpc(msg.id, () => readPage(this.sessionCwd(msg.sessionId), msg.path));
         return;
       case 'git.status':
         this.rpc(msg.id, async () => {

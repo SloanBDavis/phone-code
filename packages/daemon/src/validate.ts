@@ -274,6 +274,13 @@ function parseObject(o: Obj): ClientMessage {
         ...(machine === undefined ? {} : { machine }),
       };
     }
+    case 'file.read':
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        sessionId: str(o, 'sessionId', ID_MAX, 1),
+        path: str(o, 'path', 4096, 1),
+      };
     case 'machines.link':
       return { t, id: str(o, 'id', ID_MAX, 1), url: str(o, 'url', 4096, 1) };
     case 'machines.unlink':
