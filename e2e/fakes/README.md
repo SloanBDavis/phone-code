@@ -402,6 +402,8 @@ were not captured: the ones below are the shapes wandr reads, guessed from names
 - `modes`: `default`, `plan`, `auto` (Auto-review) and `always-approve`, switched with
   `session/set_mode`. `_meta: {yoloMode: true}` on `session/new`, `load` or `resume` opens the
   session in `always-approve` (no asking at all), `_meta: {autoMode: true}` in `auto`.
+  A prompt with "asking anyway" in it (`run tests asking anyway`) asks permission whatever
+  the mode, as a Grok that ignored `_meta.yoloMode` would.
 - `session/fork` (listed in `sessionCapabilities`): a new conversation that starts as a copy.
 - `session/cancel` also stops its sub-agents, background shells and reminders.
 

@@ -113,6 +113,13 @@ test('bypass permissions and auto: Grok is told as the session opens, and asks n
   expect(await yolo.turn('run tests')).toBe('completed');
   expect(yolo.of('permission')).toEqual([]);
   expect(yolo.of('tool')).toMatchObject([{ name: 'Bash', status: 'done' }]);
+  // Should it ask all the same, wandr allows it: bypass never leaves the user approving steps.
+  expect(await yolo.turn('run tests asking anyway')).toBe('completed');
+  expect(yolo.of('permission')).toMatchObject([{ status: 'allowed' }]);
+  expect(yolo.of('tool')).toMatchObject([
+    { name: 'Bash', status: 'done' },
+    { name: 'Bash', status: 'done' },
+  ]);
   // Its own modes are offered, and switched natively.
   expect(yolo.info()['permissionModes']).toEqual(['default', 'plan', 'auto', 'bypassPermissions']);
   yolo.tell('chat.setMode', { permissionMode: 'default' });
@@ -120,6 +127,21 @@ test('bypass permissions and auto: Grok is told as the session opens, and asks n
   expect(await yolo.turn('what is your permission mode')).toBe('completed');
   expect(yolo.lastText()).toContain('Permission mode: **default**');
   yolo.close();
+
+  // Bypass picked in a chat that is open (from plan): Grok will not take its own yolo then,
+  // so it leaves plan mode and wandr allows what it asks. The picker shows bypass.
+  const later = await Chat.open(daemon, 'grok', undefined, { permissionMode: 'plan' });
+  expect(await later.turn('what is your permission mode')).toBe('completed');
+  expect(later.lastText()).toContain('Permission mode: **plan**');
+  later.tell('chat.setMode', { permissionMode: 'bypassPermissions' });
+  await expect.poll(() => later.info()['permissionMode']).toBe('bypassPermissions');
+  expect(await later.turn('what is your permission mode')).toBe('completed');
+  expect(later.lastText()).toContain('Permission mode: **default**');
+  expect(await later.turn('run tests')).toBe('completed');
+  expect(later.of('permission')).toMatchObject([{ status: 'allowed' }]);
+  expect(later.of('tool')).toMatchObject([{ name: 'Bash', status: 'done' }]);
+  expect(later.of('notice')).toEqual([]);
+  later.close();
 
   const auto = await Chat.open(daemon, 'grok', undefined, { permissionMode: 'auto' });
   expect(await auto.turn('what is your permission mode')).toBe('completed');
