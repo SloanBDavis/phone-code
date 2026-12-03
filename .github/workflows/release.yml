@@ -294,7 +294,7 @@ jobs:
           tar -xzf wandr-darwin-arm64.tar.gz
           codesign --force --sign "$WANDR_SIGN_IDENTITY" --timestamp=none wandr-darwin-arm64/wandr
           codesign --verify --verbose=2 wandr-darwin-arm64/wandr
-          codesign -d -r- wandr-darwin-arm64/wandr 2>&1 | grep 'certificate leaf'
+          codesign -dvv wandr-darwin-arm64/wandr 2>&1 | grep -x 'Authority=Wandr Release Signing'
           tar -czf wandr-darwin-arm64.tar.gz wandr-darwin-arm64
           rm -rf wandr-darwin-arm64
           shasum -a 256 wandr-*.tar.gz > SHA256SUMS

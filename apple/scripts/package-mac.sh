@@ -58,7 +58,7 @@ if [ -n "${WANDR_SIGN_IDENTITY:-}" ]; then
   codesign --force --sign "$WANDR_SIGN_IDENTITY" --timestamp=none \
     --preserve-metadata=identifier,entitlements,flags "$APP"
   for code in "$APP" "$HELPER"; do
-    codesign -d -r- "$code" 2>&1 | grep -q 'certificate leaf' || {
+    codesign -dvv "$code" 2>&1 | grep -qx 'Authority=Wandr Release Signing' || {
       echo "error: $code is not signed with the certificate" >&2
       exit 1
     }
