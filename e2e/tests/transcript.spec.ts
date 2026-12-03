@@ -155,7 +155,6 @@ test('scrolling up while an answer streams: the view stays where the reader put 
   await newChat(phone, 'claude');
   await send(phone, 'give me a long answer');
   const scroller = phone.page.locator('.chat-scroll');
-  const text = phone.testId('chat-item-text').last();
   const dist = (): Promise<number> =>
     scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
   const height = (): Promise<number> => scroller.evaluate((el) => el.scrollHeight);
