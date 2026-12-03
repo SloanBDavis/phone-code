@@ -222,6 +222,8 @@ class PiSession implements AgentSession {
   private sessionId: string;
   private model: string | undefined;
   private effort: string | undefined;
+  /** Levels set so far: a state asked for before the last one has an old level. */
+  private effortsSet = 0;
   private envPath: string | undefined;
   private readonly queue: Array<{ text: string; attachments: Attachment[] | undefined }> = [];
   private readonly waiters = new Map<string, { resolve: (r: Rec) => void; reject: (e: Error) => void }>();
@@ -323,13 +325,14 @@ class PiSession implements AgentSession {
 
   /** The model, thinking level and its choices, and the commands, once pi has started. */
   private async refreshMeta(): Promise<void> {
+    const set = this.effortsSet;
     try {
       const [state, levels, commands] = await Promise.all([
         this.call({ type: 'get_state' }),
         this.call({ type: 'get_available_thinking_levels' }),
         this.call({ type: 'get_commands' }),
       ]);
-      this.applyState(state);
+      this.applyState(state, set !== this.effortsSet);
       // ["off"] is a model that does not think: no levels to choose from.
       const ids = arr(rec(levels).levels).flatMap((l) => (typeof l === 'string' ? [l] : []));
       this.events.meta({
@@ -341,12 +344,12 @@ class PiSession implements AgentSession {
     }
   }
 
-  private applyState(state: unknown): void {
+  private applyState(state: unknown, oldEffort: boolean): void {
     const s = rec(state);
     const m = rec(s.model);
     const model = modelKey(m);
     if (model) this.model = model;
-    const effort = str(s.thinkingLevel);
+    const effort = oldEffort ? undefined : str(s.thinkingLevel);
     if (effort) this.effort = effort;
     const window = num(m.contextWindow);
     if (window) this.contextWindow = window;
@@ -797,6 +800,7 @@ class PiSession implements AgentSession {
 
   async setEffort(effort: string): Promise<void> {
     this.effort = effort;
+    this.effortsSet += 1;
     if (!this.proc) {
       this.events.meta({ effort });
       return;

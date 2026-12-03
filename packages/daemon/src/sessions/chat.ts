@@ -107,6 +107,8 @@ function previewOf(item: ChatItem): string | undefined {
   return undefined;
 }
 
+const failed = (what: string) => (err: unknown) => log.warn(`${what} failed`, err);
+
 export class ChatSession implements LiveSession {
   readonly info: SessionInfo;
   private items: ChatItem[] = [];
@@ -118,6 +120,8 @@ export class ChatSession implements LiveSession {
   private loaded: Promise<void> | undefined;
   private agent: AgentSession | undefined;
   private starting: Promise<AgentSession | undefined> | undefined;
+  /** Picks made with no agent to tell, which one starting already may not have seen. */
+  private latePicks: Partial<Pick<SessionInfo, 'model' | 'effort' | 'permissionMode'>> = {};
   private generation = 0;
   private nativeSessionId: string | undefined;
   private titleLocked: boolean;
@@ -286,6 +290,8 @@ export class ChatSession implements LiveSession {
     const forkFrom = this.fork !== undefined && 'from' in this.fork ? this.fork.from : undefined;
     this.suppressHistory =
       this.items.length > 0 && this.nativeSessionId !== undefined && forkFrom === undefined;
+    // What is picked from here on, the agent does not start with: it is passed on below.
+    this.latePicks = {};
     try {
       const agent = await adapter.start(
         {
@@ -307,6 +313,7 @@ export class ChatSession implements LiveSession {
         return undefined;
       }
       this.agent = agent;
+      this.passOnPicks(agent);
       return agent;
     } catch (err) {
       log.warn(`agent ${kind} failed to start for session ${this.info.id}`, err);
@@ -319,6 +326,16 @@ export class ChatSession implements LiveSession {
     } finally {
       this.suppressHistory = false;
     }
+  }
+
+  /** The model, level and mode picked while the agent was starting, which it has not seen. */
+  private passOnPicks(agent: AgentSession): void {
+    const { model, effort, permissionMode } = this.latePicks;
+    this.latePicks = {};
+    if (model !== undefined) agent.setModel(model).catch(failed('setModel'));
+    if (effort !== undefined) agent.setEffort?.(effort).catch(failed('setEffort'));
+    if (permissionMode !== undefined)
+      agent.setPermissionMode(permissionMode).catch(failed('setPermissionMode'));
   }
 
   private eventsFor(gen: number): AgentEvents {
@@ -980,18 +997,21 @@ export class ChatSession implements LiveSession {
   setMode(mode: PermissionMode): void {
     this.info.permissionMode = mode;
     this.deps.host.changed('structure');
+    if (this.agent === undefined) this.latePicks.permissionMode = mode;
     this.agent?.setPermissionMode(mode).catch((err: unknown) => log.warn('setPermissionMode failed', err));
   }
 
   setModel(model: string): void {
     this.info.model = model;
     this.deps.host.changed('structure');
+    if (this.agent === undefined) this.latePicks.model = model;
     this.agent?.setModel(model).catch((err: unknown) => log.warn('setModel failed', err));
   }
 
   setEffort(effort: string): void {
     this.info.effort = effort;
     this.deps.host.changed('structure');
+    if (this.agent === undefined) this.latePicks.effort = effort;
     this.agent?.setEffort?.(effort).catch((err: unknown) => log.warn('setEffort failed', err));
   }
 
