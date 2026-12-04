@@ -1,0 +1,8 @@
+{
+  "id": "web-activate-throws",
+  "name": "Throws in the App",
+  "version": "1.0.0",
+  "description": "Its web activate() fails, after adding a button that must not show.",
+  "api": "^1.1",
+  "web": "web.ts"
+}

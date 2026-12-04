@@ -19,8 +19,8 @@
     "packages/mod-api": {},
     "e2e": {
       // The example mods are loaded by the daemon (tests/mods.spec.ts installs them).
-      "entry": ["fakes/*.mjs", "mods/*/daemon.ts"],
-      "project": ["**/*.{ts,mjs}"],
+      "entry": ["fakes/*.mjs", "mods/*/daemon.ts", "mods/*/web.{ts,tsx}"],
+      "project": ["**/*.{ts,tsx,mjs}"],
       // push.spec.ts makes a throwaway TLS certificate with the system openssl.
       "ignoreBinaries": ["openssl"],
     },

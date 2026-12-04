@@ -1,0 +1,8 @@
+{
+  "id": "weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "description": "Draws the Weather tool's calls as a forecast card.",
+  "api": "^1.1",
+  "web": "web.tsx"
+}

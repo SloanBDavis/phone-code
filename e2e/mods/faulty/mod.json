@@ -1,0 +1,8 @@
+{
+  "id": "faulty",
+  "name": "Faulty",
+  "version": "1.0.0",
+  "description": "Its chat button throws when drawn; its chip works.",
+  "api": "^1.1",
+  "web": "web.tsx"
+}

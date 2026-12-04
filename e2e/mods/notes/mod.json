@@ -1,0 +1,9 @@
+{
+  "id": "notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "A pane of notes, kept on the computer, to open beside a chat.",
+  "api": "^1.1",
+  "daemon": "daemon.ts",
+  "web": "web.tsx"
+}

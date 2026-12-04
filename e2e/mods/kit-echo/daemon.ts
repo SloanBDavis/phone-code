@@ -7,6 +7,7 @@
  *   "permission"        asks to run a command first ("safe" in it: `echo safe`, else `rm -rf build`)
  *   "question"          asks which color, and says which was picked
  *   "tools please"      names the tool servers (MCP) it was given
+ *   "weather <city>"    calls a tool named Weather (a mod draws it: e2e/mods/weather)
  *   "long"              a long answer, word by word (to be stopped)
  *   "fail"              fails the turn
  *   anything else       "You said: …"
@@ -14,6 +15,13 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HarnessContext, HarnessSession, Wandr } from '@wandr/mod-api';
+
+/** What the Weather tool says, by city. */
+const WEATHER: Record<string, { temp: number; high: number; low: number; sky: string }> = {
+  Lisbon: { temp: 21, high: 24, low: 16, sky: 'Clear' },
+  Oslo: { temp: 3, high: 5, low: -1, sky: 'Snow' },
+  Atlantis: { temp: 12, high: 13, low: 11, sky: 'Underwater' },
+};
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -52,6 +60,16 @@ async function startSession(wandr: Wandr, ctx: HarnessContext): Promise<HarnessS
   const answer = async (text: string): Promise<void> => {
     if (/what came before/i.test(text)) {
       await say(`Before this you said: ${said.map((s) => `"${s}"`).join(', ')}`);
+    } else if (/^weather /i.test(text)) {
+      const city = text.slice('weather '.length).trim();
+      const tool = ctx.emit.tool({ name: 'Weather', title: city, input: { city, units: 'celsius' } });
+      await sleep(80);
+      const known = WEATHER[city];
+      if (known === undefined) tool.finish({ output: 'No such place', status: 'error' });
+      else tool.finish({ output: JSON.stringify(known) });
+      await say(
+        known === undefined ? `I could not find ${city}.` : `It is ${known.temp} degrees in ${city}.`,
+      );
     } else if (/tools please/i.test(text)) {
       await say(`My tools: ${ctx.tools.map((t) => `${t.name} (${t.command})`).join(', ')}`);
     } else if (/tool/i.test(text)) {

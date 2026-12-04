@@ -1,0 +1,9 @@
+{
+  "id": "shortcuts",
+  "name": "Shortcuts",
+  "version": "1.0.0",
+  "description": "A button in every chat, a chip that asks for tests, a setting and a line in the sidebar.",
+  "api": "^1.1",
+  "daemon": "daemon.ts",
+  "web": "web.tsx"
+}
