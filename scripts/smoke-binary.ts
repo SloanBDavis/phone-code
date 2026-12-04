@@ -8,7 +8,9 @@
  *   3. pair over HTTP, open the websocket, start a terminal running /bin/sh,
  *      type a command and see its output (pty)
  *   4. resubscribe and check the snapshot contains that output (screen worker)
- *   5. a TypeScript mod made with `wandr mod new` before the start is running
+ *   5. a TypeScript mod made with `wandr mod new` before the start is running,
+ *      and its web code (web.tsx) is served bundled, at the address the mods
+ *      list gives, with the template's JSX compiled by the binary
  *   6. stop it with SIGINT and expect exit code 0
  *
  * Usage: bun scripts/smoke-binary.ts path/to/wandr
@@ -125,6 +127,33 @@ function terminalRoundTrip(port: number, token: string): Promise<void> {
   });
 }
 
+/** The mods list, asked over the websocket like the app does. */
+function modsList(port: number, token: string): Promise<unknown> {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  const send = (msg: Record<string, unknown>): void => ws.send(JSON.stringify(msg));
+  return new Promise((done, fail) => {
+    const timer = setTimeout(() => {
+      ws.close();
+      fail(new Error('mods.list timed out'));
+    }, 10_000);
+    ws.addEventListener('open', () => send({ t: 'hello', v: 1, token }));
+    ws.addEventListener('message', (e) => {
+      const m: unknown = JSON.parse(String(e.data));
+      if (!isRecord(m)) return;
+      if (m['t'] === 'ready') send({ t: 'mods.list', id: 'mods' });
+      else if (m['t'] === 'res' && m['id'] === 'mods') {
+        clearTimeout(timer);
+        ws.close();
+        done(m['data']);
+      }
+    });
+    ws.addEventListener('error', () => {
+      clearTimeout(timer);
+      fail(new Error('websocket error'));
+    });
+  });
+}
+
 try {
   const { port, pairCode } = await readyLine();
   check(true, `started on port ${port}`);
@@ -152,6 +181,28 @@ try {
   check(
     mods.exitCode === 0 && /smoke-mod .* on\n/.test(listed) && listed.includes('commands: /smoke-mod'),
     `the TypeScript mod runs (wandr mod list:\n${listed.trimEnd()})`,
+  );
+  check(listed.includes('web code: drawn in the app'), 'the mod has web code');
+
+  const list = token === undefined ? undefined : await modsList(port, token);
+  const mod =
+    isRecord(list) && Array.isArray(list['mods'])
+      ? list['mods'].find((m: unknown) => isRecord(m) && m['id'] === 'smoke-mod')
+      : undefined;
+  const webUrl = isRecord(mod) && typeof mod['web'] === 'string' ? mod['web'] : undefined;
+  check(
+    webUrl !== undefined && /^\/mods\/smoke-mod\/web-[0-9a-f]{20}\.js$/.test(webUrl),
+    `web code at ${webUrl}`,
+  );
+  const web = webUrl === undefined ? undefined : await fetch(`${base}${webUrl}`);
+  const code = web === undefined ? '' : await web.text();
+  check(
+    web?.status === 200 &&
+      (web.headers.get('content-type') ?? '').startsWith('text/javascript') &&
+      /export\s*\{[^}]*\bactivate\b/.test(code) &&
+      !code.includes('<ui.') &&
+      /Symbol\.for\(["']wandr\.jsx["']\)/.test(code),
+    `web code bundled by the binary (${code.length} bytes, JSX compiled, activate exported)`,
   );
 } finally {
   proc.kill('SIGINT');
