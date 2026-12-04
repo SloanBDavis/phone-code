@@ -10,9 +10,11 @@
  *
  * Reloading (`reload`, after the CLI changed something) stops the mods that
  * were switched off, removed or changed, and starts those switched on or
- * added. A mod's code is imported once per daemon process: Bun keeps a module
- * for as long as the process runs. A mod whose code changed after that runs
- * its old code until wandr restarts, and says so (`ModInfo.restart`).
+ * added. A mod's daemon code is imported once per daemon process: Bun keeps a
+ * module for as long as the process runs. A mod whose daemon code changed
+ * after that runs its old code until wandr restarts, and says so
+ * (`ModInfo.restart`). Its web code (web.ts) is bundled again each time it
+ * starts: the app loads the new bundle at once.
  */
 import type { ModInfo, SlashCommand } from '@wandr/protocol';
 import { mkdir, readdir, realpath, stat } from 'node:fs/promises';
@@ -29,10 +31,12 @@ import { isRecord } from '../util/guards.ts';
 import { Serial } from '../util/serial.ts';
 import { apiFor, SUPPORTED_API } from './api.ts';
 import { isManifest, readManifest, type ManifestHarness, type ModManifest } from './manifest.ts';
+import { bundleWeb, daemonInputs, type WebBundle } from './web.ts';
 import { disabledMods, installedIds, modDataDir, modDir, modsDir, setModEnabled } from './store.ts';
 import type {
   ModCommand,
   ModRegistrar,
+  ModRpc,
   PermissionEvent,
   TurnEndEvent,
   TurnStartEvent,
@@ -45,6 +49,10 @@ const ACTIVATE_MS = Number(process.env['WANDR_MOD_ACTIVATE_MS']) || 10_000;
 const POLICY_MS = 5000;
 /** How long what `activate` returned may take to undo the mod. */
 const DEACTIVATE_MS = 5000;
+/** How long a function for a mod's web code may take (`wandr.rpc`). */
+const RPC_MS = 30_000;
+/** The same error from a mod's web code within this long is counted once (several devices, re-renders). */
+const WEB_FAULT_REPEAT_MS = 5000;
 /** Commands wandr's app runs itself. */
 const APP_COMMANDS = new Set(['btw']);
 /** Files that are code, for telling whether a mod's code changed. */
@@ -59,6 +67,9 @@ interface Running {
   turnStart: Array<(turn: TurnStartEvent) => unknown>;
   turnEnd: Array<(turn: TurnEndEvent) => unknown>;
   policies: Array<(ask: PermissionEvent) => Verdict | Promise<Verdict>>;
+  rpcs: Map<string, ModRpc>;
+  /** Its web code, bundled. */
+  web?: WebBundle;
   deactivate?: () => unknown;
 }
 
@@ -82,6 +93,8 @@ interface Mod {
   codeStamp: string;
   /** Its stylesheet's time, for the URL clients load it from. */
   themeVersion?: string;
+  /** The last error its web code reported, and when: the same again soon after is not counted. */
+  lastWebFault?: { text: string; at: number };
 }
 
 export interface ModHostOptions {
@@ -173,7 +186,7 @@ function acpConfig(h: ManifestHarness, dir: string): AcpAgentConfig {
 
 export class ModHost implements ChatMods {
   private readonly mods = new Map<string, Mod>();
-  /** Mods' code, imported: by the entry file's real path, with its code's stamp then. */
+  /** Mods' code, imported: by the entry file's real path, with its daemon code's stamp then. */
   private readonly modules = new Map<string, { exports: unknown; codeStamp: string }>();
   private readonly serial = new Serial();
   private notifyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -315,6 +328,7 @@ export class ModHost implements ChatMods {
       turnStart: [],
       turnEnd: [],
       policies: [],
+      rpcs: new Map(),
     };
   }
 
@@ -330,9 +344,12 @@ export class ModHost implements ChatMods {
     if (m === undefined || run === undefined) return;
     mod.errors = 0;
     delete mod.lastError;
+    delete mod.lastWebFault;
     mod.restart = false;
     try {
       const api = apiFor(m.api);
+      // Bundled first: a web file that does not build stops the mod before any of its code runs.
+      if (m.web !== undefined) run.web = await bundleWeb(mod.dir, m.web, mod.id);
       if (m.daemon !== undefined && api !== undefined) {
         const dataDir = modDataDir(this.opts.home, mod.id);
         await mkdir(dataDir, { recursive: true, mode: 0o700 });
@@ -365,14 +382,33 @@ export class ModHost implements ChatMods {
   /** The mod's daemon code: imported once per process (see the header). */
   private async importCode(mod: Mod, file: string): Promise<unknown> {
     const entry = await realpath(join(mod.dir, file));
+    const stamp = await this.daemonStamp(mod, file);
     const cached = this.modules.get(entry);
     if (cached !== undefined) {
-      if (cached.codeStamp !== mod.codeStamp) mod.restart = true;
+      if (cached.codeStamp !== stamp) mod.restart = true;
       return cached.exports;
     }
     const exports: unknown = await import(pathToFileURL(entry).href);
-    this.modules.set(entry, { exports, codeStamp: mod.codeStamp });
+    this.modules.set(entry, { exports, codeStamp: stamp });
     return exports;
+  }
+
+  /**
+   * What the mod's daemon code is made of now: the files it imports, by what they say
+   * (a change to its web code alone is not one), or all its code when that cannot be told.
+   */
+  private async daemonStamp(mod: Mod, file: string): Promise<string> {
+    const inputs = await daemonInputs(mod.dir, file);
+    if (inputs === undefined) return mod.codeStamp;
+    const parts = await Promise.all(
+      inputs.toSorted().map(async (path) => {
+        const bytes = await Bun.file(path)
+          .arrayBuffer()
+          .catch(() => new ArrayBuffer(0));
+        return `${path}:${Bun.hash(bytes).toString(36)}`;
+      }),
+    );
+    return Bun.hash(parts.join('\n')).toString(36);
   }
 
   /** What the mod's API object registers through: checked, and refused once the mod has stopped. */
@@ -420,6 +456,12 @@ export class ModHost implements ChatMods {
         if (APP_COMMANDS.has(command.name) || others().some((r) => r.commands.has(command.name)))
           throw new Error(`command(): /${command.name} is taken`);
         run.commands.set(command.name, command);
+        this.notify();
+      },
+      rpc: (name, handler) => {
+        alive();
+        if (run.rpcs.has(name)) throw new Error(`rpc(): "${name}" is taken`);
+        run.rpcs.set(name, handler);
         this.notify();
       },
       fault: (what, err) => this.fault(mod, what, err),
@@ -554,6 +596,52 @@ export class ModHost implements ChatMods {
     }
   }
 
+  /**
+   * Calls a function a mod's daemon code gave its web code (`wandr.rpc`): its result as
+   * JSON. What it throws is counted on the mod and comes back as the call's error.
+   */
+  async call(id: string, name: string, args: unknown, local: boolean): Promise<unknown> {
+    const mod = this.mods.get(id);
+    const run = mod?.run;
+    if (mod === undefined || run === undefined || !run.alive || mod.state !== 'running')
+      throw new UserError(`The mod "${id}" is not running.`);
+    const handler = run.rpcs.get(name);
+    if (handler === undefined) throw new UserError(`${mod.name} has no function "${name}".`);
+    try {
+      const out = await withLimit(
+        Promise.resolve().then(() => handler(args, { local })),
+        RPC_MS,
+        `it took longer than ${RPC_MS / 1000} s`,
+      );
+      // What reaches the app is JSON: anything else fails here, as the mod's error.
+      const text = JSON.stringify(out ?? null);
+      const back: unknown = JSON.parse(text);
+      return back;
+    } catch (err) {
+      this.fault(mod, `rpc ${name}`, err);
+      throw new UserError(`${name} failed: ${describe(err)}`);
+    }
+  }
+
+  /** A mod's web code failed on a device (`mods.fault`): counted on the mod like its daemon code's errors. */
+  webFault(id: string, what: string, message: string): void {
+    const mod = this.mods.get(id);
+    if (mod?.run === undefined || mod.state !== 'running') return;
+    const text = `${what}: ${message}`;
+    const now = Date.now();
+    if (mod.lastWebFault?.text === text && now - mod.lastWebFault.at < WEB_FAULT_REPEAT_MS) return;
+    mod.lastWebFault = { text, at: now };
+    this.fault(mod, `web ${what}`, new Error(message));
+  }
+
+  /** A running mod's web bundle, for /mods/<id>/web-<hash>.js: only the current one. */
+  webFile(id: string, hash: string): string | undefined {
+    const mod = this.mods.get(id);
+    const web = mod?.run?.web;
+    if (mod?.state !== 'running' || web === undefined || web.hash !== hash) return undefined;
+    return web.code;
+  }
+
   /** MCP servers the mods give agents. */
   tools(): McpServer[] {
     return this.running().flatMap(([, run]) => run.tools.map((t) => ({ ...t, args: [...t.args] })));
@@ -592,6 +680,8 @@ export class ModHost implements ChatMods {
             hooks,
             theme: m?.theme !== undefined,
             code: m?.daemon !== undefined,
+            web: m?.web !== undefined,
+            rpc: run === undefined ? [] : [...run.rpcs.keys()],
           },
         };
         if (mod.description !== undefined) info.description = mod.description;
@@ -601,6 +691,7 @@ export class ModHost implements ChatMods {
         if (run !== undefined && m?.theme !== undefined && mod.themeVersion !== undefined)
           info.theme = `/mods/${mod.id}/theme.css?v=${mod.themeVersion}`;
         if (mod.restart) info.restart = true;
+        if (run?.web !== undefined) info.web = `/mods/${mod.id}/web-${run.web.hash}.js`;
         return info;
       });
   }

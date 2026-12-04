@@ -20,7 +20,7 @@ import { disabledMods, installedIds, modDataDir, modDir, modsDir, setModEnabled 
 
 const MODS_DOCS = 'https://github.com/SloanBDavis/wandr/blob/main/docs/mods.md';
 
-export const MOD_HELP = `${bold('wandr mod')}: mods add agents, slash commands, tools and themes to wandr
+export const MOD_HELP = `${bold('wandr mod')}: mods add agents, slash commands, tools, panes and themes to wandr
 
 Usage
   wandr mod list                 the installed mods, and what each adds
@@ -97,6 +97,10 @@ function manifestLines(m: ModManifest): string[] {
     lines.push(
       `code (${m.daemon}): runs inside wandr, as you; it can add agents, slash commands, tools for agents, hooks and permission rules`,
     );
+  if (m.web !== undefined)
+    lines.push(
+      `web code (${m.web}): runs in the app on every device that opens it, your phone too; it can add buttons, panes and its own views of tool calls`,
+    );
   if (m.theme !== undefined) lines.push(`theme (${m.theme}): restyles the app on every device`);
   return lines;
 }
@@ -109,6 +113,8 @@ function infoLines(m: ModInfo): string[] {
   if (a.commands.length > 0) lines.push(`commands: ${a.commands.map((c) => `/${c}`).join(' ')}`);
   if (a.tools.length > 0) lines.push(`tools: ${a.tools.join(', ')}`);
   if (a.hooks.length > 0) lines.push(`hooks: ${a.hooks.join(', ')}`);
+  if (a.web === true) lines.push('web code: drawn in the app');
+  if ((a.rpc ?? []).length > 0) lines.push(`functions for its web code: ${(a.rpc ?? []).join(', ')}`);
   if (a.theme) lines.push('theme');
   return lines;
 }
@@ -163,6 +169,7 @@ async function list(home: string): Promise<number> {
           hooks: [],
           theme: isManifest(m) && m.theme !== undefined,
           code: isManifest(m) && m.daemon !== undefined,
+          web: isManifest(m) && m.web !== undefined,
         },
       };
       if (!isManifest(m)) info.error = `mod.json: ${m.error}`;
@@ -237,7 +244,7 @@ async function add(home: string, from: string | undefined, flags: ModFlags): Pro
       out(
         `\nIt replaces the installed ${replacing === undefined ? m.id : `${replacing.name} ${replacing.version}`} (what it saved is kept).\n`,
       );
-    if (m.daemon !== undefined || m.harnesses.length > 0)
+    if (m.daemon !== undefined || m.harnesses.length > 0 || m.web !== undefined)
       out(yellow('\nA mod runs as you, with your files and accounts: add only mods you trust.\n'));
     if (!flags.yes) {
       if (!process.stdin.isTTY) return fail('\nAdd --yes to add it without being asked.');
@@ -314,7 +321,7 @@ const titleOf = (id: string): string =>
     .map((w) => w[0]?.toUpperCase() + w.slice(1))
     .join(' ');
 
-function scaffoldCode(command: string): string {
+function scaffoldCode(command: string, id: string): string {
   return `import type { Wandr } from './wandr-mod-api.ts';
 
 /**
@@ -342,7 +349,40 @@ export function activate(wandr: Wandr) {
     wandr.log.info(\`turn \${turns} ended in \${turn.chatId}: \${turn.outcome}\`);
   });
 
+  // A function for the web code (web.tsx): wandr.call('hello', …) there runs this here, on the computer.
+  wandr.rpc('hello', (args: { title?: string }) => {
+    const chat = args.title ?? 'a new chat';
+    return \`Hello from ${id} on the computer: \${turns} turns have ended since it started. This is “\${chat}”.\`;
+  });
+
   return () => wandr.log.info('stopped');
+}
+`;
+}
+
+function scaffoldWeb(name: string): string {
+  return `import type { WandrWeb } from './wandr-mod-api.ts';
+
+/**
+ * wandr calls this in the app, on every device that opens it: the Mac app, a
+ * browser, your phone. What it adds goes away when the mod is switched off.
+ */
+export function activate(wandr: WandrWeb) {
+  const { ui } = wandr;
+
+  // A button in the header of every chat. It asks this mod's daemon code (daemon.ts).
+  wandr.slot('chat.actions', ({ chat }) => (
+    <ui.HeaderButton
+      icon="bolt"
+      label="${name}"
+      onClick={() =>
+        wandr.call<string>('hello', { title: chat.title }).then(
+          (reply) => ui.toast(reply, 'check'),
+          (err: unknown) => ui.toast(err instanceof Error ? err.message : String(err), 'warn'),
+        )
+      }
+    />
+  ));
 }
 `;
 }
@@ -360,14 +400,20 @@ async function scaffold(home: string, arg: string | undefined): Promise<number> 
     name: titleOf(arg) || arg,
     version: '0.1.0',
     description: 'A new wandr mod.',
-    api: '^1',
+    api: '^1.1',
     daemon: 'daemon.ts',
+    web: 'web.tsx',
   };
   const tsconfig = {
     compilerOptions: {
       target: 'ESNext',
       module: 'ESNext',
       moduleResolution: 'bundler',
+      lib: ['ESNext', 'DOM', 'DOM.Iterable'],
+      // JSX in web.tsx makes the app's elements; its types are in wandr-mod-api.ts.
+      jsx: 'react-jsx',
+      jsxImportSource: '@wandr/mod-api',
+      paths: { '@wandr/mod-api/jsx-runtime': ['./wandr-mod-api.ts'] },
       allowImportingTsExtensions: true,
       verbatimModuleSyntax: true,
       strict: true,
@@ -377,17 +423,23 @@ async function scaffold(home: string, arg: string | undefined): Promise<number> 
   };
   await Promise.all([
     writeFile(join(target, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`),
-    writeFile(join(target, 'daemon.ts'), scaffoldCode(command)),
+    writeFile(join(target, 'daemon.ts'), scaffoldCode(command, arg)),
+    writeFile(join(target, 'web.tsx'), scaffoldWeb(manifest.name)),
     writeFile(join(target, 'wandr-mod-api.ts'), await apiTypes()),
     writeFile(join(target, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, 2)}\n`),
   ]);
   out(`Made ${bold(manifest.name)} in ${target}\n`);
   out(`  ${MANIFEST}            what it is and what it adds\n`);
-  out(`  daemon.ts           its code: adds /${command}\n`);
+  out(`  daemon.ts           its code on the computer: adds /${command}\n`);
+  out(`  web.tsx             its code in the app: a button in every chat's header\n`);
   out(`  wandr-mod-api.ts    the API's types, for your editor\n`);
   await setModEnabled(home, arg, true);
   report(arg, await reload(home, arg), '\nIt is installed and on');
-  out(dim(`After changing its code, restart wandr to run it. Docs: ${MODS_DOCS}\n`));
+  out(
+    dim(
+      `After changing its code, run \`wandr mod enable ${arg}\`: new web code runs at once, new daemon code once wandr restarts. Docs: ${MODS_DOCS}\n`,
+    ),
+  );
   return 0;
 }
 

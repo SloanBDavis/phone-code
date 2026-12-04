@@ -4,7 +4,7 @@
  *   { "id": "acme-agent", "name": "Acme Agent", "version": "1.2.0",
  *     "description": "…", "api": "^1",
  *     "harnesses": [ { "id": "acme", "name": "Acme", "command": "acme", "args": ["--acp"] } ],
- *     "daemon": "daemon.ts", "theme": "theme.css" }
+ *     "daemon": "daemon.ts", "web": "web.tsx", "theme": "theme.css" }
  *
  * Read and checked here; whether this wandr gives the API it asks for is
  * api.ts's question. Keys this version does not know are ignored, so a newer
@@ -20,6 +20,8 @@ export const MANIFEST = 'mod.json';
 export const MOD_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 const CODE = /\.(?:ts|mts|js|mjs)$/;
+/** Web code: TypeScript or JavaScript, with JSX or without. */
+const WEB_CODE = /\.(?:tsx?|jsx?|mts|mjs)$/;
 
 /** A `harnesses` entry: an ACP agent, the shape of an agents.json entry, with a command of its own. */
 export type ManifestHarness = AgentEntry & { name: string; command: string };
@@ -34,6 +36,8 @@ export interface ModManifest {
   harnesses: ManifestHarness[];
   /** Its daemon code, relative to its folder. */
   daemon?: string;
+  /** Its web code (API 1.1), relative to its folder. */
+  web?: string;
   /** Its stylesheet, relative to its folder. */
   theme?: string;
 }
@@ -100,13 +104,23 @@ async function check(dir: string, raw: Record<string, unknown>): Promise<ModMani
       throw new Error('"daemon" must name a .ts or .js file');
     manifest.daemon = await inside(dir, raw['daemon'], 'daemon');
   }
+  if (raw['web'] !== undefined) {
+    if (typeof raw['web'] !== 'string' || !WEB_CODE.test(raw['web']))
+      throw new Error('"web" must name a .tsx, .ts, .jsx or .js file');
+    manifest.web = await inside(dir, raw['web'], 'web');
+  }
   if (raw['theme'] !== undefined) {
     if (typeof raw['theme'] !== 'string' || !raw['theme'].endsWith('.css'))
       throw new Error('"theme" must name a .css file');
     manifest.theme = await inside(dir, raw['theme'], 'theme');
   }
-  if (harnesses.length === 0 && manifest.daemon === undefined && manifest.theme === undefined)
-    throw new Error('it adds nothing: no "harnesses", "daemon" or "theme"');
+  if (
+    harnesses.length === 0 &&
+    manifest.daemon === undefined &&
+    manifest.web === undefined &&
+    manifest.theme === undefined
+  )
+    throw new Error('it adds nothing: no "harnesses", "daemon", "web" or "theme"');
   return manifest;
 }
 

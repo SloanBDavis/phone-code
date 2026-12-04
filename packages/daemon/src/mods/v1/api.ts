@@ -14,6 +14,7 @@ const strOf = (v: unknown): string | undefined => (typeof v === 'string' ? v : u
 
 const SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const COMMAND_NAME = /^[a-z0-9][a-z0-9:_-]{0,63}$/;
+const RPC_NAME = /^[A-Za-z0-9][\w.:-]{0,63}$/;
 
 function line(parts: unknown[]): string {
   return parts.map((p) => (typeof p === 'string' ? p : describeError(p))).join(' ');
@@ -90,6 +91,15 @@ export function buildV1(r: ModRegistrar, apiVersion: string): Wandr {
         ...(description === undefined ? {} : { description: description.slice(0, 200) }),
         ...(argumentHint === undefined ? {} : { argumentHint: argumentHint.slice(0, 60) }),
         run: async (ctx) => outcomeOf(await command.run({ ...ctx })),
+      });
+    },
+    rpc(name: string, handler: unknown) {
+      if (typeof name !== 'string' || !RPC_NAME.test(name))
+        throw new Error('rpc(): the name must be letters, digits, ".", ":", "_" or "-" (64 at most)');
+      if (typeof handler !== 'function') throw new Error('rpc(): give it a function');
+      r.rpc(name, async (args, caller) => {
+        const out: unknown = await Reflect.apply(handler, undefined, [args, { ...caller }]);
+        return out;
       });
     },
   };

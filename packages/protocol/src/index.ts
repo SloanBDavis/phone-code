@@ -27,8 +27,12 @@ export const PROTOCOL_VERSION = 1;
  * `browser`: a web page kept as a session of its own (its address, `SessionInfo.url`),
  * so it can be listed and tiled like a chat. It runs nothing on the computer: the
  * app shows the page, a local server's through the preview proxy.
+ *
+ * `pane`: a pane a mod's web code draws (`SessionInfo.pane`), kept as a session of its
+ * own like a browser, so it is listed, tiled and opened again. It runs nothing on the
+ * computer; the app draws it while the mod runs, and says the mod is off otherwise.
  */
-export type SessionKind = 'terminal' | 'agent' | 'browser';
+export type SessionKind = 'terminal' | 'agent' | 'browser' | 'pane';
 /**
  * The agents in `HostInfo.agents`, the list daemons sent before
  * `agentCatalog`. Newer native harnesses appear only in the catalog.
@@ -251,6 +255,8 @@ export interface SessionInfo {
   machine?: { id: string; name: string };
   /** Browser: the address it shows (http or https); absent until one is opened. */
   url?: string;
+  /** Pane: the mod that draws it and the pane's id in that mod (`wandr.pane` in its web code). */
+  pane?: ModPaneRef;
   /**
    * The pull request of the chat's branch, once one was opened or looked up
    * from the chat (git.createPr, git.pr), as last seen. While it is open the
@@ -358,6 +364,20 @@ export interface ModInfo {
   theme?: string;
   /** Its code changed since this wandr loaded it: the new code runs after wandr restarts. */
   restart?: boolean;
+  /**
+   * Its web code, bundled for the browser, a path on the daemon with a hash of the bundle
+   * (`/mods/<id>/web-<hash>.js`), while it runs. The app imports it and calls its
+   * `activate` with the web API (docs/mods.md). A new hash: the code changed.
+   */
+  web?: string;
+}
+
+/** Which pane of which mod (`SessionInfo.pane`). */
+export interface ModPaneRef {
+  /** The mod's id. */
+  mod: string;
+  /** The pane's id in the mod: [a-z0-9][a-z0-9._-]*, at most 64. */
+  id: string;
 }
 
 export interface ModAdds {
@@ -370,6 +390,10 @@ export interface ModAdds {
   theme: boolean;
   /** It runs code of its own in the daemon. */
   code: boolean;
+  /** It has web code (its manifest's `web`): drawn in the app, on every device. */
+  web?: boolean;
+  /** Functions its daemon code gives its web code (`wandr.rpc`), by name. */
+  rpc?: string[];
 }
 
 /** `mods.list` and `mods.enable`. */
@@ -758,6 +782,18 @@ export type ClientMessage =
    * (`ModsList.canManage`); refused otherwise. Result: ModsList
    */
   | { t: 'mods.enable'; id: string; mod: string; enabled: boolean }
+  /**
+   * Calls a function a mod's daemon code registered (`wandr.rpc`), for its web code
+   * (`wandr.call`): `args` and the result are JSON. A mod's web code calls only its own
+   * mod's functions. Fails with the function's error when it throws, and when it is not
+   * there or takes longer than 30 seconds. Result: what it returned (JSON)
+   */
+  | { t: 'mods.call'; id: string; mod: string; name: string; args?: unknown }
+  /**
+   * A mod's web code failed on this device (its `activate`, or something it draws): the
+   * computer counts it on the mod (`ModInfo.errors`, `lastError`). No answer.
+   */
+  | { t: 'mods.fault'; mod: string; what: string; error: string }
   // --- subscriptions
   | { t: 'sub'; sessionId: string; afterSeq?: number }
   | { t: 'unsub'; sessionId: string }
@@ -856,6 +892,8 @@ export interface CreateSessionParams {
   machine?: string;
   /** Browser only: the address it opens (http or https). Absent: a blank one, named "Browser". */
   url?: string;
+  /** Pane only (required): the mod's pane it shows. Name it with `title`. Like a browser, it is this computer's. */
+  pane?: ModPaneRef;
   /** Terminal only: initial size. */
   cols?: number;
   rows?: number;
@@ -1210,6 +1248,7 @@ export interface RpcResults {
   'session.commands': SlashCommand[];
   'mods.list': ModsList;
   'mods.enable': ModsList;
+  'mods.call': unknown;
   'chat.send': { itemId: string };
   'chat.stopTask': undefined;
   'push.subscribe': undefined;

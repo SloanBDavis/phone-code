@@ -25,6 +25,7 @@ import { JsonWriter, randomId, readJson } from '../util/files.ts';
 import { isRecord } from '../util/guards.ts';
 import { BrowserSession } from './browser.ts';
 import { ChatSession, type ChatDeps } from './chat.ts';
+import { PaneSession, paneRef } from './pane.ts';
 import { TerminalSession, type TerminalDeps } from './terminal.ts';
 import type { AttentionReason, ChangeKind, ChatMods, PersistedSession, SessionHost } from './types.ts';
 
@@ -34,7 +35,7 @@ const ACTIVITY_DEBOUNCE_MS = 1000;
 const DEFAULT_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
 const LOGIN_SHELLS = new Set(['bash', 'zsh', 'fish', 'sh', 'ksh', 'dash', 'tcsh', 'csh']);
 
-export type AnySession = ChatSession | TerminalSession | BrowserSession;
+export type AnySession = ChatSession | TerminalSession | BrowserSession | PaneSession;
 
 export interface ManagerEvents {
   /** Session list changed (already debounced). */
@@ -47,7 +48,10 @@ function isPersisted(v: unknown): v is PersistedSession {
   const info = v['info'];
   return (
     typeof info['id'] === 'string' &&
-    (info['kind'] === 'agent' || info['kind'] === 'terminal' || info['kind'] === 'browser')
+    (info['kind'] === 'agent' ||
+      info['kind'] === 'terminal' ||
+      info['kind'] === 'browser' ||
+      (info['kind'] === 'pane' && isRecord(info['pane'])))
   );
 }
 
@@ -105,7 +109,9 @@ export class SessionManager implements SessionHost {
           ? ChatSession.restore(raw, m.chatDeps())
           : raw.info.kind === 'browser'
             ? BrowserSession.restore(raw, m)
-            : TerminalSession.restore(raw, m.terminalDeps());
+            : raw.info.kind === 'pane'
+              ? PaneSession.restore(raw, m)
+              : TerminalSession.restore(raw, m.terminalDeps());
       m.sessions.set(raw.info.id, s);
     }
     // Record the restored (jumped) seqs before any client can see them. Otherwise a
@@ -213,6 +219,9 @@ export class SessionManager implements SessionHost {
     } else if (params.kind === 'browser') {
       const title = params.title?.trim();
       session = BrowserSession.create(id, params.url, cwd, title === '' ? undefined : title, this);
+    } else if (params.kind === 'pane') {
+      const title = params.title?.trim();
+      session = PaneSession.create(id, paneRef(params.pane), cwd, title === '' ? undefined : title, this);
     } else {
       const shell = userShell();
       const loginArgs = LOGIN_SHELLS.has(basename(shell)) ? ['-l'] : [];

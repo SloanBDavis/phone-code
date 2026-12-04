@@ -20,6 +20,9 @@ export interface ModCommand {
   run(context: ChatRef & { args: string }): Promise<{ send: string } | { note: string } | undefined>;
 }
 
+/** A function for a mod's web code: its result is sent as JSON. */
+export type ModRpc = (args: unknown, caller: { local: boolean }) => Promise<unknown>;
+
 /** One running mod's side of the host: everything its API object does goes through here. */
 export interface ModRegistrar {
   readonly id: string;
@@ -38,6 +41,8 @@ export interface ModRegistrar {
   policy(decide: (ask: PermissionEvent) => Verdict | Promise<Verdict>): void;
   /** Throws when the name is taken. */
   command(command: ModCommand): void;
+  /** A function for the mod's web code. Throws when the name is taken (in this mod). */
+  rpc(name: string, handler: ModRpc): void;
   /** The mod's code threw in something wandr called (a harness's callback): counted on the mod. */
   fault(what: string, err: unknown): void;
 }

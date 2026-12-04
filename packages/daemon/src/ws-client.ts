@@ -75,6 +75,12 @@ export interface ClientContext {
     setEnabled(id: string, enabled: boolean): Promise<void>;
     reload(retry?: string): Promise<void>;
     themeFile(id: string): string | undefined;
+    /** A running mod's web bundle with that hash (its code), else undefined. */
+    webFile(id: string, hash: string): string | undefined;
+    /** Calls a function a mod's daemon code gave its web code. */
+    call(id: string, name: string, args: unknown, local: boolean): Promise<unknown>;
+    /** A mod's web code failed on a device. */
+    webFault(id: string, what: string, message: string): void;
   };
 }
 
@@ -364,8 +370,10 @@ export class Connection implements Subscriber {
       const { machine, ...params } = msg.params;
       if (fork !== undefined)
         return { machine: fork.machine, msg: { ...msg, params: { ...params, forkOf: fork.id } } };
-      // A browser is this computer's (its local servers are the ones the preview proxy reaches).
-      if (machine !== undefined && params.kind !== 'browser') return { machine, msg: { ...msg, params } };
+      // A browser is this computer's (its local servers are the ones the preview proxy reaches), and
+      // a mod's pane is this computer's mod's.
+      if (machine !== undefined && params.kind !== 'browser' && params.kind !== 'pane')
+        return { machine, msg: { ...msg, params } };
       return undefined;
     }
     if (
@@ -579,6 +587,13 @@ export class Connection implements Subscriber {
           await this.ctx.mods.setEnabled(msg.mod, msg.enabled);
           return this.modsList();
         });
+        return;
+      case 'mods.call':
+        // A mod's own web code calls its own functions; phones may (they drive agents too).
+        this.rpc(msg.id, () => this.ctx.mods.call(msg.mod, msg.name, msg.args, this.ws.data.local));
+        return;
+      case 'mods.fault':
+        this.ctx.mods.webFault(msg.mod, msg.what, msg.error);
         return;
       case 'machines.link':
         this.rpc(msg.id, () => this.ctx.hub.add(msg.url));

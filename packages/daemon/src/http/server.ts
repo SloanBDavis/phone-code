@@ -296,6 +296,25 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
     });
   }
 
+  /**
+   * A running mod's web code, bundled (mods/web.ts). Its address carries the bundle's
+   * hash, which only clients that were sent the mods list know: kept for good by the
+   * browser (a new bundle has a new address), and nothing for any other address.
+   */
+  function modWeb(req: Request, id: string, hash: string): Response {
+    const code = opts.client.mods.webFile(id, hash);
+    if (code === undefined) return new Response('Not found', { status: 404, headers: SECURITY_HEADERS });
+    const etag = `"${hash}"`;
+    const headers = {
+      ...SECURITY_HEADERS,
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      ETag: etag,
+    };
+    if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers });
+    return new Response(req.method === 'HEAD' ? null : code, { headers });
+  }
+
   /** wandr's tools for agents (machines/mcp.ts), through the control endpoint. */
   async function agentTool(req: Request, path: string, server: Bun.Server<WsData>): Promise<Response> {
     const { delegation } = opts.client;
@@ -413,6 +432,8 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
     // A running mod's stylesheet (a theme): public like the app's own CSS, and never cached.
     const themed = /^\/mods\/([a-z0-9][a-z0-9._-]{0,63})\/theme\.css$/.exec(path)?.[1];
     if (themed !== undefined) return modTheme(themed);
+    const web = /^\/mods\/([a-z0-9][a-z0-9._-]{0,63})\/web-([0-9a-f]{20})\.js$/.exec(path);
+    if (web?.[1] !== undefined && web[2] !== undefined) return modWeb(req, web[1], web[2]);
     // Previews have an origin of their own (preview/server.ts); here /p/ is nothing, not the app.
     if (path === '/p' || path.startsWith('/p/')) return json({ error: 'not found' }, 404);
     return serveStatic(req, path, opts.assets);

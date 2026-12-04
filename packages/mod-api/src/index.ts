@@ -10,6 +10,9 @@
  *     wandr.command({ name: 'hi', run: () => ({ note: 'Hello from my mod' }) });
  *   }
  *
+ * A mod's web code (its `web` file, API 1.1) does the same in the app, on every
+ * device, with a `WandrWeb` object (see "Web" below).
+ *
  * Everything in this file is a promise: a later wandr keeps running a mod
  * written against it, for as long as it supports API 1 (a mod says which
  * versions it works with in mod.json's `api`, a semver range such as `^1`).
@@ -21,7 +24,7 @@
  */
 
 /** The mod API version this wandr implements (semver). Mod authors: use `wandr.api`. */
-export const MOD_API_VERSION = '1.0.0';
+export const MOD_API_VERSION = '1.1.0';
 
 /** What `activate` gets. Everything it registers is removed when the mod stops. */
 export interface Wandr {
@@ -63,6 +66,22 @@ export interface Wandr {
   permissions(policy: PermissionPolicy): void;
   /** Adds a slash command to the message box of every chat. */
   command(command: Command): void;
+  /**
+   * A function the mod's web code calls with `wandr.call(name, args)` (API 1.1).
+   * `args` and what it returns are JSON. Only this mod's web code can call it, on
+   * every device that uses the app (a paired phone too): `caller.local` says
+   * whether the call comes from the computer itself. What it throws, or taking
+   * longer than 30 seconds, fails the call with its message.
+   */
+  rpc<A = unknown, R = unknown>(name: string, handler: RpcHandler<A, R>): void;
+}
+
+/** A function for the mod's web code (`Wandr.rpc`). */
+export type RpcHandler<A = unknown, R = unknown> = (args: A, caller: RpcCaller) => R | Promise<R>;
+
+export interface RpcCaller {
+  /** The call comes from the computer itself (the Mac app, or a browser there), not a phone. */
+  local: boolean;
 }
 
 /**
@@ -292,3 +311,368 @@ export interface CommandContext extends ChatRef {
  * Nothing: the agent gets nothing.
  */
 export type CommandResult = { send: string } | { note: string } | undefined | void;
+
+// ===================================================================== web
+
+/*
+ * A mod's web code (the `web` file of its mod.json, API 1.1) runs in the app, in
+ * the page, on every device that uses it: browsers on the computer, the Mac app
+ * and paired phones (not the native iPhone app, which does not run the web app).
+ * wandr bundles it for the browser itself: TypeScript and JSX, and the mod's own
+ * files it imports, with no build step. It exports `activate`, like the daemon
+ * code, and gets a `WandrWeb` object:
+ *
+ *   import type { WandrWeb } from './wandr-mod-api.ts';
+ *   export function activate(wandr: WandrWeb) {
+ *     wandr.slot('chat.actions', ({ chat }) => (
+ *       <wandr.ui.HeaderButton icon="bolt" label="Ping" onClick={() => void wandr.call('ping', chat)} />
+ *     ));
+ *   }
+ *
+ * JSX makes the app's own elements (it is compiled to `wandr.h`): use the hooks
+ * and components of the `wandr` object, not a copy of Preact or React. The
+ * app's markup and class names are not part of the API: draw with `wandr.ui`
+ * and the design tokens (docs/mods.md, "Themes").
+ */
+
+/**
+ * What a mod's web file exports as `activate`. It may be async (wandr waits up to
+ * 10 seconds) and may return a function that undoes what it started, called when
+ * the mod stops on that device (switched off, removed or updated). What it adds
+ * (slots, panes, tool renderers) goes away by itself then.
+ */
+export type WebActivate = (wandr: WandrWeb) => ActivateResult | Promise<ActivateResult>;
+
+/** What a mod's web `activate` gets. */
+export interface WandrWeb {
+  /** The mod API version given to the mod, e.g. "1.1.0". */
+  readonly api: string;
+  /** wandr's version on the computer. For messages: decide what to use by `api`. */
+  readonly version: string;
+  /** The mod: its id and name. */
+  readonly mod: { readonly id: string; readonly name: string };
+  /** The device the app runs on now. */
+  readonly device: Device;
+  /** Writes to the browser's console, each line marked with the mod's id. */
+  readonly log: Logger;
+
+  /** Makes an element: what JSX compiles to. */
+  readonly h: H;
+  /** Groups elements without an element of its own (`<>…</>`). */
+  readonly Fragment: Component<{ children?: Children }>;
+  /** The app's hooks, for components. */
+  useState<S>(initial: S | (() => S)): [S, (next: S | ((previous: S) => S)) => void];
+  useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  useRef<T>(initial: T): { current: T };
+  useMemo<T>(make: () => T, deps: readonly unknown[]): T;
+  useCallback<F extends (...args: never[]) => unknown>(fn: F, deps: readonly unknown[]): F;
+  /** The app's own components, so what a mod draws looks like the rest of the app. */
+  readonly ui: Ui;
+
+  /**
+   * Draws `component` in one of the app's places (see SlotProps), with the props
+   * of that place. Several mods can fill the same place: in the order of their ids.
+   */
+  slot<N extends SlotName>(name: N, component: Component<SlotProps[N]>, options?: SlotOptions): void;
+  /**
+   * A new kind of pane, offered in a new chat next to Terminal and Browser. One
+   * opened is kept like a chat (listed, tiled, there after a reload); while the
+   * mod is off it says so instead.
+   */
+  pane(pane: PaneDefinition): void;
+  /**
+   * Draws the calls of the tool named `tool` (e.g. "Bash", or an MCP tool such as
+   * "mcp__notes__add") in transcripts, in place of the app's row. When it throws,
+   * the app's row is shown.
+   */
+  renderTool(tool: string, component: Component<ToolView>): void;
+  /**
+   * Calls a function of this mod's daemon code (`Wandr.rpc`). `args` and the
+   * result are JSON. Rejects with its error, when it is not there, or after 30 s.
+   */
+  call<R = unknown>(name: string, args?: unknown): Promise<R>;
+}
+
+export interface Device {
+  /**
+   * How the app is laid out now: one column, as on a phone ("phone"), or the
+   * chats beside the sidebar ("desktop"). It changes when the window does.
+   */
+  readonly type: 'phone' | 'desktop';
+  /** The app runs on the computer itself (the Mac app, or a browser there), not on a phone. */
+  readonly computer: boolean;
+}
+
+// ---------------------------------------------------------------- places
+
+/** A chat, as the web code sees it. */
+export interface ChatInfo extends ChatRef {
+  title: string;
+}
+
+/** The places a mod can draw in, and the props each one gives. */
+export interface SlotProps {
+  /** Buttons in the header of a chat, before the app's own (`ui.HeaderButton`). */
+  'chat.actions': { chat: ChatInfo };
+  /**
+   * Chips under the message box, after the app's own (`ui.Chip`). `chat` is absent
+   * in a new chat; `insert` adds text to the message box.
+   */
+  'composer.chips': { chat?: ChatInfo; insert: (text: string) => void };
+  /**
+   * A section of its own in Settings (This computer), after Mods, titled with the
+   * slot's `title` (the mod's name by default). Draw `ui.Row`s and `ui.SwitchRow`s.
+   */
+  'settings.section': Record<string, never>;
+  /** The foot of the sidebar, under the chats (`ui.Row`, `ui.Button`). */
+  'sidebar.footer': Record<string, never>;
+}
+
+export type SlotName = keyof SlotProps;
+
+export interface SlotOptions {
+  /** `settings.section`: the section's title. */
+  title?: string;
+}
+
+/** A kind of pane (`WandrWeb.pane`). */
+export interface PaneDefinition {
+  /** Unique in the mod: [a-z0-9][a-z0-9._-]*, at most 64. Kept in the panes opened: do not change it. */
+  id: string;
+  /** What a new chat offers, and a new pane's title, e.g. "Notes". */
+  name: string;
+  /** Its glyph: an icon (default "puzzle")… */
+  icon?: IconName;
+  /** …or two letters, like an agent's. */
+  monogram?: string;
+  /** What the pane shows, under its title bar. */
+  render: Component<PaneProps>;
+}
+
+export interface PaneProps {
+  /** This pane's session id: the same for as long as it is kept. */
+  sessionId: string;
+  /** Its title (the user can rename it). */
+  title: string;
+  /** The folder the new chat was set to when it was opened. */
+  cwd: string;
+  /** It is the pane the keyboard goes to. */
+  focused: boolean;
+}
+
+/** A tool call, for `renderTool`. */
+export interface ToolView {
+  name: string;
+  /** One line about it, e.g. the command or the file. */
+  title: string;
+  /** Its input, as the agent sent it. */
+  input: unknown;
+  /** Its result as text, when there is one (cut short by the daemon when long). */
+  output?: string;
+  status: 'running' | 'done' | 'error' | 'denied';
+  /** The chat it is in. */
+  chatId: string;
+}
+
+// -------------------------------------------------------------- elements
+
+/** An element made with `h` or JSX: give it to the app to draw; do not look inside. */
+export interface VNode {
+  readonly type: unknown;
+  readonly props: unknown;
+}
+
+export type Key = string | number;
+export type Child = VNode | string | number | bigint | boolean | null | undefined;
+export type Children = Child | readonly Children[];
+
+/** A function component. */
+export type Component<P = Record<string, never>> = (props: P & { children?: Children }) => VNode | null;
+
+export interface H {
+  (type: string, props?: Record<string, unknown> | null, ...children: Children[]): VNode;
+  <P>(type: Component<P>, props: (P & { key?: Key }) | null, ...children: Children[]): VNode;
+}
+
+/** The app's components (`WandrWeb.ui`). */
+export interface Ui {
+  /**
+   * A button. `primary`: the main action (one per view), `secondary`: a quiet
+   * capsule (the default), `plain`: text only, `danger`: destroys something.
+   */
+  Button: Component<{
+    variant?: 'primary' | 'secondary' | 'plain' | 'danger';
+    size?: 'regular' | 'small';
+    icon?: IconName;
+    disabled?: boolean;
+    /** Spans the width it is given. */
+    block?: boolean;
+    onClick?: () => void;
+  }>;
+  /** A round glass button with an icon, for a header (`chat.actions`). */
+  HeaderButton: Component<{ icon: IconName; label: string; disabled?: boolean; onClick?: () => void }>;
+  /** A chip under the message box (`composer.chips`). `on`: shown as switched on. */
+  Chip: Component<{ label: string; icon?: IconName; on?: boolean; onClick?: () => void }>;
+  /** A group of rows with a title and a note under it, as in Settings. */
+  Section: Component<{ title?: string; footnote?: Children }>;
+  /** A row of a section: tappable when it has `onClick` (with a chevron unless `destructive`). */
+  Row: Component<{
+    title: string;
+    subtitle?: string;
+    icon?: IconName;
+    /** Shown at its end, quiet. */
+    value?: string;
+    destructive?: boolean;
+    onClick?: () => void;
+  }>;
+  /** A row with a switch at its end. */
+  SwitchRow: Component<{
+    title: string;
+    subtitle?: string;
+    icon?: IconName;
+    checked: boolean;
+    disabled?: boolean;
+    onChange: (checked: boolean) => void;
+  }>;
+  /** A line icon in the current color. */
+  Icon: Component<{ name: IconName; size?: number }>;
+  /** A tile like the sidebar's: two letters, or an icon. */
+  Glyph: Component<{ monogram?: string; icon?: IconName; size?: number }>;
+  /** The activity indicator. */
+  Spinner: Component<{ size?: number }>;
+  /** A message centered in an empty place: an icon, a title, a line or two. */
+  Empty: Component<{ icon?: IconName; title: string; text?: string }>;
+  /** Opens a sheet from the bottom with a title and a close button; the function it returns closes it. */
+  sheet(content: Component<{ close: () => void }>, options?: { title?: string; large?: boolean }): () => void;
+  /** Asks to confirm; resolves true when confirmed. */
+  confirm(options: {
+    title: string;
+    message?: string;
+    confirm: string;
+    destructive?: boolean;
+  }): Promise<boolean>;
+  /** A short message at the top of the screen. */
+  toast(text: string, icon?: IconName): void;
+}
+
+/** The icons a mod can use (`ui.Icon`, and the `icon` of components and panes). */
+export type IconName =
+  | 'archive'
+  | 'arrowDown'
+  | 'arrowUp'
+  | 'back'
+  | 'bell'
+  | 'bolt'
+  | 'branch'
+  | 'camera'
+  | 'check'
+  | 'clipboard'
+  | 'close'
+  | 'code'
+  | 'copy'
+  | 'device'
+  | 'diff'
+  | 'doc'
+  | 'down'
+  | 'download'
+  | 'ellipsis'
+  | 'eye'
+  | 'flask'
+  | 'folder'
+  | 'forward'
+  | 'gear'
+  | 'globe'
+  | 'history'
+  | 'info'
+  | 'laptop'
+  | 'link'
+  | 'list'
+  | 'minus'
+  | 'moon'
+  | 'pencil'
+  | 'photo'
+  | 'plus'
+  | 'puzzle'
+  | 'question'
+  | 'refresh'
+  | 'search'
+  | 'send'
+  | 'share'
+  | 'shield'
+  | 'stop'
+  | 'terminal'
+  | 'trash'
+  | 'up'
+  | 'warn'
+  | 'wave';
+
+// -------------------------------------------------------------------- JSX
+
+/*
+ * For the editor only: what lets TypeScript check a mod's JSX. A mod's
+ * tsconfig.json sets "jsx": "react-jsx" and "jsxImportSource": "@wandr/mod-api"
+ * (`wandr mod new` writes one). These declarations are not values: do not
+ * import them.
+ */
+
+/** A browser type when the editor has the DOM library, else `Fallback`. */
+type DomType<Name extends string, Fallback> =
+  typeof globalThis extends Record<Name, { prototype: infer T }> ? T : Fallback;
+
+interface BasicEvent {
+  readonly type: string;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+/** What `currentTarget` is in a handler: typed as an input, for `.value` and `.checked`. */
+type EventTargetOf = DomType<'HTMLInputElement', { readonly value: string; readonly checked: boolean }>;
+type On<E> = (event: E & { readonly currentTarget: EventTargetOf }) => void;
+
+interface Attributes {
+  key?: Key;
+  ref?: { current: unknown } | ((element: unknown) => void);
+  children?: Children;
+  class?: string;
+  style?: string | Record<string, string | number>;
+  id?: string;
+  title?: string;
+  role?: string;
+  hidden?: boolean;
+  tabIndex?: number;
+  disabled?: boolean;
+  type?: string;
+  value?: string | number;
+  checked?: boolean;
+  placeholder?: string;
+  href?: string;
+  target?: string;
+  rel?: string;
+  src?: string;
+  alt?: string;
+  onClick?: On<DomType<'MouseEvent', BasicEvent>>;
+  onInput?: On<DomType<'Event', BasicEvent>>;
+  onChange?: On<DomType<'Event', BasicEvent>>;
+  onKeyDown?: On<DomType<'KeyboardEvent', BasicEvent & { readonly key: string }>>;
+  onSubmit?: On<DomType<'Event', BasicEvent>>;
+  onFocus?: On<DomType<'FocusEvent', BasicEvent>>;
+  onBlur?: On<DomType<'FocusEvent', BasicEvent>>;
+  [attribute: string]: unknown;
+}
+
+export declare namespace JSX {
+  type Element = VNode;
+  interface ElementChildrenAttribute {
+    children: unknown;
+  }
+  interface IntrinsicAttributes {
+    key?: Key;
+  }
+  interface IntrinsicElements {
+    [tag: string]: Attributes;
+  }
+}
+
+export declare function jsx(type: unknown, props: unknown, key?: Key): VNode;
+export declare function jsxs(type: unknown, props: unknown, key?: Key): VNode;
+export declare function Fragment(props: { children?: Children }): VNode;

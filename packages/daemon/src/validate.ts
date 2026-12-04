@@ -74,13 +74,15 @@ function optAgent(o: Obj, key: string): AgentId | undefined {
   if (typeof v !== 'string' || !AGENT_ID.test(v)) throw new Invalid(`${key} must be an agent id`);
   return v;
 }
-const KINDS: readonly SessionKind[] = ['terminal', 'agent', 'browser'];
+const KINDS: readonly SessionKind[] = ['terminal', 'agent', 'browser', 'pane'];
 /** Addresses the browser takes (checked again where they are used: http and https only). */
 const URL_MAX = 8192;
 const MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
 const DECISIONS: readonly PermissionDecision[] = ['allow', 'allowAlways', 'deny'];
 
 const ID_MAX = 128;
+/** What a mod's web code sends its daemon code (`mods.call`), as JSON text. */
+const RPC_ARGS_MAX = 1_000_000;
 const TEXT_MAX = 1_000_000;
 const ATTACHMENT_MAX = 15_000_000; // base64 chars
 
@@ -162,6 +164,10 @@ function createParams(v: unknown): CreateSessionParams {
   if (command !== undefined) out.command = command;
   const url = optStr(p, 'url', URL_MAX);
   if (url !== undefined) out.url = url;
+  if (p['pane'] !== undefined && p['pane'] !== null) {
+    const pane = obj(p['pane'], 'pane');
+    out.pane = { mod: str(pane, 'mod', 64, 1), id: str(pane, 'id', 64, 1) };
+  }
   return out;
 }
 
@@ -287,6 +293,26 @@ function parseObject(o: Obj): ClientMessage {
       return { t, id: str(o, 'id', ID_MAX, 1) };
     case 'mods.enable':
       return { t, id: str(o, 'id', ID_MAX, 1), mod: str(o, 'mod', 64, 1), enabled: bool(o, 'enabled') };
+    case 'mods.call': {
+      const args = o['args'];
+      // JSON in, JSON out; and not more of it than a message box takes.
+      if (args !== undefined && JSON.stringify(args).length > RPC_ARGS_MAX)
+        throw new Invalid('args too large');
+      return {
+        t,
+        id: str(o, 'id', ID_MAX, 1),
+        mod: str(o, 'mod', 64, 1),
+        name: str(o, 'name', 64, 1),
+        ...(args === undefined ? {} : { args }),
+      };
+    }
+    case 'mods.fault':
+      return {
+        t,
+        mod: str(o, 'mod', 64, 1),
+        what: str(o, 'what', 200, 1),
+        error: str(o, 'error', 2000),
+      };
     case 'machines.unlink':
       return { t, id: str(o, 'id', ID_MAX, 1), machine: str(o, 'machine', 32, 1) };
     case 'history.list': {

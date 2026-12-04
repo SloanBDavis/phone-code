@@ -16,17 +16,17 @@ import { buildV1 } from './v1/api.ts';
  * embeds that file as text (for `wandr mod new`), and the two imports of one
  * file must not meet in the bundle.
  */
-export const API_V1: typeof MOD_API_VERSION = '1.0.0';
+export const API_V1: typeof MOD_API_VERSION = '1.1.0';
 
 interface ApiVersion {
-  /** Its newest version, e.g. "1.0.0". */
+  /** Its newest version, e.g. "1.1.0". */
   version: string;
   build(r: ModRegistrar, version: string): unknown;
 }
 
 const APIS: readonly ApiVersion[] = [{ version: API_V1, build: buildV1 }];
 
-/** "1.0.0" (or "1.0.0, 2.1.0"): what this wandr gives, for messages. */
+/** "1.1.0" (or "1.1.0, 2.0.0"): what this wandr gives, for messages. */
 export const SUPPORTED_API = APIS.map((a) => a.version).join(', ');
 
 /** The API version to give a mod whose `api` range is `range`, or undefined when none fits. */
