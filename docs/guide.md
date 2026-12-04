@@ -16,6 +16,10 @@ wandr cursor status
 wandr link <link>       link another computer running wandr (the link `wandr pair` shows there)
 wandr machines          list linked computers
 wandr unlink <id>       forget a linked computer
+wandr mod list          installed mods (see "Mods")
+wandr mod add <folder | git URL>
+wandr mod enable <id>   / disable <id> / remove <id> [--purge]
+wandr mod new <id>      start a mod of your own
 wandr update            install the latest version
 wandr update --beta     switch to beta versions and install the latest
 wandr update --stable   switch back to stable versions only
@@ -136,7 +140,7 @@ Notifications (Settings, Notifications) tell you when an agent finishes a turn o
 | Gemini CLI, OpenCode, Qwen Code (ACP)                  | Experimental | Generic [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol) adapter. Handshake, login path, modes and models checked against the real CLIs; full model turns only against a scripted fake.                                                                       |
 | Grok Build (`grok`), formerly Cursor's CLI             | Experimental | Runs through its ACP server (`grok agent stdio`), or `cursor-agent acp` where only Cursor's CLI is installed. Models, each model's thinking levels, context windows and fast mode are on the bar. Built from Grok Build 2.0.x's documentation and checked against a scripted fake only; never run. |
 | Goose, Kimi, Copilot, Auggie, Cline, Qoder, Vibe (ACP) | Untested     | Presets taken from the ACP registry; never run.                                                                                                                                                                                                                                                    |
-| Any other ACP agent                                    | Experimental | Add it to `agents.json` in the state directory: `{"agents":[{"id":"my-agent","name":"My Agent","command":"my-agent","args":["acp"]}]}`. Read at daemon start.                                                                                                                                      |
+| Any other ACP agent                                    | Experimental | Add it to `agents.json` in the state directory: `{"agents":[{"id":"my-agent","name":"My Agent","command":"my-agent","args":["acp"]}]}`. Read at daemon start. To share one, make it a [mod](#mods).                                                                                                |
 
 The terminal works with anything, so you can always run an agent's own TUI there.
 
@@ -178,6 +182,25 @@ Chats you run in the Cursor app on your computer can show up on your phone, so y
 - **Disconnect:** turn the setting off, or run `wandr cursor disconnect`. Only wandr's hooks are removed.
 
 When wandr is not running, the hooks answer at once and Cursor works as usual. You can't start a Cursor chat from your phone, approve Cursor's tool calls, or change its model; Cursor's hooks don't allow it.
+
+## Mods
+
+A mod adds to wandr: an agent of the picker, slash commands for every chat, tools for agents, rules that approve or deny what agents ask, hooks on every turn, or a theme. They keep working when wandr updates, and what they add is on your phone too.
+
+```sh
+wandr mod add https://github.com/someone/their-mod   # or a folder
+wandr mod list
+wandr mod disable their-mod
+wandr mod remove their-mod
+```
+
+- **Only add mods you trust.** A mod's code runs on your computer as you, like any program you install. `wandr mod add` says what a mod adds and asks before installing it.
+- **Installed and removed only on the computer,** with `wandr mod`. Nothing over the network can add one.
+- **Settings → Mods** lists them with what each adds. The switches are only in wandr opened on the computer itself: a phone sees the list but cannot switch a mod on, since a mod can do anything you can.
+- **A mod that fails** (a broken `mod.json`, a newer API than this wandr has, an agent id that is taken, code that throws) is switched off for this run, with the reason in Settings and `wandr mod list`. wandr and the other mods carry on.
+- Mods live in `~/.wandr/mods/`, what they save in `~/.wandr/mod-data/`. Changes take effect at once, except new code in a mod that already ran: restart wandr for that (Settings says so).
+
+To write one, start with `wandr mod new my-mod` and read [mods.md](mods.md).
 
 ## Architecture
 
