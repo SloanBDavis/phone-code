@@ -16,8 +16,10 @@
       "ignoreDependencies": ["playwright"],
     },
     "packages/protocol": {},
+    "packages/mod-api": {},
     "e2e": {
-      "entry": ["fakes/*.mjs"],
+      // The example mods are loaded by the daemon (tests/mods.spec.ts installs them).
+      "entry": ["fakes/*.mjs", "mods/*/daemon.ts"],
       "project": ["**/*.{ts,mjs}"],
       // push.spec.ts makes a throwaway TLS certificate with the system openssl.
       "ignoreBinaries": ["openssl"],

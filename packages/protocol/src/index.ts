@@ -68,8 +68,8 @@ export interface AgentInfo {
    * default, acceptEdits, plan and bypassPermissions.
    */
   permissionModes?: PermissionMode[];
-  /** Built into wandr, or defined by the user in `agents.json`. */
-  source?: 'builtin' | 'config';
+  /** Built into wandr, defined by the user in `agents.json`, or added by a mod (`ModInfo`). */
+  source?: 'builtin' | 'config' | 'mod';
   /**
    * Why the agent is not usable and what to do about it, in one short line the
    * phone can show ("Not installed. Run: npm i -g @openai/codex", "Log in on
@@ -98,8 +98,11 @@ export interface SlashCommand {
   description?: string;
   /** Hint for arguments, e.g. "[instructions]". */
   argumentHint?: string;
-  /** Where it comes from, for grouping: built into the agent, the project, the user, a plugin, an MCP server. */
-  source?: 'builtin' | 'project' | 'user' | 'plugin' | 'mcp';
+  /**
+   * Where it comes from, for grouping: built into the agent, the project, the user, a plugin,
+   * an MCP server, or a mod (which wandr runs itself, for every agent).
+   */
+  source?: 'builtin' | 'project' | 'user' | 'plugin' | 'mcp' | 'mod';
 }
 
 /**
@@ -318,6 +321,67 @@ export interface HostInfo {
   machines?: MachineInfo[];
   /** Where previews of dev servers are served (`preview.open`). Absent from older daemons. */
   preview?: PreviewInfo;
+  /** The mods installed on this computer (also pushed as `mods` when they change). Absent from older daemons. */
+  mods?: ModInfo[];
+}
+
+// --------------------------------------------------------------------- mods
+
+/**
+ * A mod installed on the computer (`~/.wandr/mods/<id>`, see docs/mods.md):
+ * what it adds and how it is doing. Mods are installed and removed only on
+ * the computer (`wandr mod add`); clients can see them, and switch them on
+ * and off from the computer itself (`ModsList.canManage`).
+ */
+export interface ModInfo {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  /** The user's choice (`mods.enable`, `wandr mod enable|disable`). */
+  enabled: boolean;
+  /**
+   * running  loaded and working
+   * off      switched off by the user
+   * failed   it could not be loaded (`error` says why); switched off until wandr starts again
+   */
+  state: 'running' | 'off' | 'failed';
+  /** Why it failed to load. */
+  error?: string;
+  /** What it adds (from its manifest, and once running, what its code registered). */
+  adds: ModAdds;
+  /** How many times its hooks, commands, policies or harnesses threw since it started. */
+  errors?: number;
+  /** The last of those errors. */
+  lastError?: string;
+  /** Its stylesheet, a path on the daemon (`/mods/<id>/theme.css?v=…`), while it runs. */
+  theme?: string;
+  /** Its code changed since this wandr loaded it: the new code runs after wandr restarts. */
+  restart?: boolean;
+}
+
+export interface ModAdds {
+  harnesses: Array<{ id: string; name: string }>;
+  commands: string[];
+  /** MCP servers it gives agents, by name. */
+  tools: string[];
+  /** 'turnStart', 'turnEnd', 'permissions' */
+  hooks: string[];
+  theme: boolean;
+  /** It runs code of its own in the daemon. */
+  code: boolean;
+}
+
+/** `mods.list` and `mods.enable`. */
+export interface ModsList {
+  mods: ModInfo[];
+  /**
+   * This connection may switch mods on and off: it comes from the computer
+   * itself (the Mac app, or a browser there), not through a proxy or the network.
+   */
+  canManage: boolean;
+  /** Where mods are installed on the computer. */
+  dir: string;
 }
 
 /**
@@ -519,6 +583,8 @@ export interface PermissionItem extends ItemBase {
   status: 'pending' | 'allowed' | 'denied' | 'cancelled';
   /** Whether "always allow" is offered for this request. */
   canAllowAlways?: boolean;
+  /** Answered by a mod's permission policy, not by the user: the mod's name. */
+  decidedBy?: string;
   /**
    * False when the agent cannot receive a reason with a denial (ACP agents),
    * so "deny with feedback" is not offered. Absent means it can.
@@ -685,6 +751,13 @@ export type ClientMessage =
   | { t: 'session.archive'; id: string; sessionId: string; archived: boolean }
   /** Slash commands available in a session right now. Result: SlashCommand[] */
   | { t: 'session.commands'; id: string; sessionId: string }
+  /** The computer's mods, and whether this connection may switch them. Result: ModsList */
+  | { t: 'mods.list'; id: string }
+  /**
+   * Switches a mod on or off; it takes effect at once. Only from the computer itself
+   * (`ModsList.canManage`); refused otherwise. Result: ModsList
+   */
+  | { t: 'mods.enable'; id: string; mod: string; enabled: boolean }
   // --- subscriptions
   | { t: 'sub'; sessionId: string; afterSeq?: number }
   | { t: 'unsub'; sessionId: string }
@@ -1026,6 +1099,8 @@ export type ServerMessage =
   | { t: 'res'; id: string; ok: false; error: string }
   /** Full session list, sent after `ready` and on every change. Newest activity first. */
   | { t: 'sessions'; sessions: SessionInfo[] }
+  /** The computer's mods changed (switched, added, removed, failing): `HostInfo.mods` as it is now. */
+  | { t: 'mods'; mods: ModInfo[] }
   // --- chat
   | { t: 'chat.snapshot'; sessionId: string; seq: number; items: ChatItem[] }
   | { t: 'chat.item'; sessionId: string; seq: number; item: ChatItem }
@@ -1133,6 +1208,8 @@ export interface RpcResults {
   'history.list': ResumableSession[];
   'session.archive': SessionInfo;
   'session.commands': SlashCommand[];
+  'mods.list': ModsList;
+  'mods.enable': ModsList;
   'chat.send': { itemId: string };
   'chat.stopTask': undefined;
   'push.subscribe': undefined;

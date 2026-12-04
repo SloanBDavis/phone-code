@@ -1,0 +1,18 @@
+{
+  "name": "@wandr/mod-api",
+  "version": "1.0.0",
+  "description": "Types of the wandr mod API (docs/mods.md).",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p . --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}
