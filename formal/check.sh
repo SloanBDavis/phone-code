@@ -12,24 +12,18 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TOOLS="$HERE/.tools"
-JAR="$TOOLS/tla2tools.jar"
-TLA_VERSION="1.8.0"
-JAR_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
-JAR_SHA256="fdffef247f563ef6edbfd44958d2a82db79e7564e07cb673262d896353fa6713"
+# TLC itself, kept here: the project's "v1.8.0" download is rebuilt from time to time, so
+# a checksum of it does not hold for long. A newer build goes in with its checksum here,
+# once every config behaves as expected with it. MIT licensed (github.com/tlaplus/tlaplus).
+JAR="$HERE/vendor/tla2tools.jar"
+JAR_SHA256="05d7411488abe0abaa2a9f6c8cbb2a1cfa5003e25775b3b8e4c80999bb32f63e"
 JAVA="${JAVA:-java}"
 WORKERS="${TLC_WORKERS:-auto}"
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
-if [[ ! -f "$JAR" ]]; then
-  mkdir -p "$TOOLS"
-  echo "Downloading tla2tools.jar v$TLA_VERSION from github.com/tlaplus/tlaplus ..."
-  curl -fsSL --retry 3 -o "$JAR.part" "$JAR_URL"
-  mv "$JAR.part" "$JAR"
-fi
 if [[ "$(sha256 "$JAR")" != "$JAR_SHA256" ]]; then
-  echo "tla2tools.jar checksum mismatch (expected v$TLA_VERSION); delete $JAR and retry" >&2
+  echo "formal/vendor/tla2tools.jar is not the build this script was checked with: put its checksum in JAR_SHA256 once every config behaves as expected with it" >&2
   exit 2
 fi
 

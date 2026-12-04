@@ -9,8 +9,9 @@ runs web pages in the user's browser, and may see the QR or steal a token.
 TLA+ specifications of the three pieces of protocol logic that are easy to
 get wrong and hard to test, checked with TLC. They model the daemon as it is
 implemented (each action names the file and function it stands for), not an
-idealized design. Running `formal/check.sh` downloads `tla2tools.jar` (v1.8.0,
-pinned by SHA-256) into `formal/.tools/` and checks every config. It exits
+idealized design. Running `formal/check.sh` checks every config with the TLC kept in
+`formal/vendor/tla2tools.jar` (a v1.8.0 build, pinned by SHA-256: the project
+rebuilds the file behind its v1.8.0 download, so it is kept here). It exits
 non-zero on any unexpected result.
 
 ```

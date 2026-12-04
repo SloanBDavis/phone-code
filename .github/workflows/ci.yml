@@ -57,14 +57,26 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium-webkit
       # WebKit runs the Safari smoke project (e2e/tests/webkit.spec.ts).
+      # Ubuntu's package mirrors sometimes stall (once for 24 minutes, the whole job's time):
+      # each try gets 5 minutes, and a stalled one is stopped and tried again.
       - name: Install Chromium and WebKit
         if: steps.pw-cache.outputs.cache-hit != 'true'
         working-directory: e2e
-        run: bunx playwright install --with-deps chromium webkit
+        run: |
+          for try in 1 2 3; do
+            timeout --kill-after=15 300 bunx playwright install --with-deps chromium webkit && exit 0
+            echo "::warning::installing the browsers stopped (try $try of 3)"
+          done
+          exit 1
       - name: Install browser system dependencies
         if: steps.pw-cache.outputs.cache-hit == 'true'
         working-directory: e2e
-        run: bunx playwright install-deps chromium webkit
+        run: |
+          for try in 1 2 3; do
+            timeout --kill-after=15 300 bunx playwright install-deps chromium webkit && exit 0
+            echo "::warning::installing the browsers' system packages stopped (try $try of 3)"
+          done
+          exit 1
       - run: bun run e2e
       - name: Upload test results
         if: failure()
