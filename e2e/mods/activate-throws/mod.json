@@ -1,0 +1,8 @@
+{
+  "id": "activate-throws",
+  "name": "Throws on Start",
+  "version": "1.0.0",
+  "description": "Its activate() fails.",
+  "api": "^1",
+  "daemon": "daemon.ts"
+}

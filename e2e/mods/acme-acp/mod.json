@@ -1,0 +1,15 @@
+{
+  "id": "acme-acp",
+  "name": "Acme Agent",
+  "version": "1.0.0",
+  "description": "An ACP agent added by its manifest alone: no code.",
+  "api": "^1",
+  "harnesses": [
+    {
+      "id": "acme",
+      "name": "Acme",
+      "command": "fake-acp.mjs",
+      "monogram": "Ac"
+    }
+  ]
+}

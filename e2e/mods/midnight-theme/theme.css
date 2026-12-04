@@ -1,0 +1,14 @@
+/* Midnight: wandr's own tokens, retinted (docs/mods.md, "Themes"). */
+:root[data-theme='dark'] {
+  --ink: #a78bfa;
+  --on-ink: #1e1036;
+  --bg: #0c0a1a;
+  --bg-grouped: #0c0a1a;
+  --cell: #17142b;
+  --cell-pressed: #211d3b;
+}
+
+:root[data-theme='light'] {
+  --ink: #6d28d9;
+  --on-ink: #ffffff;
+}

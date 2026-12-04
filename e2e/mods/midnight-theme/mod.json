@@ -1,0 +1,8 @@
+{
+  "id": "midnight-theme",
+  "name": "Midnight",
+  "version": "1.0.0",
+  "description": "A violet accent, in light and dark.",
+  "api": "^1",
+  "theme": "theme.css"
+}

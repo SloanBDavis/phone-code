@@ -1,0 +1,8 @@
+{
+  "id": "hook-throws",
+  "name": "Faulty Hook",
+  "version": "1.0.0",
+  "description": "Runs, but its turnEnd hook throws every time.",
+  "api": "^1",
+  "daemon": "daemon.ts"
+}

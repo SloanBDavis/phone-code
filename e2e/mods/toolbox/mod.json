@@ -1,0 +1,8 @@
+{
+  "id": "toolbox",
+  "name": "Toolbox",
+  "version": "0.3.0",
+  "description": "Approves safe commands, keeps a log of turns, adds /shout and /turns, and a tool for agents.",
+  "api": "^1",
+  "daemon": "daemon.ts"
+}

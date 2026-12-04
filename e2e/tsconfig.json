@@ -6,6 +6,6 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["playwright.config.ts", "lib/**/*.ts", "tests/**/*.ts"],
+  "include": ["playwright.config.ts", "lib/**/*.ts", "tests/**/*.ts", "mods/**/*.ts"],
   "exclude": ["node_modules", "test-results"]
 }

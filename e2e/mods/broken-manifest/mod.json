@@ -1,0 +1,8 @@
+{
+  "id": "broken-manifest",
+  "name": "Broken Manifest",
+  "version": "1.0.0",
+  "description": "Names a stylesheet it does not have.",
+  "api": "^1",
+  "theme": "missing.css"
+}

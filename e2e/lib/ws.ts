@@ -7,14 +7,22 @@ import { parse, record } from './json.ts';
 
 export type Frame = Record<string, unknown> & { t: string };
 
+/** Node's and Bun's WebSocket also take request headers (what a proxy in front of the daemon adds). */
+type WebSocketWithHeaders = new (url: string, init?: { headers?: Record<string, string> }) => WebSocket;
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runtime's constructor takes these options
+const Socket = WebSocket as unknown as WebSocketWithHeaders;
+
 export class WsClient {
   readonly frames: Frame[] = [];
   closeCode: number | undefined;
   private readonly ws: WebSocket;
   private waiters: Array<() => void> = [];
 
-  private constructor(daemon: Daemon) {
-    this.ws = new WebSocket(`${daemon.url.replace(/^http/, 'ws')}/ws`);
+  private constructor(daemon: Daemon, headers?: Record<string, string>) {
+    this.ws = new Socket(
+      `${daemon.url.replace(/^http/, 'ws')}/ws`,
+      headers === undefined ? undefined : { headers },
+    );
     this.ws.addEventListener('message', (e) => {
       const f = record(parse(String(e.data)));
       this.frames.push({ ...f, t: String(f['t']) });
@@ -31,8 +39,8 @@ export class WsClient {
   }
 
   /** Opens a socket; resolves once it is open, or with the close code if it is refused. */
-  static async open(daemon: Daemon): Promise<WsClient> {
-    const c = new WsClient(daemon);
+  static async open(daemon: Daemon, headers?: Record<string, string>): Promise<WsClient> {
+    const c = new WsClient(daemon, headers);
     await new Promise<void>((resolve) => {
       c.ws.addEventListener('open', () => resolve());
       c.ws.addEventListener('error', () => resolve());
@@ -41,9 +49,9 @@ export class WsClient {
     return c;
   }
 
-  /** Opens a socket and authenticates with `token`; throws unless the daemon says ready. */
-  static async connect(daemon: Daemon, token: string): Promise<WsClient> {
-    const c = await WsClient.open(daemon);
+  /** Opens a socket and authenticates with `token`; throws unless the daemon says ready. `headers`: on the upgrade. */
+  static async connect(daemon: Daemon, token: string, headers?: Record<string, string>): Promise<WsClient> {
+    const c = await WsClient.open(daemon, headers);
     c.send({ t: 'hello', v: 1, token });
     await c.waitFor((f) => f.t === 'ready');
     return c;
