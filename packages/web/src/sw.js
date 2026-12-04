@@ -37,6 +37,8 @@ const bypass = (url) =>
   url.origin !== self.location.origin ||
   url.pathname.startsWith('/api') ||
   url.pathname.startsWith('/ws') ||
+  // Mods' stylesheets: whatever the computer runs now, never a cached one.
+  url.pathname.startsWith('/mods/') ||
   url.pathname === '/manifest.webmanifest' ||
   url.pathname === '/sw.js';
 

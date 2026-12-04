@@ -981,6 +981,11 @@ export class DemoTransport implements Transport {
         this.ok(msg.id, sim.info);
         return;
       }
+      case 'mods.list':
+      case 'mods.enable':
+        // The simulated computer runs no mods.
+        this.fail(msg.id, 'The demo computer has no mods');
+        return;
       case 'file.read':
         // The simulated computer has no files on disk.
         this.fail(msg.id, 'That file is on your computer');

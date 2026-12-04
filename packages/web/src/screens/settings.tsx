@@ -29,6 +29,7 @@ import { GlassButton } from '../ui/glass';
 import { Glyph, agentGlyph } from '../ui/glyph';
 import { Icon, Spinner } from '../ui/icons';
 import { alertDialog, toast } from '../ui/overlay';
+import { ModsSection } from './settings-mods';
 
 const PLATFORM: Record<string, string> = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' };
 
@@ -559,6 +560,7 @@ export default function ComputerSheet({ close }: { close: () => void }): JSX.Ele
 
         {h?.cursor?.installed && <CursorSection connected={h.cursor.connected} />}
         <MachinesSection />
+        {!demo && <ModsSection />}
 
         <section class="section">
           <h2 class="section-head">Notifications</h2>

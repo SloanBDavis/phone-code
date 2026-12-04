@@ -1,6 +1,7 @@
-import { signal, type Signal } from '@preact/signals';
+import { effect, signal, type Signal } from '@preact/signals';
 import type { SlashCommand } from '@wandr/protocol';
 import { client } from './client';
+import { host } from './state';
 
 /**
  * Slash commands a session accepts (`session.commands`), fetched when the
@@ -14,6 +15,12 @@ interface Entry {
 }
 
 const cache = new Map<string, Entry>();
+
+// The mods changed (their commands are every chat's): each list is asked for again when next shown.
+effect(() => {
+  void host.value?.mods;
+  for (const e of cache.values()) e.at = 0;
+});
 
 export function sessionCommands(sessionId: string, refresh = false): Signal<SlashCommand[] | null> {
   let e = cache.get(sessionId);
@@ -42,6 +49,7 @@ export type PaletteCommand = Omit<SlashCommand, 'source'> & { source?: SlashComm
 
 const ORDER: Array<NonNullable<PaletteCommand['source']> | 'other'> = [
   'wandr',
+  'mod',
   'project',
   'user',
   'plugin',
@@ -52,6 +60,7 @@ const ORDER: Array<NonNullable<PaletteCommand['source']> | 'other'> = [
 
 export const SOURCE_LABEL: Record<(typeof ORDER)[number], string> = {
   wandr: 'wandr',
+  mod: 'Mods',
   project: 'This project',
   user: 'Yours',
   plugin: 'Plugins',

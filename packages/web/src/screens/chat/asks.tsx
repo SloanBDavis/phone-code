@@ -82,7 +82,11 @@ export function PermissionCard({
   if (p.status !== 'pending') {
     const label = p.status === 'allowed' ? 'Allowed' : p.status === 'denied' ? 'Denied' : 'Cancelled';
     return (
-      <div class={`perm-resolved ps-${p.status}`} data-testid="chat-item-permission" data-status={p.status}>
+      <div
+        class={`perm-resolved ps-${p.status}${p.decidedBy === undefined ? '' : ' by-mod'}`}
+        data-testid="chat-item-permission"
+        data-status={p.status}
+      >
         <Icon name={p.status === 'allowed' ? 'check' : 'close'} size={14} stroke={2.6} />
         {plan ? (
           <span>
@@ -99,6 +103,11 @@ export function PermissionCard({
             </span>
             <code>{p.title}</code>
           </>
+        )}
+        {p.decidedBy !== undefined && (
+          <span class="perm-by" data-testid="permission-decided-by">
+            by {p.decidedBy}
+          </span>
         )}
       </div>
     );

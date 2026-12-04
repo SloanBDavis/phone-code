@@ -308,6 +308,19 @@ class Client {
       case 'error':
       case 'pong':
         return;
+      case 'mods': {
+        // A mod came, went or failed: its agents and commands change with it.
+        const h = host.peek();
+        if (h) host.value = { ...h, mods: m.mods };
+        this.rpc({ t: 'host.info' }).then(
+          (next) => {
+            host.value = next;
+            return next;
+          },
+          () => undefined,
+        );
+        return;
+      }
       case 'sessions':
       case 'chat.snapshot':
       case 'chat.item':

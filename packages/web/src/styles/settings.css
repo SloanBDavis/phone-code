@@ -137,3 +137,68 @@
 .cell-action.destructive {
   color: var(--danger);
 }
+
+/* ------------------------------------------------------------ mods */
+
+.mod-row {
+  align-items: flex-start;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.mod-row > .cell-icon,
+.mod-row > .switch,
+.mod-row > .cell-value {
+  margin-top: 1px;
+}
+
+.mod-row > .cell-value {
+  line-height: 31px;
+}
+
+.mod-icon.failed {
+  color: var(--attention);
+  background: var(--attention-soft);
+}
+
+.mod-row.off .cell-title {
+  color: var(--label-2);
+}
+
+.mod-version {
+  color: var(--label-3);
+  font-size: 15px;
+}
+
+.cell-main > .mod-text {
+  margin-top: 2px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mod-error {
+  color: var(--danger);
+}
+
+.mod-warn {
+  color: var(--attention);
+}
+
+.mod-adds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.mod-chip {
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--label-2);
+  font: 500 12.5px/1.3 var(--font);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

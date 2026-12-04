@@ -83,8 +83,9 @@
 }
 
 /* An allowed permission is the call that follows it in the transcript: saying
-   "Allowed" under each one is noise. Denied and cancelled ones still show. */
-.perm-resolved.ps-allowed {
+   "Allowed" under each one is noise. Denied and cancelled ones still show, and
+   so does one a mod allowed: you did not. */
+.perm-resolved.ps-allowed:not(.by-mod) {
   display: none;
 }
 
