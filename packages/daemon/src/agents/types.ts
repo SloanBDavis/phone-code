@@ -188,8 +188,8 @@ export interface AgentAdapter {
    * conversation's text with its first message instead.
    */
   canFork?: boolean;
-  /** Where an ACP agent's entry comes from. */
-  source?: 'builtin' | 'config';
+  /** Where an ACP agent's entry comes from; 'mod' for any harness a mod adds. */
+  source?: 'builtin' | 'config' | 'mod';
   /** Stopping a turn also stops what it runs in the background (AgentInfo.stopsBackground). */
   stopsBackground?: boolean;
   /** A message sent while it works goes out after its current step (AgentInfo.stepMessages). */

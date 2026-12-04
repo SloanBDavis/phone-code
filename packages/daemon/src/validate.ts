@@ -283,6 +283,10 @@ function parseObject(o: Obj): ClientMessage {
       };
     case 'machines.link':
       return { t, id: str(o, 'id', ID_MAX, 1), url: str(o, 'url', 4096, 1) };
+    case 'mods.list':
+      return { t, id: str(o, 'id', ID_MAX, 1) };
+    case 'mods.enable':
+      return { t, id: str(o, 'id', ID_MAX, 1), mod: str(o, 'mod', 64, 1), enabled: bool(o, 'enabled') };
     case 'machines.unlink':
       return { t, id: str(o, 'id', ID_MAX, 1), machine: str(o, 'machine', 32, 1) };
     case 'history.list': {

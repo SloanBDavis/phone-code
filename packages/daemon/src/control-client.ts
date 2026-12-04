@@ -1,5 +1,5 @@
 /** CLI side of the local control endpoint (`wandr pair|devices|revoke`). */
-import type { MachineInfo, UnlinkResult } from '@wandr/protocol';
+import type { MachineInfo, ModInfo, UnlinkResult } from '@wandr/protocol';
 import type { PublicDevice } from './auth/devices.ts';
 import type { DelegateState } from './machines/delegate.ts';
 import { statePaths } from './config.ts';
@@ -94,6 +94,25 @@ export class ControlClient {
     const r = await this.call('GET', '/_control/devices');
     const list: unknown = isRecord(r) ? r['devices'] : undefined;
     return Array.isArray(list) ? list.filter(isPublicDevice) : [];
+  }
+
+  /** The mods, as the daemon runs them. */
+  async mods(): Promise<ModInfo[]> {
+    const r = await this.call('GET', '/_control/mods');
+    const list: unknown = isRecord(r) ? r['mods'] : undefined;
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the daemon's own answer
+    return Array.isArray(list) ? (list as ModInfo[]) : [];
+  }
+
+  /**
+   * Has the daemon load the mods again (after `wandr mod …` changed them); the
+   * mods as they are then. `retry`: a mod that failed, to try again.
+   */
+  async reloadMods(retry?: string): Promise<ModInfo[]> {
+    const r = await this.call('POST', '/_control/mods/reload', retry === undefined ? {} : { retry }, 60_000);
+    const list: unknown = isRecord(r) ? r['mods'] : undefined;
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the daemon's own answer
+    return Array.isArray(list) ? (list as ModInfo[]) : [];
   }
 
   /** The computers linked to this one. */

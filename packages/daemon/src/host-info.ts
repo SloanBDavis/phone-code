@@ -8,12 +8,14 @@ import type {
   AgentKind,
   ConnectionInfo,
   HostInfo,
+  ModInfo,
   PreviewInfo,
   SlashCommand,
 } from '@wandr/protocol';
 import { agentDisplayName, listAdapters, type AdapterRegistry, type AgentAdapter } from './agents/types.ts';
 import { DAEMON_VERSION } from './config.ts';
 import { log } from './log.ts';
+import { withModCommands } from './mods/commands.ts';
 
 export function userShell(): string {
   const shell = process.env['SHELL'];
@@ -106,7 +108,7 @@ async function detectAll(adapters: AdapterRegistry): Promise<AgentInfo[]> {
     if (d.permissionModes !== undefined) info.permissionModes = d.permissionModes;
     if (d.commands !== undefined) info.commands = d.commands;
     if (d.setupHint !== undefined) info.setupHint = d.setupHint;
-    if (impl === 'acp') info.source = a.source ?? 'builtin';
+    if (impl === 'acp' || a.source === 'mod') info.source = a.source ?? 'builtin';
     if (a.stopsBackground === true) info.stopsBackground = true;
     if (a.stepMessages === true) info.stepMessages = true;
     return info;
@@ -130,6 +132,8 @@ export class HostInfoProvider {
   private redetecting: Promise<void> | undefined;
   private connection: ConnectionInfo | undefined;
   private preview: PreviewInfo | undefined;
+  /** The mods, and the slash commands they add to every agent (set by the daemon). */
+  mods: { list(): ModInfo[]; commands(): SlashCommand[] } | undefined;
 
   constructor(private readonly adapters: AdapterRegistry) {
     this.base = {
@@ -161,6 +165,18 @@ export class HostInfoProvider {
   async commandsFor(agent: AgentId): Promise<SlashCommand[] | undefined> {
     const a = (await this.catalog).find((x) => x.id === agent);
     return a?.commands ?? (a?.impl === 'acp' ? rememberedOptions(a.id)?.commands : undefined);
+  }
+
+  /** Looks for the agents again now: a mod added or took away a harness. */
+  async redetect(): Promise<void> {
+    this.detectedAt = Date.now();
+    const next = detectAll(this.adapters);
+    const done = next.then(() => {
+      this.catalog = next;
+      return undefined;
+    });
+    this.redetecting = done;
+    await done;
   }
 
   /**
@@ -196,6 +212,11 @@ export class HostInfoProvider {
       if (info.commands === undefined && kept.commands !== undefined) info.commands = kept.commands;
       return info;
     });
+    // The mods' commands work with every agent, in a new chat too.
+    const modCommands = this.mods?.commands() ?? [];
+    if (modCommands.length > 0)
+      for (const [i, a] of catalog.entries())
+        catalog[i] = { ...a, commands: withModCommands(modCommands, a.commands ?? []) };
     // `agents` keeps its old shape (native kinds only) for older clients.
     const agents: AgentAvailability[] = catalog.flatMap((a) =>
       a.impl === 'native' && isLegacyKind(a.id)
@@ -216,6 +237,7 @@ export class HostInfoProvider {
       cursor: await cursorStatus(),
       ...(this.connection === undefined ? {} : { connection: this.connection }),
       ...(this.preview === undefined ? {} : { preview: this.preview }),
+      ...(this.mods === undefined ? {} : { mods: this.mods.list() }),
     };
   }
 }

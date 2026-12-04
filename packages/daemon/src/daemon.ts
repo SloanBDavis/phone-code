@@ -31,7 +31,9 @@ import { SessionManager } from './sessions/manager.ts';
 import { ScreenWorker } from './sessions/screen.ts';
 import { randomId, readJson, writeFileAtomic } from './util/files.ts';
 import { isRecord } from './util/guards.ts';
+import { ACP_PRESETS, RESERVED_AGENT_IDS } from './agents/acp/config.ts';
 import { CURSOR_APP, CursorBridge } from './agents/cursor-app/index.ts';
+import { ModHost } from './mods/host.ts';
 import { refreshCursor } from './cursor/hooks.ts';
 import { ConnectionRegistry, SESSIONS_TOPIC, type ClientContext, type WsData } from './ws-client.ts';
 
@@ -179,7 +181,31 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   prWatcher.start();
   // A Cursor connected by an older wandr: its hook script and timeout follow this version.
   void refreshCursor().catch((err: unknown) => log.warn('could not update the Cursor hooks', err));
+  // Mods (mods/host.ts) add their harnesses to `adapters`, before anything lists the agents.
+  const hostRef: { current?: HostInfoProvider } = {};
+  const mods = new ModHost({
+    home,
+    adapters,
+    // wandr's own agents' ids (agents.json's may be taken by nothing else either: they are in `adapters`).
+    reserved: new Set([
+      ...Object.values(adapters).flatMap((a) => (a.source === 'config' ? [] : [a.kind])),
+      ...RESERVED_AGENT_IDS,
+      ...ACP_PRESETS.flatMap((p) => (p.formerIds ?? []).concat(p.id)),
+    ]),
+    async changed() {
+      // Looking for the agents again starts first (a harness came or went): clients that
+      // ask for them on hearing of it (`host.info`) get the new list.
+      const detecting = hostRef.current?.redetect();
+      serverRef.current?.publish(SESSIONS_TOPIC, JSON.stringify({ t: 'mods', mods: mods.list() }));
+      await detecting;
+    },
+    stopAgents: (agents) => manager.stopAgents(agents),
+  });
+  await mods.reload();
+  manager.mods = mods;
   const host = new HostInfoProvider(adapters);
+  hostRef.current = host;
+  host.mods = mods;
   manager.catalogCommands = (agent) => host.commandsFor(agent);
   const pairing = new PairingCodes();
   const registry = new ConnectionRegistry();
@@ -223,6 +249,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     hub,
     delegation: new Delegation(manager, hub, host.short.name),
     sessions: () => allSessions(manager.list()),
+    mods,
   };
   // wandr's tools for the agents it starts (machines/mcp.ts): `wandr mcp`, this same executable.
   if (!envFlag('WANDR_NO_AGENT_TOOLS')) {
@@ -231,8 +258,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
       : { command: process.execPath, args: [join(import.meta.dir, 'cli.ts'), 'mcp'] };
     manager.agentTools = (chatId) => [
       { name: 'wandr', ...self, env: { WANDR_HOME: paths.root, WANDR_CHAT: chatId } },
+      ...mods.tools(),
     ];
-  }
+  } else manager.agentTools = () => mods.tools();
 
   // The link carries the long form of the code (never rate limited); the banner shows the typed form.
   const pairUrlFor = (link: string): string => `${publicUrl}/#/pair?c=${encodeURIComponent(link)}`;
@@ -341,6 +369,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
       prWatcher.stop();
       hub.close();
       await manager.shutdown();
+      await mods.stop();
       ScreenWorker.shared().terminate();
       await devices.flush();
       await rm(paths.control, { force: true });

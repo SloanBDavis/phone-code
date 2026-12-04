@@ -186,6 +186,8 @@ export class RemoteMachine {
         this.events.error?.(msg);
         return;
       case 'pong':
+      // Its mods are its own: they change nothing on this computer.
+      case 'mods':
         return;
       case 'chat.snapshot':
       case 'chat.item':

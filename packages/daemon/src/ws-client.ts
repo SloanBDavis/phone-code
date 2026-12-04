@@ -4,6 +4,8 @@ import {
   type ClientMessage,
   type ErrorCode,
   type HostInfo,
+  type ModInfo,
+  type ModsList,
   type PreviewInfo,
   type PreviewServer,
   type PreviewTicket,
@@ -45,6 +47,11 @@ const SOFT_BUFFER_LIMIT = 1_000_000;
 export interface WsData {
   connId: number;
   ip: string;
+  /**
+   * Opened on this computer itself: from loopback, through no proxy, to a loopback
+   * name. Phones reach wandr through a proxy (or over the network), so they never are.
+   */
+  local: boolean;
   conn?: Connection;
 }
 
@@ -61,6 +68,14 @@ export interface ClientContext {
   /** Every session the app lists: this computer's and the linked ones'. */
   sessions(): SessionInfo[];
   previews: { scanner: PortScanner; auth: PreviewAuth; info: () => PreviewInfo };
+  /** The mods: anyone signed in sees them; only this computer itself switches them. */
+  mods: {
+    readonly dir: string;
+    list(): ModInfo[];
+    setEnabled(id: string, enabled: boolean): Promise<void>;
+    reload(retry?: string): Promise<void>;
+    themeFile(id: string): string | undefined;
+  };
 }
 
 class RpcError extends UserError {}
@@ -300,6 +315,10 @@ export class Connection implements Subscriber {
           this.send({ t: 'res', id, ok: false, error: known ? err.message : 'internal error' });
         },
       );
+  }
+
+  private modsList(): ModsList {
+    return { mods: this.ctx.mods.list(), canManage: this.ws.data.local, dir: this.ctx.mods.dir };
   }
 
   /** The repository a session's folder is in; fails when it is in none. */
@@ -548,6 +567,18 @@ export class Connection implements Subscriber {
           ...(await this.ctx.host.refreshed()),
           machines: this.ctx.hub.machines(),
         }));
+        return;
+      case 'mods.list':
+        this.rpc(msg.id, () => this.modsList());
+        return;
+      case 'mods.enable':
+        this.rpc(msg.id, async () => {
+          // A mod runs as you, with all your access: only someone at this computer turns one on.
+          if (!this.ws.data.local)
+            throw new RpcError('Mods are switched on and off on the computer itself, not from a phone.');
+          await this.ctx.mods.setEnabled(msg.mod, msg.enabled);
+          return this.modsList();
+        });
         return;
       case 'machines.link':
         this.rpc(msg.id, () => this.ctx.hub.add(msg.url));

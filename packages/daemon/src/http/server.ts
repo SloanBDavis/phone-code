@@ -261,6 +261,16 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
         return json({ error: err instanceof UserError ? err.message : 'failed' });
       }
     }
+    // The CLI changed the mods (`wandr mod …`): load them again. `retry`: a failed one to try again.
+    if (path === '/_control/mods' && req.method === 'GET') return json({ mods: opts.client.mods.list() });
+    if (path === '/_control/mods/reload' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const retry = body?.['retry'];
+      // Stopping a mod's chats and running activate() can take longer than the idle timeout.
+      server.timeout(req, 0);
+      await opts.client.mods.reload(typeof retry === 'string' ? retry : undefined);
+      return json({ mods: opts.client.mods.list() });
+    }
     if (path === '/_control/revoke' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const id = body?.['id'];
@@ -271,6 +281,19 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
       return json({ revoked: result?.revoked ?? null, also: result?.also ?? [] });
     }
     return json({ error: 'not found' }, 404);
+  }
+
+  async function modTheme(id: string): Promise<Response> {
+    const file = opts.client.mods.themeFile(id);
+    const body = file === undefined ? undefined : Bun.file(file);
+    if (body === undefined || !(await body.exists())) return new Response('Not found', { status: 404 });
+    return new Response(body, {
+      headers: {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'text/css; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      },
+    });
   }
 
   /** wandr's tools for agents (machines/mcp.ts), through the control endpoint. */
@@ -353,7 +376,9 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
         return new Response('Forbidden origin', { status: 403 });
       }
       connCounter += 1;
-      if (server.upgrade(req, { data: { connId: connCounter, ip } })) return undefined;
+      const host = hostnameOf(req.headers.get('host') ?? '');
+      const local = isLoopbackIp(ip) && !isProxied(req) && host !== undefined && isLoopbackHost(host);
+      if (server.upgrade(req, { data: { connId: connCounter, ip, local } })) return undefined;
       return new Response('Expected a websocket', { status: 426 });
     }
     if (path.startsWith('/_control/')) {
@@ -385,6 +410,9 @@ export function startServer(opts: ServerOptions): Bun.Server<WsData> {
     if (req.method !== 'GET' && req.method !== 'HEAD')
       return new Response('Method not allowed', { status: 405 });
     if (path === '/manifest.webmanifest') return serveManifest(url, opts.assets);
+    // A running mod's stylesheet (a theme): public like the app's own CSS, and never cached.
+    const themed = /^\/mods\/([a-z0-9][a-z0-9._-]{0,63})\/theme\.css$/.exec(path)?.[1];
+    if (themed !== undefined) return modTheme(themed);
     // Previews have an origin of their own (preview/server.ts); here /p/ is nothing, not the app.
     if (path === '/p' || path.startsWith('/p/')) return json({ error: 'not found' }, 404);
     return serveStatic(req, path, opts.assets);

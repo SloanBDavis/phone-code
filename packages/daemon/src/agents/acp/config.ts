@@ -40,7 +40,7 @@ export interface AcpAgentConfig {
   env: Record<string, string>;
   /** Arguments that print the version (default `--version`); `null` skips the version probe. */
   versionArgs: string[] | null;
-  source: 'builtin' | 'config';
+  source: 'builtin' | 'config' | 'mod';
   /** Two letters for its glyph when the id's first two read badly ("Oc" for OpenCode). */
   monogram?: string;
   /** Arguments of the agent's terminal sign-in, for the "log in first" notice when it advertises none. */
@@ -224,10 +224,34 @@ function stringMap(v: unknown): Record<string, string> {
   return out;
 }
 
-function readUserEntries(
-  file: string,
-  reserved: ReadonlySet<string>,
-): Array<Partial<AcpAgentConfig> & { id: string; disabled?: boolean }> {
+/** An `agents.json` entry (or a mod's `harnesses` entry): what it sets of an agent. */
+export type AgentEntry = Partial<AcpAgentConfig> & { id: string; disabled?: boolean };
+
+/**
+ * One entry of `agents.json`, or of a mod's `harnesses` (the same shape), checked:
+ * the entry, or why it is not one.
+ */
+export function parseAgentEntry(e: unknown): AgentEntry | string {
+  if (!isRec(e)) return 'not an object';
+  const id = str(e['id'])?.trim().toLowerCase();
+  if (id === undefined || !ID_RE.test(id)) return `invalid id ${JSON.stringify(e['id'])} (use [a-z0-9._-])`;
+  const entry: AgentEntry = { id };
+  const name = str(e['name'])?.trim();
+  if (name) entry.name = name.slice(0, 60);
+  const command = str(e['command'])?.trim();
+  if (command) entry.command = command;
+  if (Array.isArray(e['args'])) entry.args = arr(e['args']).filter((a): a is string => typeof a === 'string');
+  if (isRec(e['env'])) entry.env = stringMap(e['env']);
+  if (e['versionArgs'] === null) entry.versionArgs = null;
+  else if (Array.isArray(e['versionArgs']))
+    entry.versionArgs = arr(e['versionArgs']).filter((a): a is string => typeof a === 'string');
+  const monogram = str(e['monogram'])?.trim();
+  if (monogram !== undefined && /^\S{1,2}$/u.test(monogram)) entry.monogram = monogram;
+  if (e['disabled'] === true) entry.disabled = true;
+  return entry;
+}
+
+function readUserEntries(file: string, reserved: ReadonlySet<string>): AgentEntry[] {
   let raw: string;
   try {
     raw = readFileSync(file, 'utf8');
@@ -242,34 +266,25 @@ function readUserEntries(
     return [];
   }
   const list = Array.isArray(data) ? data : isRec(data) ? arr(data['agents']) : [];
-  const out: Array<Partial<AcpAgentConfig> & { id: string; disabled?: boolean }> = [];
+  const out: AgentEntry[] = [];
   for (const e of list) {
     if (!isRec(e)) continue;
-    const id = str(e['id'])?.trim().toLowerCase();
-    if (id === undefined || !ID_RE.test(id)) {
-      log.warn(`ignoring agents.json entry with invalid id ${JSON.stringify(e['id'])} (use [a-z0-9._-])`);
+    const entry = parseAgentEntry(e);
+    if (typeof entry === 'string') {
+      log.warn(`ignoring agents.json entry with ${entry}`);
       continue;
     }
-    if (reserved.has(id)) {
-      log.warn(`ignoring agents.json entry "${id}": that id is reserved (native adapter or terminal)`);
+    if (reserved.has(entry.id)) {
+      log.warn(`ignoring agents.json entry "${entry.id}": that id is reserved (native adapter or terminal)`);
       continue;
     }
-    const entry: Partial<AcpAgentConfig> & { id: string; disabled?: boolean } = { id };
-    const name = str(e['name'])?.trim();
-    if (name) entry.name = name.slice(0, 60);
-    const command = str(e['command'])?.trim();
-    if (command) entry.command = command;
-    if (Array.isArray(e['args']))
-      entry.args = arr(e['args']).filter((a): a is string => typeof a === 'string');
-    if (isRec(e['env'])) entry.env = stringMap(e['env']);
-    if (e['versionArgs'] === null) entry.versionArgs = null;
-    else if (Array.isArray(e['versionArgs']))
-      entry.versionArgs = arr(e['versionArgs']).filter((a): a is string => typeof a === 'string');
-    if (e['disabled'] === true) entry.disabled = true;
     out.push(entry);
   }
   return out;
 }
+
+/** Ids no agents.json entry or mod may take: the terminal tile's. The native harnesses' are added by callers. */
+export const RESERVED_AGENT_IDS: readonly string[] = RESERVED;
 
 /** Path of the user's ACP agent list. */
 export function agentsFile(): string {

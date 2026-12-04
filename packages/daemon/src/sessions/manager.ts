@@ -19,13 +19,14 @@ import { HistoryService, type KnownSession } from '../history/service.ts';
 import { userShell } from '../host-info.ts';
 import { ImageStore } from '../images/store.ts';
 import { log } from '../log.ts';
+import { withModCommands } from '../mods/commands.ts';
 import { UserError } from '../util/errors.ts';
 import { JsonWriter, randomId, readJson } from '../util/files.ts';
 import { isRecord } from '../util/guards.ts';
 import { BrowserSession } from './browser.ts';
 import { ChatSession, type ChatDeps } from './chat.ts';
 import { TerminalSession, type TerminalDeps } from './terminal.ts';
-import type { AttentionReason, ChangeKind, PersistedSession, SessionHost } from './types.ts';
+import type { AttentionReason, ChangeKind, ChatMods, PersistedSession, SessionHost } from './types.ts';
 
 const STRUCTURE_DEBOUNCE_MS = 30;
 const ACTIVITY_DEBOUNCE_MS = 1000;
@@ -116,6 +117,8 @@ export class SessionManager implements SessionHost {
 
   /** wandr's own tools for agents (set by the daemon): MCP servers for a chat. */
   agentTools: ((chatId: string) => McpServer[]) | undefined;
+  /** The mods' hooks, policies and commands (set by the daemon). */
+  mods: (ChatMods & { commands(): SlashCommand[] }) | undefined;
   /** Hidden chats asked something now (askAside): not listed, but stopped and removed on shutdown. */
   private readonly asides = new Set<ChatSession>();
 
@@ -129,6 +132,8 @@ export class SessionManager implements SessionHost {
       tools: (chatId) => this.agentTools?.(chatId) ?? [],
       // A switch for repositories where even a quick snapshot costs too much.
       checkpoints: !envFlag('WANDR_NO_CHECKPOINTS'),
+      // Looked up when used, like the tools.
+      mods: () => this.mods,
     };
   }
 
@@ -340,12 +345,31 @@ export class SessionManager implements SessionHost {
     return s.info;
   }
 
-  /** Slash commands of a session: what its running agent reported, else what the agent offers in general. */
+  /**
+   * Slash commands of a session: the mods' (which wandr runs, for every agent), then what
+   * its running agent reported, else what the agent offers in general.
+   */
   async commands(id: string): Promise<SlashCommand[] | undefined> {
     const s = this.sessions.get(id);
     if (s === undefined) return undefined;
     if (!(s instanceof ChatSession)) return [];
-    return s.agentCommands ?? (await this.catalogCommands(s.info.agent ?? DEFAULT_AGENT)) ?? [];
+    const own = s.agentCommands ?? (await this.catalogCommands(s.info.agent ?? DEFAULT_AGENT)) ?? [];
+    return withModCommands(this.mods?.commands() ?? [], own);
+  }
+
+  /**
+   * Stops the agents of the chats with one of these harnesses (switched off or
+   * reloaded): each starts again, with whatever harness has its id then, with
+   * the chat's next message.
+   */
+  async stopAgents(agents: ReadonlySet<AgentId>): Promise<void> {
+    await Promise.all(
+      [...this.sessions.values()]
+        .flatMap((s) => (s instanceof ChatSession && agents.has(s.info.agent ?? DEFAULT_AGENT) ? [s] : []))
+        .map((s) =>
+          s.stopAgent().catch((err: unknown) => log.warn(`could not stop the agent of ${s.info.id}`, err)),
+        ),
+    );
   }
 
   /** False when there is no such session; else whether its worktree had to be kept (uncommitted work). */

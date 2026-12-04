@@ -38,12 +38,21 @@ import type { ImageStore } from '../images/store.ts';
 import { log } from '../log.ts';
 import { UserError } from '../util/errors.ts';
 import { randomId } from '../util/files.ts';
+import { isRecord } from '../util/guards.ts';
 import { EventLog } from './event-log.ts';
 import { Fanout } from './fanout.ts';
 import { asForkStart, contextSeed, type ForkStart } from './fork.ts';
 import { TranscriptFile } from './transcript-file.ts';
 import { turnResult, type TurnResult } from './turn-result.ts';
-import type { LiveSession, PersistedSession, SessionHost, Subscriber } from './types.ts';
+import type {
+  ChatMods,
+  ChatRef,
+  CommandOutcome,
+  LiveSession,
+  PersistedSession,
+  SessionHost,
+  Subscriber,
+} from './types.ts';
 
 const DELTA_COALESCE_MS = 30;
 /** How many `chat.send` keys a session remembers (see ChatSession.send). */
@@ -62,7 +71,12 @@ export interface ChatDeps {
   tools?: (chatId: string) => McpServer[];
   /** False: no snapshots of the repository around turns (a hidden chat nobody looks at). */
   checkpoints?: boolean;
+  /** Mods' hooks, policies and commands (absent: a hidden chat, which mods do not see). */
+  mods?: () => ChatMods | undefined;
 }
+
+/** How long a chat waits for a mod's slash command. */
+const COMMAND_TIMEOUT_MS = 30_000;
 
 /**
  * Bytes the image store accepts, converting what it does not (an iPhone's
@@ -153,6 +167,16 @@ export class ChatSession implements LiveSession {
   private readonly checkpoints: Checkpoints | undefined;
   /** Waiting for a turn to end (ask): told of each turn item and each change of status. */
   private readonly turnWaiters = new Set<() => void>();
+  /** What the agent gets instead of a queued message's text (a mod's slash command), by id. */
+  private readonly expanded = new Map<string, string>();
+  /** Permission asks a mod's policy answered: by item id, the mod's name. */
+  private readonly decided = new Map<string, string>();
+  /** Permission asks the mods were already asked about. */
+  private readonly asked = new Set<string>();
+  /** Mods' policies are deciding a permission ask: the user is called once they have answered. */
+  private deciding = 0;
+  /** A message went to the agent since its last turn ended: the next turn item is that turn's end. */
+  private turnLive = false;
 
   private constructor(
     private readonly deps: ChatDeps,
@@ -250,6 +274,7 @@ export class ChatSession implements LiveSession {
     );
     s.autoTitle = false;
     for (const [id, paths] of Object.entries(rec.queuedFiles ?? {})) s.queuedFiles.set(id, paths);
+    for (const [id, text] of Object.entries(rec.expanded ?? {})) s.expanded.set(id, text);
     // Nothing runs after a restart: what was queued waits for the user.
     s.held = true;
     void s.checkRepo();
@@ -359,6 +384,8 @@ export class ChatSession implements LiveSession {
         if (!live()) return;
         if (this.suppressHistory && !this.index.has(item.id) && HISTORY_KINDS.has(item.kind)) return;
         this.upsert(item);
+        if (item.kind === 'permission' && item.status === 'pending' && !this.asked.has(item.id))
+          void this.askMods(item);
         void this.pump();
       },
       delta: (itemId, text) => {
@@ -484,11 +511,17 @@ export class ChatSession implements LiveSession {
     ) {
       item.images = prev.images;
     }
+    if (item.kind === 'permission') {
+      const by = this.decided.get(item.id);
+      if (by !== undefined) item.decidedBy = by;
+    }
+    const ended = item.kind === 'turn' && at === undefined && this.turnLive ? item : undefined;
     this.place(item);
     this.seq += 1;
     this.emit({ t: 'chat.item', sessionId: this.info.id, seq: this.seq, item });
     this.file.touch(item);
     this.activity(previewOf(item));
+    if (ended !== undefined) this.turnEnded(ended);
     if (item.kind === 'turn') {
       // After a turn that failed, or that was stopped from elsewhere, the queue waits.
       if (item.outcome === 'error' || (item.outcome === 'interrupted' && !this.stopping)) this.held = true;
@@ -684,6 +717,8 @@ export class ChatSession implements LiveSession {
 
   /** Call the user, once, to a chat that waits for an answer with nobody looking at it. */
   private alert(): void {
+    // A mod may answer it: the user is called only if none does.
+    if (this.deciding > 0) return;
     if (this.info.status !== 'waiting' || this.alerted || this.fanout.size > 0) return;
     this.alerted = true;
     this.deps.host.attention(this.info, 'waiting');
@@ -691,6 +726,93 @@ export class ChatSession implements LiveSession {
 
   private notice(level: NoticeItem['level'], text: string): void {
     this.upsert({ id: `n_${randomId()}`, ts: Date.now(), kind: 'notice', level, text });
+  }
+
+  // ------------------------------------------------------------------ mods
+
+  /** This chat, as mods' hooks see it. */
+  private ref(): ChatRef {
+    return { chatId: this.info.id, agent: this.info.agent ?? DEFAULT_AGENT, cwd: this.info.cwd };
+  }
+
+  /**
+   * A permission ask the agent just made: the mods' policies answer it first, if
+   * they have one. Until they have, the user is not called (but sees it waiting).
+   */
+  private async askMods(item: Extract<ChatItem, { kind: 'permission' }>): Promise<void> {
+    this.asked.add(item.id);
+    const mods = this.deps.mods?.();
+    if (mods === undefined || !mods.hasPolicies()) return;
+    const command =
+      item.detail?.type === 'command'
+        ? item.detail.command
+        : isRecord(item.input) && typeof item.input['command'] === 'string'
+          ? item.input['command']
+          : undefined;
+    this.deciding += 1;
+    let verdict: Awaited<ReturnType<ChatMods['permission']>>;
+    try {
+      verdict = await mods.permission({
+        ...this.ref(),
+        tool: item.toolName,
+        title: item.title,
+        ...(command === undefined ? {} : { command }),
+        ...(item.input === undefined ? {} : { input: item.input }),
+      });
+    } finally {
+      this.deciding -= 1;
+    }
+    const at = this.index.get(item.id);
+    const now = at === undefined ? undefined : this.items[at];
+    const agent = this.agent;
+    if (verdict === undefined || now?.kind !== 'permission' || now.status !== 'pending' || !agent) {
+      this.alert();
+      return;
+    }
+    this.decided.set(item.id, verdict.by);
+    agent.resolvePermission(item.id, verdict.decision);
+  }
+
+  /** A turn this process sent the message of ended: the mods' turnEnd hooks hear of it. */
+  private turnEnded(turn: Extract<ChatItem, { kind: 'turn' }>): void {
+    this.turnLive = false;
+    let reply: string | undefined;
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      if (it === undefined || it.kind === 'user') break;
+      if (it.kind === 'text' && it.parentId === undefined && it.text !== '') {
+        reply = it.text;
+        break;
+      }
+    }
+    this.deps.mods?.()?.turnEnd({
+      ...this.ref(),
+      outcome: turn.outcome,
+      ...(turn.error === undefined ? {} : { error: turn.error }),
+      ...(reply === undefined ? {} : { reply }),
+      ...(turn.durationMs === undefined ? {} : { durationMs: turn.durationMs }),
+    });
+  }
+
+  /**
+   * A message that starts with a mod's slash command: the command runs now. Its
+   * outcome, or undefined when the message names no mod command.
+   */
+  private async runCommand(text: string): Promise<CommandOutcome | undefined> {
+    const mods = this.deps.mods?.();
+    if (mods === undefined || !text.trimStart().startsWith('/')) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<CommandOutcome>((resolve) => {
+      timer = setTimeout(
+        () => resolve({ kind: 'error', text: 'it took too long to answer' }),
+        COMMAND_TIMEOUT_MS,
+      );
+    });
+    try {
+      return await Promise.race([mods.command(text.trim(), this.ref()), late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // ------------------------------------------------------------ client API
@@ -832,28 +954,48 @@ export class ChatSession implements LiveSession {
    * pump): at once when no turn runs. Returns the id of its UserItem. A `key`
    * seen before is answered with the id it got then, and sends nothing.
    */
-  send(text: string, attachments: Attachment[] | undefined, key?: string): Promise<string> {
-    return this.enqueue(text, attachments, key, true);
+  async send(text: string, attachments: Attachment[] | undefined, key?: string): Promise<string> {
+    const sent = key === undefined ? undefined : this.sentKeys.get(key);
+    if (sent !== undefined) return sent;
+    const outcome = await this.runCommand(text);
+    if (outcome === undefined) return this.enqueue(text, attachments, key, true);
+    if (outcome.kind === 'send') return this.enqueue(text, attachments, key, true, undefined, outcome.text);
+    // Nothing for the agent: what the user typed, and what came of it.
+    await this.ensureLoaded();
+    const id = `u_${randomId()}`;
+    if (key !== undefined) this.remember(key, id);
+    this.upsert({ id, ts: Date.now(), kind: 'user', text });
+    if (outcome.kind === 'note') this.notice('info', outcome.text);
+    if (outcome.kind === 'error') this.notice('error', outcome.text);
+    return id;
   }
 
-  /** `send`; with `release` false, a queue the user held stays held (the message waits in it). */
+  /** A `chat.send` key, answered with `id` from now on. */
+  private remember(key: string, id: string): void {
+    this.sentKeys.set(key, id);
+    for (const old of this.sentKeys.keys()) {
+      if (this.sentKeys.size <= SENT_KEYS_MAX) break;
+      this.sentKeys.delete(old);
+    }
+  }
+
+  /**
+   * `send`; with `release` false, a queue the user held stays held (the message waits in it).
+   * `agentText`: what the agent gets instead of `text` (a mod's slash command made it).
+   */
   private async enqueue(
     text: string,
     attachments: Attachment[] | undefined,
     key: string | undefined,
     release: boolean,
     from?: 'wandr',
+    agentText?: string,
   ): Promise<string> {
     const sent = key === undefined ? undefined : this.sentKeys.get(key);
     if (sent !== undefined) return sent;
     const message: QueuedMessage = { id: `u_${randomId()}`, text, ...(from === undefined ? {} : { from }) };
-    if (key !== undefined) {
-      this.sentKeys.set(key, message.id);
-      for (const old of this.sentKeys.keys()) {
-        if (this.sentKeys.size <= SENT_KEYS_MAX) break;
-        this.sentKeys.delete(old);
-      }
-    }
+    if (key !== undefined) this.remember(key, message.id);
+    if (agentText !== undefined) this.expanded.set(message.id, agentText);
     try {
       await this.ensureLoaded();
       if (attachments !== undefined && attachments.length > 0) {
@@ -865,6 +1007,7 @@ export class ChatSession implements LiveSession {
       }
     } catch (err) {
       if (key !== undefined) this.sentKeys.delete(key);
+      this.expanded.delete(message.id);
       throw err;
     }
     // Sending to an archived chat brings it back to the sidebar.
@@ -928,6 +1071,8 @@ export class ChatSession implements LiveSession {
         if (follows) void this.checkpoints?.follow(next.id);
         this.setQueued((this.info.queued ?? []).slice(1));
         this.queuedFiles.delete(next.id);
+        const body = this.expanded.get(next.id) ?? next.text;
+        this.expanded.delete(next.id);
         // Its place in the transcript is where its turn starts.
         this.upsert({
           id: next.id,
@@ -940,7 +1085,7 @@ export class ChatSession implements LiveSession {
           ...(next.files === undefined ? {} : { attachments: next.files }),
         });
         // oxlint-disable-next-line no-await-in-loop -- see above
-        await this.deliver(next.id, next.text, attachments, follows);
+        await this.deliver(next.id, body, attachments, follows);
       }
     } finally {
       this.pumping = false;
@@ -965,6 +1110,8 @@ export class ChatSession implements LiveSession {
       this.fork = undefined;
       this.deps.host.changed('structure');
     }
+    this.turnLive = true;
+    this.deps.mods?.()?.turnStart({ ...this.ref(), text });
     try {
       await agent.send(body, attachments.length > 0 ? attachments : undefined);
     } catch (err) {
@@ -982,6 +1129,7 @@ export class ChatSession implements LiveSession {
     for (const path of this.queuedFiles.get(itemId) ?? [])
       void rm(path, { force: true }).catch(() => undefined);
     this.queuedFiles.delete(itemId);
+    this.expanded.delete(itemId);
   }
 
   /** Send what the queue holds after a stopped or failed turn. */
@@ -1083,6 +1231,15 @@ export class ChatSession implements LiveSession {
     }
   }
 
+  /**
+   * Stop the agent, which starts again with the next message (its harness was
+   * switched off or reloaded). Does nothing when it does not run.
+   */
+  async stopAgent(): Promise<void> {
+    if (this.agent === undefined && this.starting === undefined) return;
+    await this.suspend();
+  }
+
   /** Stop the agent process but keep the session usable (it restarts lazily on the next message). */
   private async suspend(): Promise<void> {
     this.flushDelta();
@@ -1096,6 +1253,7 @@ export class ChatSession implements LiveSession {
     // Late events of the stopped process are ignored from here on.
     this.generation += 1;
     this.commands = undefined;
+    this.turnLive = false;
     // What is queued stays, and waits for the user.
     this.held = true;
     if (!this.disposed) this.setStatus('idle');
@@ -1110,6 +1268,7 @@ export class ChatSession implements LiveSession {
       ...(this.nativeSessionId === undefined ? {} : { nativeSessionId: this.nativeSessionId }),
       ...(this.fork === undefined ? {} : { fork: this.fork }),
       ...(this.queuedFiles.size === 0 ? {} : { queuedFiles: Object.fromEntries(this.queuedFiles) }),
+      ...(this.expanded.size === 0 ? {} : { expanded: Object.fromEntries(this.expanded) }),
     };
   }
 
