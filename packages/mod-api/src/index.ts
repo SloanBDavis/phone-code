@@ -360,12 +360,15 @@ export interface WandrWeb {
   readonly h: H;
   /** Groups elements without an element of its own (`<>…</>`). */
   readonly Fragment: Component<{ children?: Children }>;
-  /** The app's hooks, for components. */
-  useState<S>(initial: S | (() => S)): [S, (next: S | ((previous: S) => S)) => void];
-  useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
-  useRef<T>(initial: T): { current: T };
-  useMemo<T>(make: () => T, deps: readonly unknown[]): T;
-  useCallback<F extends (...args: never[]) => unknown>(fn: F, deps: readonly unknown[]): F;
+  /**
+   * The app's hooks, for components. Like every function here, they need no
+   * `this`: `const { useState, ui, call } = wandr` is fine.
+   */
+  readonly useState: <S>(initial: S | (() => S)) => [S, (next: S | ((previous: S) => S)) => void];
+  readonly useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => void;
+  readonly useRef: <T>(initial: T) => { current: T };
+  readonly useMemo: <T>(make: () => T, deps: readonly unknown[]) => T;
+  readonly useCallback: <F extends (...args: never[]) => unknown>(fn: F, deps: readonly unknown[]) => F;
   /** The app's own components, so what a mod draws looks like the rest of the app. */
   readonly ui: Ui;
 
@@ -373,24 +376,28 @@ export interface WandrWeb {
    * Draws `component` in one of the app's places (see SlotProps), with the props
    * of that place. Several mods can fill the same place: in the order of their ids.
    */
-  slot<N extends SlotName>(name: N, component: Component<SlotProps[N]>, options?: SlotOptions): void;
+  readonly slot: <N extends SlotName>(
+    name: N,
+    component: Component<SlotProps[N]>,
+    options?: SlotOptions,
+  ) => void;
   /**
    * A new kind of pane, offered in a new chat next to Terminal and Browser. One
    * opened is kept like a chat (listed, tiled, there after a reload); while the
    * mod is off it says so instead.
    */
-  pane(pane: PaneDefinition): void;
+  readonly pane: (pane: PaneDefinition) => void;
   /**
    * Draws the calls of the tool named `tool` (e.g. "Bash", or an MCP tool such as
    * "mcp__notes__add") in transcripts, in place of the app's row. When it throws,
    * the app's row is shown.
    */
-  renderTool(tool: string, component: Component<ToolView>): void;
+  readonly renderTool: (tool: string, component: Component<ToolView>) => void;
   /**
    * Calls a function of this mod's daemon code (`Wandr.rpc`). `args` and the
    * result are JSON. Rejects with its error, when it is not there, or after 30 s.
    */
-  call<R = unknown>(name: string, args?: unknown): Promise<R>;
+  readonly call: <R = unknown>(name: string, args?: unknown) => Promise<R>;
 }
 
 export interface Device {
@@ -543,16 +550,19 @@ export interface Ui {
   /** A message centered in an empty place: an icon, a title, a line or two. */
   Empty: Component<{ icon?: IconName; title: string; text?: string }>;
   /** Opens a sheet from the bottom with a title and a close button; the function it returns closes it. */
-  sheet(content: Component<{ close: () => void }>, options?: { title?: string; large?: boolean }): () => void;
+  readonly sheet: (
+    content: Component<{ close: () => void }>,
+    options?: { title?: string; large?: boolean },
+  ) => () => void;
   /** Asks to confirm; resolves true when confirmed. */
-  confirm(options: {
+  readonly confirm: (options: {
     title: string;
     message?: string;
     confirm: string;
     destructive?: boolean;
-  }): Promise<boolean>;
+  }) => Promise<boolean>;
   /** A short message at the top of the screen. */
-  toast(text: string, icon?: IconName): void;
+  readonly toast: (text: string, icon?: IconName) => void;
 }
 
 /** The icons a mod can use (`ui.Icon`, and the `icon` of components and panes). */

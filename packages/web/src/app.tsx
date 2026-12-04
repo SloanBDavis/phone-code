@@ -17,6 +17,7 @@ import {
 import { conn, sessionById, sessionsLoaded } from './lib/state';
 import { area, layoutOf, part, zoneAt, type Divider, type Tile, type Zone } from './lib/tiles';
 import { ChatScreen } from './screens/chat/chat';
+import { ModPaneScreen } from './screens/mod-pane';
 import { PairScreen } from './screens/pair';
 import { LoadingScreen } from './screens/placeholder';
 import { useShortcuts } from './screens/shortcuts';
@@ -40,6 +41,7 @@ function PaneBody({ p, top }: { p: Pane; top: boolean }): JSX.Element {
   if (s?.kind === 'terminal') return <TerminalScreen sessionId={s.id} top={top} />;
   // Its own panel per browser: what one shows (its view, its trail) is not the next one's.
   if (s?.kind === 'browser') return <BrowserScreen key={s.id} sessionId={s.id} top={top} />;
+  if (s?.kind === 'pane') return <ModPaneScreen key={s.id} s={s} />;
   return <ChatScreen session={s} />;
 }
 

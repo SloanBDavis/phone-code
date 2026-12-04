@@ -496,7 +496,10 @@ export interface ModInfo {
   error?: string;
   /** What it adds (from its manifest, and once running, what its code registered). */
   adds: ModAdds;
-  /** How many times its hooks, commands, policies or harnesses threw since it started. */
+  /**
+   * How many times its hooks, commands, policies, harnesses or functions threw since it
+   * started, and its web code in the app (as the app reports it).
+   */
   errors?: number;
   /** The last of those errors. */
   lastError?: string;
@@ -1365,6 +1368,8 @@ const LONG_ANSWERS: Partial<Record<ClientMessage['t'], number>> = {
   'session.create': 2.5 * 60_000,
   // Asking the other computer which wandr it is, pairing, signing out an old link (40 s).
   'machines.link': 50_000,
+  // A mod's function (30 s, then the daemon gives up on it).
+  'mods.call': 15_000,
 };
 
 /** Result type helpers for rpc calls. */

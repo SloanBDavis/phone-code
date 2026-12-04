@@ -28,7 +28,7 @@ export async function deleteSession(s: SessionInfo): Promise<void> {
     message:
       s.kind === 'terminal'
         ? 'The shell and anything running in it will be stopped.'
-        : s.kind === 'browser'
+        : s.kind === 'browser' || s.kind === 'pane'
           ? 'Only the panel goes: nothing runs in it.'
           : s.worktree === undefined
             ? 'The agent process on your computer will be stopped.'

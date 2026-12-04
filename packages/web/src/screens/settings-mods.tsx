@@ -2,6 +2,7 @@ import type { ModInfo, ModsList } from '@wandr/protocol';
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { client } from '../lib/client';
+import { paneEntries, rendererEntries, slotEntries, webRuns, type SlotName } from '../lib/mods';
 import { host } from '../lib/state';
 import { haptic } from '../lib/util';
 import { SOURCE_URL } from '../lib/version';
@@ -10,7 +11,30 @@ import { toast } from '../ui/overlay';
 
 const DOCS_URL = `${SOURCE_URL}/blob/main/docs/mods.md`;
 
-/** What a mod adds, as short labels: its agents, commands, tools, hooks and theme. */
+/** The app's places, as Settings names them. */
+const SLOT_LABEL: Record<SlotName, string> = {
+  'chat.actions': 'Chat button',
+  'composer.chips': 'Composer chip',
+  'settings.section': 'Settings',
+  'sidebar.footer': 'Sidebar',
+};
+
+/** What a mod's web code added in the app here: its panes, tool views and places. */
+function webAddsOf(m: ModInfo): string[] {
+  if (m.adds.web !== true) return [];
+  const panes = paneEntries.value.filter((p) => p.mod === m.id).map((p) => `Pane: ${p.name}`);
+  const tools = [...new Set(rendererEntries.value.filter((r) => r.mod === m.id).map((r) => r.tool))];
+  const slots = [...new Set(slotEntries.value.filter((s) => s.mod === m.id).map((s) => SLOT_LABEL[s.slot]))];
+  const all = [
+    ...panes,
+    ...(tools.length > 0 ? [tools.length === 1 ? `Renderer: ${tools[0]}` : `${tools.length} renderers`] : []),
+    ...slots,
+  ];
+  // Not started here (yet): that it draws in the app.
+  return all.length > 0 ? all : ['In the app'];
+}
+
+/** What a mod adds, as short labels: its agents, commands, tools, hooks, web code and theme. */
 function addsOf(m: ModInfo): string[] {
   const a = m.adds;
   return [
@@ -19,6 +43,7 @@ function addsOf(m: ModInfo): string[] {
     ...(a.tools.length > 0 ? [a.tools.length === 1 ? `Tool: ${a.tools[0]}` : `${a.tools.length} tools`] : []),
     ...(a.hooks.includes('permissions') ? ['Approvals'] : []),
     ...(a.hooks.some((h) => h !== 'permissions') ? ['Hooks'] : []),
+    ...webAddsOf(m),
     ...(a.theme ? ['Theme'] : []),
   ];
 }
@@ -41,6 +66,7 @@ function ModRow({
 }): JSX.Element {
   const adds = addsOf(mod);
   const failed = mod.state === 'failed';
+  const web = webRuns.value.get(mod.id);
   return (
     <div
       class={`cell static mod-row${mod.enabled ? '' : ' off'}`}
@@ -75,6 +101,11 @@ function ModRow({
           <span class="cell-sub mod-text mod-warn" data-testid="mod-errors">
             {mod.errors === 1 ? '1 error' : `${mod.errors} errors`}
             {mod.lastError !== undefined ? `: ${mod.lastError}` : ''}
+          </span>
+        )}
+        {web?.status === 'failed' && mod.lastError?.includes(web.error ?? '') !== true && (
+          <span class="cell-sub mod-text mod-warn" data-testid="mod-web-error">
+            Did not start on this device: {web.error}
           </span>
         )}
         {mod.restart === true && (
@@ -165,7 +196,7 @@ export function ModsSection(): JSX.Element | null {
       <p class="footnote" data-testid="mods-note">
         {mods.length === 0 ? (
           <>
-            Mods add agents, slash commands, tools and themes. To add one, run{' '}
+            Mods add agents, slash commands, tools, panes and themes. To add one, run{' '}
             <code class="cmd">wandr mod add &lt;folder or git URL&gt;</code> on your computer.{' '}
           </>
         ) : canManage ? (

@@ -46,7 +46,7 @@
     },
     "packages/mod-api": {
       "name": "@wandr/mod-api",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "typescript": "^5.6.0",
       },
@@ -63,6 +63,7 @@
       "version": "0.7.1",
       "dependencies": {
         "@preact/signals": "^2.11.4",
+        "@wandr/mod-api": "workspace:*",
         "@wandr/protocol": "workspace:*",
         "@xterm/addon-fit": "^0.11.0",
         "@xterm/addon-web-links": "^0.12.0",

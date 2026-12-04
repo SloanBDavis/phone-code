@@ -369,6 +369,30 @@ export async function openBrowser(url?: string): Promise<void> {
   }
 }
 
+/**
+ * A mod's pane (lib/mods.ts), in the new chat's folder. Always on this computer,
+ * where the mod runs: a new chat set to a linked one gives it no folder.
+ */
+export async function openPane(pane: { mod: string; id: string; name: string }): Promise<void> {
+  haptic('medium');
+  try {
+    const cwd = draftMachine.peek() === null ? draft.peek().cwd : undefined;
+    const s = await client.rpc({
+      t: 'session.create',
+      params: {
+        kind: 'pane',
+        pane: { mod: pane.mod, id: pane.id },
+        title: pane.name,
+        ...(cwd === undefined ? {} : { cwd }),
+      },
+    });
+    remember(s);
+    openChat(s.id);
+  } catch (e) {
+    toast(e instanceof Error ? e.message : 'Could not open it', 'warn');
+  }
+}
+
 /** The first message of a new chat, shown while its session is being created. */
 export const starting = signal<PendingSend | null>(null);
 

@@ -9,15 +9,17 @@ import { client } from '../lib/client';
 import { now } from '../lib/clock';
 import { awayLabel, awayNote, connectionOf, hostName } from '../lib/connection';
 import { moveInList } from '../lib/keys';
+import { paneLabel } from '../lib/mods';
 import { MAX_PANES, openBeside, openIds, openNew, panes, route, savedIds } from '../lib/nav';
 import { canPairPhone, pairPhone } from '../lib/shell';
 import { conn, host, isDemo, queueHeld, sessions, sessionsLoaded } from '../lib/state';
-import { relTime } from '../lib/util';
+import { basename, relTime } from '../lib/util';
 import { SESSION_DRAG, closeDrawer, sessionDragging, wide } from '../ui/drawer';
 import { GlassButton } from '../ui/glass';
 import { Glyph, glyphOf } from '../ui/glyph';
 import { Icon, Spinner } from '../ui/icons';
 import { lazy } from '../ui/lazy';
+import { ModSlot, slotCount } from '../ui/mod-ui';
 import { openMenu, openSheet } from '../ui/overlay';
 import { SwipeRow } from '../ui/swipe-row';
 
@@ -236,7 +238,11 @@ function SessionRow({
       : queueHeld(s)
         ? `Paused · ${s.queued?.length ?? 0} queued`
         : (s.preview ??
-          (s.kind === 'browser' ? 'No page open' : (KIND_LABEL[s.kind] ?? agentLabel(s, host.value))));
+          (s.kind === 'browser'
+            ? 'No page open'
+            : s.kind === 'pane'
+              ? `${paneLabel(s)} · ${basename(s.cwd)}`
+              : (KIND_LABEL[s.kind] ?? agentLabel(s, host.value))));
   return (
     <SwipeRow
       id={s.id}
@@ -275,7 +281,10 @@ function SessionRow({
           closeDrawer();
         }}
       >
-        <span class="sb-glyph" title={KIND_LABEL[s.kind] ?? agentLabel(s, host.value)}>
+        <span
+          class="sb-glyph"
+          title={s.kind === 'pane' ? paneLabel(s) : (KIND_LABEL[s.kind] ?? agentLabel(s, host.value))}
+        >
           <Glyph kind={glyphOf(s)} size={34} />
         </span>
         <span class="sb-main">
@@ -498,6 +507,11 @@ export function Sidebar(): JSX.Element {
           <ChatList />
         )}
       </div>
+      {!searching && slotCount('sidebar.footer') > 0 && (
+        <div class="sb-footer" data-testid="sidebar-footer">
+          <ModSlot slot="sidebar.footer" props={{}} />
+        </div>
+      )}
     </div>
   );
 }

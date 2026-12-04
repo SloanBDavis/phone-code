@@ -6,12 +6,14 @@ import './styles/overlay.css';
 import './styles/sessions.css';
 import './styles/shell.css';
 import './styles/desktop.css';
+import './styles/mods.css';
 import { App } from './app';
 import { autoCode, mode, readLaunchParams, startDemo, startHost } from './lib/boot';
 import { startClock } from './lib/clock';
 import { refractionSupported } from './lib/glass';
 import { openChat, startNav } from './lib/nav';
 import { creds } from './lib/storage';
+import { startMods } from './lib/mod-runtime';
 import { startTheme } from './lib/theme';
 import { trackViewport } from './lib/viewport';
 
@@ -20,6 +22,7 @@ if (!root) throw new Error('#app missing');
 
 if (refractionSupported()) document.documentElement.classList.add('refract');
 startTheme();
+startMods();
 trackViewport(root);
 startClock();
 

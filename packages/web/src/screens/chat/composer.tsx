@@ -21,6 +21,8 @@ import { GlassSurface } from '../../ui/glass';
 import { Icon } from '../../ui/icons';
 import { alertDialog, toast } from '../../ui/overlay';
 import { EffortChip, FolderChip, HarnessChip, ModeChip, ModelChip } from './pickers';
+import { chatInfo } from '../../lib/mods';
+import { ModSlot } from '../../ui/mod-ui';
 import { Queue } from './queue';
 import { backgroundWork } from './tools';
 
@@ -594,6 +596,17 @@ export function Composer({
           <EffortChip session={session} />
           <ModeChip session={session} />
           {isDraft && <FolderChip />}
+          <ModSlot
+            slot="composer.chips"
+            props={{
+              ...(session ? { chat: chatInfo(session) } : {}),
+              // A mod's words go after what is typed, and the message box keeps the focus.
+              insert: (words: string) => {
+                onInput(text.trim() ? `${text.trimEnd()} ${words}` : words);
+                taRef.current?.focus();
+              },
+            }}
+          />
           {session && <ContextRing sessionId={session.id} />}
         </div>
       </GlassSurface>

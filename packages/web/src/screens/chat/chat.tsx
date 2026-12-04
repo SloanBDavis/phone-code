@@ -21,6 +21,7 @@ import {
   draftWorktree,
   harnessList,
   openBrowser,
+  openPane,
   openTerminal,
   pickHarness,
   quickHarnesses,
@@ -29,6 +30,7 @@ import {
   starting,
 } from '../../lib/harness';
 import { moveInList } from '../../lib/keys';
+import { chatInfo, paneKinds } from '../../lib/mods';
 import { openChat } from '../../lib/nav';
 import { canSideChat, composerInsert, sendToMain, startSideChat } from '../../lib/side';
 import { chatOf, conn, host, isDemo, sessionById } from '../../lib/state';
@@ -40,6 +42,7 @@ import { GlassButton, GlassSurface } from '../../ui/glass';
 import { openChanges } from './changes';
 import { Glyph, agentGlyph } from '../../ui/glyph';
 import { Icon, Spinner } from '../../ui/icons';
+import { ModSlot, slotCount } from '../../ui/mod-ui';
 import { openMenu, toast } from '../../ui/overlay';
 import { askPreviewPort, useServers } from '../preview/strip';
 import { openComputer } from '../sidebar';
@@ -176,9 +179,10 @@ function QuickPick({
   );
 }
 
-/** A terminal in the new chat's folder and computer, or a browser (on this computer). */
+/** A terminal in the new chat's folder and computer, a browser, or a mod's pane (on this computer). */
 function ToolPicks(): JSX.Element {
   const linked = draftMachine.value !== null;
+  const here = linked ? { hint: `on ${host.value?.name ?? 'this computer'}` } : {};
   return (
     <div class="quick-group">
       <QuickPick pick="terminal" glyph="terminal" label="Terminal" onPick={() => void openTerminal()} />
@@ -190,6 +194,16 @@ function ToolPicks(): JSX.Element {
         {...(linked ? { hint: `on ${host.value?.name ?? 'this computer'}` } : {})}
         onPick={() => void openBrowser()}
       />
+      {paneKinds().map((p) => (
+        <QuickPick
+          key={`${p.mod}/${p.id}`}
+          pick={`pane:${p.mod}/${p.id}`}
+          glyph={`pane:${p.mod}/${p.id}`}
+          label={p.name}
+          {...here}
+          onPick={() => void openPane(p)}
+        />
+      ))}
     </div>
   );
 }
@@ -504,14 +518,17 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
   const loaded = chat?.loaded.value ?? true;
   const first = starting.value;
   const empty = !chat || (loaded && chat.ids.value.length === 0 && chat.pending.value.length === 0);
+  // The mods' buttons in the header: the title stays clear of them.
+  const actions = s?.kind === 'agent' ? slotCount('chat.actions') : 0;
 
   return (
     <div
-      class="screen chat-screen"
+      class={`screen chat-screen${actions > 0 ? ' mod-actions' : ''}`}
       ref={screenRef}
       data-testid="screen-chat"
       data-session-id={sessionId ?? ''}
       data-draft={!s}
+      style={actions > 0 ? { '--mod-actions': actions } : undefined}
     >
       <div class="scroll chat-scroll" ref={scrollRef}>
         {!s ? (
@@ -569,7 +586,16 @@ export function ChatScreen({ session: s }: { session?: SessionInfo }): JSX.Eleme
         fade
         left={left}
         titleSlot={<TitleCapsule s={s} serving={servers.length > 0} />}
-        right={right}
+        right={
+          s?.kind === 'agent' && actions > 0 ? (
+            <>
+              <ModSlot slot="chat.actions" props={{ chat: chatInfo(s) }} />
+              {right}
+            </>
+          ) : (
+            right
+          )
+        }
       />
       <button
         type="button"

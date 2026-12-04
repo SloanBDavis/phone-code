@@ -1,0 +1,200 @@
+/* ------------------------------------------------------------ mods' web code (lib/mods.ts) */
+
+/* Each mod component's wrapper: not a box of its own, so a row of buttons stays one row. */
+.mod-slot {
+  display: contents;
+}
+
+/* The chat's header with mods' buttons on the right: the title stays clear of them. */
+.chat-screen.mod-actions .title-capsule {
+  left: calc(58px + var(--mod-actions) * 52px);
+  right: calc(58px + var(--mod-actions) * 52px);
+  max-width: calc(100% - 116px - var(--mod-actions) * 104px);
+}
+
+.wide .chat-screen.mod-actions .title-capsule {
+  left: calc(112px + var(--mod-actions) * 52px);
+  right: calc(112px + var(--mod-actions) * 52px);
+  max-width: calc(100% - 224px - var(--mod-actions) * 104px);
+}
+
+/* A chip a mod shows as switched on. */
+.chip.chip-on {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.chip.chip-on > svg {
+  color: inherit;
+}
+
+/* ------------------------------------------------------------ the sidebar's foot */
+
+.sb-footer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px calc(var(--safe-bottom) + 12px);
+  border-top: 0.5px solid var(--sep);
+}
+
+.sb-footer .cell {
+  min-height: 44px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: transparent;
+  font-size: 15px;
+}
+
+.sb-footer .cell:active:not(:disabled) {
+  background: var(--fill-3);
+}
+
+.sb-footer .cell + .cell::before {
+  display: none;
+}
+
+.sb-footer .cell-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.sb-footer .cell-sub {
+  font-size: 13px;
+}
+
+.sb-footer .btn {
+  width: 100%;
+}
+
+/* With a foot, the list ends at it rather than at the bottom of the screen. */
+.sb:has(> .sb-footer) .sb-scroll {
+  padding-bottom: 12px;
+}
+
+/* ------------------------------------------------------------ empty and broken */
+
+.mod-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px 32px;
+  text-align: center;
+}
+
+.mod-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 8px;
+  border-radius: 17px;
+  background: var(--chip);
+  color: var(--label-2);
+}
+
+.mod-empty h3 {
+  margin: 0;
+  font: 600 17px/1.25 var(--font);
+  letter-spacing: -0.015em;
+}
+
+.mod-empty p {
+  margin: 0 0 8px;
+  max-width: 300px;
+  font: 400 15px/1.4 var(--font);
+  color: var(--label-2);
+}
+
+/* ------------------------------------------------------------ a mod's pane */
+
+.mod-pane-scroll {
+  display: flex;
+  flex-direction: column;
+}
+
+.mod-pane-body {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Its mod is off, gone or failed: said calmly, where the pane would be. */
+.mod-pane-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 60%;
+  padding: 24px 36px 12vh;
+  text-align: center;
+}
+
+.mod-pane-state h2 {
+  margin: 14px 0 0;
+  font: 700 22px/1.2 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.mod-pane-state p {
+  margin: 0 0 14px;
+  max-width: 320px;
+  font: 400 15px/1.45 var(--font);
+  color: var(--label-2);
+}
+
+.mod-pane-state .btn .spinner {
+  margin-left: -4px;
+}
+
+/* ------------------------------------------------------------ a mod's tool view */
+
+.mod-tool {
+  min-width: 0;
+}
+
+/* Among the app's rows, in their card: inset like them, with the same lines between. */
+.tool-group > .mod-tool {
+  padding: 8px;
+}
+
+.tool-group > * + .mod-tool,
+.tool-group > .mod-tool + .tool-row {
+  border-top: 0.5px solid var(--sep);
+}
+
+/* What stands in for a mod's view that threw: the app's row, as it is. */
+.tool-group > .mod-tool:has(> .tool-row) {
+  padding: 0;
+}
+
+/* Only mods' views: no card around them (each draws its own), a little air between. */
+.tool-group.bare {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.tool-group.bare > .mod-tool {
+  padding: 0;
+  border-top: 0;
+}
+
+.tool-group.bare > .mod-tool > .tool-row {
+  border-radius: 18px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 0.5px var(--card-border);
+  overflow: hidden;
+}
+
+.mod-tool.nested {
+  padding: 4px 0;
+}

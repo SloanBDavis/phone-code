@@ -619,7 +619,8 @@ export class ModHost implements ChatMods {
       return back;
     } catch (err) {
       this.fault(mod, `rpc ${name}`, err);
-      throw new UserError(`${name} failed: ${describe(err)}`);
+      // The app gets its own words: what the mod threw.
+      throw new UserError(describe(err));
     }
   }
 

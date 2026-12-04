@@ -352,7 +352,7 @@ export function activate(wandr: Wandr) {
   // A function for the web code (web.tsx): wandr.call('hello', …) there runs this here, on the computer.
   wandr.rpc('hello', (args: { title?: string }) => {
     const chat = args.title ?? 'a new chat';
-    return \`Hello from ${id} on the computer: \${turns} turns have ended since it started. This is “\${chat}”.\`;
+    return \`Hello from ${id} on the computer, in “\${chat}”. It has seen \${turns} turn\${turns === 1 ? '' : 's'} end.\`;
   });
 
   return () => wandr.log.info('stopped');

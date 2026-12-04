@@ -1,8 +1,10 @@
-import type { JSX } from 'preact';
+import { h, type JSX } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import type { Signal } from '@preact/signals';
 import type { ChatItem, PreviewServer, ToolDetail, ToolItem } from '@wandr/protocol';
 import { ansiToHtml } from '../../lib/ansi';
+import { rendererOf } from '../../lib/mods';
+import { ModBoundary } from '../../ui/mod-ui';
 import { childrenOf, type ChatState } from '../../lib/state';
 import { picsOf } from '../../lib/images';
 import { Thumbs } from '../../ui/thumbs';
@@ -505,17 +507,50 @@ function RunningChip({ chat, t }: { chat: ChatState; t: ToolItem }): JSX.Element
   );
 }
 
-export function ToolRow({
-  item,
-  nested,
-  sessionId,
-  startOpen = false,
-}: {
+interface ToolRowProps {
   item: Signal<ChatItem>;
   nested?: boolean;
   sessionId: string;
   startOpen?: boolean;
-}): JSX.Element | null {
+}
+
+/**
+ * A tool call: the app's row, or a mod's own view of calls of that tool
+ * (`renderTool`), with the app's row in its place when the mod's throws.
+ */
+export function ToolRow(props: ToolRowProps): JSX.Element | null {
+  const t = props.item.value;
+  const r = t.kind === 'tool' ? rendererOf(t.name) : undefined;
+  if (r === undefined || t.kind !== 'tool') return <AppToolRow {...props} />;
+  return (
+    <div
+      class={`mod-tool${props.nested === true ? ' nested' : ''}`}
+      data-testid="mod-tool"
+      data-tool={t.name}
+      data-status={t.status}
+      data-mod={r.mod}
+    >
+      <ModBoundary
+        key={r.gen}
+        mod={r.mod}
+        gen={r.gen}
+        what={`tool ${t.name}`}
+        fallback={<AppToolRow {...props} />}
+      >
+        {h(r.component, {
+          name: t.name,
+          title: t.title,
+          input: t.input,
+          ...(t.output === undefined ? {} : { output: t.output }),
+          status: t.status,
+          chatId: props.sessionId,
+        })}
+      </ModBoundary>
+    </div>
+  );
+}
+
+function AppToolRow({ item, nested, sessionId, startOpen = false }: ToolRowProps): JSX.Element | null {
   const t = item.value;
   const [open, setOpen] = useState(startOpen);
   if (t.kind !== 'tool') return null;
@@ -608,8 +643,10 @@ export function ToolGroup({
   const collapsible = items.length >= 4;
   const [expanded, setExpanded] = useState(false);
   const visible = collapsible && !expanded ? items.slice(-2) : items;
+  // Every call drawn by a mod: no card around them, each mod draws its own.
+  const bare = !collapsible && tools.length === items.length && tools.every((t) => rendererOf(t.name));
   return (
-    <div class="tool-group" data-testid="tool-group">
+    <div class={`tool-group${bare ? ' bare' : ''}`} data-testid="tool-group">
       {collapsible && (
         <button
           type="button"
