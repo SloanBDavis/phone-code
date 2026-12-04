@@ -38,6 +38,7 @@ Usage
   wandr cursor connect   follow your Cursor app chats on your phone and reply when a turn ends
   wandr cursor disconnect
                              remove wandr's hooks from Cursor (keeps your other hooks)
+  wandr mod …            add, list, switch and remove mods (\`wandr mod help\`)
   wandr update           install the latest version (wandr also offers it at startup)
   wandr update --beta    switch to beta versions (new features first) and install the latest
   wandr update --stable  switch back to stable versions only
@@ -318,6 +319,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         'no-qr': { type: 'boolean' },
         beta: { type: 'boolean' },
         stable: { type: 'boolean' },
+        yes: { type: 'boolean', short: 'y' },
+        purge: { type: 'boolean' },
+        link: { type: 'boolean' },
         version: { type: 'boolean', short: 'v' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -327,7 +331,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 1;
   }
   const { values, positionals } = parsed;
-  if (values.help === true) {
+  if (values.help === true && positionals[0] !== 'mod' && positionals[0] !== 'mods') {
     process.stdout.write(HELP);
     return 0;
   }
@@ -348,7 +352,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 1;
   }
   const home = stateDir();
-  const [command, arg] = positionals;
+  const [command, arg, arg2] = positionals;
   switch (command) {
     case undefined:
     case 'start':
@@ -387,6 +391,20 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       }
       const { runMcp } = await import('./machines/mcp.ts');
       return runMcp(home, chat);
+    }
+    case 'mod':
+    case 'mods': {
+      if (values.help === true) {
+        const { MOD_HELP } = await import('./mods/cli.ts');
+        process.stdout.write(MOD_HELP);
+        return 0;
+      }
+      const { modCommand } = await import('./mods/cli.ts');
+      return modCommand(home, arg, arg2, {
+        yes: values.yes === true,
+        purge: values.purge === true,
+        link: values.link === true,
+      });
     }
     case 'link':
       return machinesCommand(home, 'link', arg);

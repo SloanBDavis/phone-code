@@ -8,7 +8,8 @@
  *   3. pair over HTTP, open the websocket, start a terminal running /bin/sh,
  *      type a command and see its output (pty)
  *   4. resubscribe and check the snapshot contains that output (screen worker)
- *   5. stop it with SIGINT and expect exit code 0
+ *   5. a TypeScript mod made with `wandr mod new` before the start is running
+ *   6. stop it with SIGINT and expect exit code 0
  *
  * Usage: bun scripts/smoke-binary.ts path/to/wandr
  */
@@ -31,9 +32,20 @@ function check(ok: boolean, what: string): void {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
+const env = { ...process.env, WANDR_HOME: join(dir, 'home'), WANDR_JSON: '1', NO_COLOR: '1' };
+
+// A mod in TypeScript, from the template the binary carries: loaded when wandr starts.
+const scaffold = Bun.spawnSync([bin, 'mod', 'new', 'smoke-mod'], {
+  cwd: dir,
+  env,
+  stdout: 'pipe',
+  stderr: 'pipe',
+});
+check(scaffold.exitCode === 0, `wandr mod new (${scaffold.stderr.toString().trim() || 'ok'})`);
+
 const proc = Bun.spawn([bin, '--local', '--no-qr', '--port', '17999'], {
   cwd: dir,
-  env: { ...process.env, WANDR_HOME: join(dir, 'home'), WANDR_JSON: '1' },
+  env,
   stdout: 'pipe',
   stderr: 'inherit',
   stdin: 'ignore',
@@ -134,6 +146,13 @@ try {
   const token = isRecord(body) && typeof body['token'] === 'string' ? body['token'] : undefined;
   check(res.status === 200 && token !== undefined, 'paired');
   if (token !== undefined) await terminalRoundTrip(port, token);
+
+  const mods = Bun.spawnSync([bin, 'mod', 'list'], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
+  const listed = mods.stdout.toString();
+  check(
+    mods.exitCode === 0 && /smoke-mod .* on\n/.test(listed) && listed.includes('commands: /smoke-mod'),
+    `the TypeScript mod runs (wandr mod list:\n${listed.trimEnd()})`,
+  );
 } finally {
   proc.kill('SIGINT');
   const code = await proc.exited;
