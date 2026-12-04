@@ -185,7 +185,7 @@ When wandr is not running, the hooks answer at once and Cursor works as usual. Y
 
 ## Mods
 
-A mod adds to wandr: an agent of the picker, slash commands for every chat, tools for agents, rules that approve or deny what agents ask, hooks on every turn, or a theme. They keep working when wandr updates, and what they add is on your phone too.
+A mod adds to wandr: an agent of the picker, slash commands for every chat, tools for agents, rules that approve or deny what agents ask, hooks on every turn, a theme, or things in the app itself: buttons in a chat's header, chips under the message box, a section in Settings, a line at the foot of the sidebar, new kinds of panes, its own view of a tool's calls. They keep working when wandr updates, and what they add is on your phone too (in the web app: the native iPhone app does not run a mod's code in the app).
 
 ```sh
 wandr mod add https://github.com/someone/their-mod   # or a folder
@@ -196,8 +196,8 @@ wandr mod remove their-mod
 
 - **Only add mods you trust.** A mod's code runs on your computer as you, like any program you install. `wandr mod add` says what a mod adds and asks before installing it.
 - **Installed and removed only on the computer,** with `wandr mod`. Nothing over the network can add one.
-- **Settings → Mods** lists them with what each adds. The switches are only in wandr opened on the computer itself: a phone sees the list but cannot switch a mod on, since a mod can do anything you can.
-- **A mod that fails** (a broken `mod.json`, a newer API than this wandr has, an agent id that is taken, code that throws) is switched off for this run, with the reason in Settings and `wandr mod list`. wandr and the other mods carry on.
+- **Settings → Mods** lists them with what each adds (a pane, a chat button, …). The switches are only in wandr opened on the computer itself: a phone sees the list but cannot switch a mod on, since a mod can do anything you can.
+- **A mod that fails** (a broken `mod.json`, a newer API than this wandr has, an agent id that is taken, code that throws) is switched off for this run, with the reason in Settings and `wandr mod list`. wandr and the other mods carry on. In the app, a mod's button or pane that breaks goes alone, without the rest of the app; a pane whose mod is off says so.
 - Mods live in `~/.wandr/mods/`, what they save in `~/.wandr/mod-data/`. Changes take effect at once, except new code in a mod that already ran: restart wandr for that (Settings says so).
 
 To write one, start with `wandr mod new my-mod` and read [mods.md](mods.md).

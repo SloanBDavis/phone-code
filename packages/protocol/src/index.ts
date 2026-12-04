@@ -1229,7 +1229,7 @@ const LONG_ANSWERS: Partial<Record<ClientMessage['t'], number>> = {
   // Asking the other computer which wandr it is, pairing, signing out an old link (40 s).
   'machines.link': 50_000,
   // A mod's function (30 s, then the daemon gives up on it).
-  'mods.call': 15_000,
+  'mods.call': 35_000,
 };
 
 /** Result type helpers for rpc calls. */

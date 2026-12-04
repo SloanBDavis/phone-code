@@ -1,6 +1,6 @@
 # Mods
 
-A mod adds to wandr without changing wandr: an agent, slash commands, tools for agents, rules for approvals, hooks on every turn, a theme. Mods keep working when wandr updates. What a mod adds shows on every device: its agents, commands and theme are on your phone too.
+A mod adds to wandr without changing wandr: an agent, slash commands, tools for agents, rules for approvals, hooks on every turn, a theme, and code in the app itself: buttons, panes and its own views of tool calls. Mods keep working when wandr updates. What a mod adds shows on every device: its agents, commands, theme and web code are on your phone too.
 
 ```sh
 wandr mod new my-mod                  # a working mod to start from, installed and on
@@ -16,6 +16,7 @@ This page is the reference for writing one. To use mods, see the [guide](guide.m
 - [Agents without code](#agents-without-code)
 - [Daemon code](#daemon-code)
 - [The API, version 1](#the-api-version-1)
+- [Web code](#web-code)
 - [Themes](#themes)
 - [Compatibility](#compatibility)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -29,11 +30,12 @@ A folder with a `mod.json`. Installed, it lives in `~/.wandr/mods/<id>/` (or `$W
 ```
 my-mod/
   mod.json          what it is, which API it needs, what it adds
-  daemon.ts         code wandr runs (optional)
+  daemon.ts         code wandr runs on the computer (optional)
+  web.tsx           code the app runs, on every device (optional)
   theme.css         a stylesheet for the app (optional)
 ```
 
-A mod can be any of these at once: agents listed in its manifest (no code), daemon code that uses the API, a theme.
+A mod can be any of these at once: agents listed in its manifest (no code), daemon code that uses the API, web code, a theme.
 
 ## mod.json
 
@@ -43,9 +45,10 @@ A mod can be any of these at once: agents listed in its manifest (no code), daem
   "name": "Acme",
   "version": "1.2.0",
   "description": "The Acme agent, and /ticket to start on a ticket.",
-  "api": "^1",
+  "api": "^1.1",
   "harnesses": [{ "id": "acme", "name": "Acme Agent", "command": "acme", "args": ["--acp"] }],
   "daemon": "daemon.ts",
+  "web": "web.tsx",
   "theme": "theme.css"
 }
 ```
@@ -59,9 +62,10 @@ A mod can be any of these at once: agents listed in its manifest (no code), daem
 | `api`         | yes      | The [mod API](#compatibility) versions it works with: a semver range, almost always `^1`. A wandr that has no version in the range does not load the mod and says why. |
 | `harnesses`   | no       | [Agents without code](#agents-without-code).                                                                                                                           |
 | `daemon`      | no       | A `.ts`, `.mts`, `.js` or `.mjs` file in the mod's folder: its [code](#daemon-code).                                                                                   |
+| `web`         | no       | A `.tsx`, `.ts`, `.jsx` or `.js` file in the mod's folder: its [code in the app](#web-code). Needs `"api": "^1.1"`.                                                    |
 | `theme`       | no       | A `.css` file in the mod's folder: its [theme](#themes).                                                                                                               |
 
-A mod must add something: harnesses, code or a theme. Paths are relative to the mod's folder and must stay inside it. Keys wandr does not know are ignored.
+A mod must add something: harnesses, code, web code or a theme. Paths are relative to the mod's folder and must stay inside it. Keys wandr does not know are ignored.
 
 ## Agents without code
 
@@ -123,7 +127,7 @@ Everything a mod adds through it goes away when the mod stops.
 
 | Property        | What                                                                                                                                                 |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wandr.api`     | The API version given to the mod, e.g. `"1.0.0"`.                                                                                                    |
+| `wandr.api`     | The API version given to the mod, e.g. `"1.1.0"`.                                                                                                    |
 | `wandr.version` | wandr's version, for messages. Decide what to use by `api`, not by this.                                                                             |
 | `wandr.mod`     | `{ id, dir }`: the mod's id and the folder it is installed in.                                                                                       |
 | `wandr.dataDir` | A folder for the mod's own files: `~/.wandr/mod-data/<id>/`. Kept when wandr or the mod updates, and when the mod is removed (`--purge` deletes it). |
@@ -181,6 +185,14 @@ wandr.tools({ name: 'notes', command: 'notes-mcp', args: ['--stdio'], env: { NOT
 
 A stdio [MCP](https://modelcontextprotocol.io) server for the chats of every agent that takes MCP servers from wandr: Claude Code, and harnesses made with the kit below (in `context.tools`). The agent starts it. A chat whose agent already runs gets it when the agent next starts.
 
+### Functions for the web code
+
+```ts
+wandr.rpc('stats', async (args, caller) => ({ pings: 3, fromPhone: !caller.local }));
+```
+
+API 1.1. A function the mod's [web code](#web-code) calls with `wandr.call('stats', args)`: see [Calling the computer](#calling-the-computer).
+
 ### Agents with code: the harness kit
 
 For an agent that does not speak ACP (an HTTP API, a library, a CLI with its own protocol), the harness kit turns your code into an agent of the picker:
@@ -233,6 +245,140 @@ wandr.harness({
 
 wandr keeps the transcript: a resumed conversation need not be replayed. When a harness throws or hangs, only its own chats are affected.
 
+## Web code
+
+The `web` file runs in the app: in a browser, the Mac app and the web app on a paired phone. It draws in the app's places (a chat's header, the chips under the message box, Settings, the foot of the sidebar), adds kinds of panes, and draws tool calls its own way. Like the daemon file, it exports `activate`:
+
+```tsx
+import type { WandrWeb } from './wandr-mod-api.ts';
+
+export function activate(wandr: WandrWeb) {
+  const { ui } = wandr;
+
+  wandr.slot('chat.actions', ({ chat }) => (
+    <ui.HeaderButton
+      icon="bolt"
+      label="Ask the computer"
+      onClick={() =>
+        wandr.call<string>('hello', { title: chat.title }).then((reply) => ui.toast(reply, 'check'))
+      }
+    />
+  ));
+
+  // Optional: undo what activate started (timers, listeners). What it added goes by itself.
+  return () => {};
+}
+```
+
+- wandr bundles it for the browser: TypeScript, JSX and the files of the mod's folder it imports, with no build step. The app loads it from `/mods/<id>/web-<hash>.js`; the hash changes with the code, so no device runs a stale copy.
+- JSX makes the app's own elements. Use the hooks and components of `wandr`, not a copy of Preact or React. `wandr mod new` writes a `tsconfig.json` that type-checks JSX against the API's types.
+- It runs in the page, with the same trust as the daemon code: it is installed only on the computer, with your consent, and then runs on every device that opens the app, your phone too.
+- `activate` may be `async`; the app waits up to 10 seconds. It runs again on each device when the mod is switched on or its code changes, and its cleanup runs when the mod is switched off, removed or changed. None of this reloads the page.
+- **The native iPhone app does not run web code.** It is not the web app: it has a mod's agents and commands, but none of its places, panes or tool views. On an iPhone, open wandr in Safari, or as the web app added to the Home Screen, to see them.
+
+A mod's web file needs API 1.1: write `"api": "^1.1"`.
+
+### The `wandr` object in the app
+
+| Property                                                    | What                                                                                                                                                  |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api`, `version`                                            | The API version given to the mod (`"1.1.0"`), and wandr's version, for messages.                                                                      |
+| `mod`                                                       | `{ id, name }`.                                                                                                                                       |
+| `device`                                                    | `type`: `"phone"` (one column) or `"desktop"` (chats beside the sidebar), as laid out now; `computer`: true on the computer itself, false on a phone. |
+| `log`                                                       | `info`, `warn`, `error`: to the browser's console, marked with the mod's id.                                                                          |
+| `h`, `Fragment`                                             | What JSX compiles to.                                                                                                                                 |
+| `useState`, `useEffect`, `useRef`, `useMemo`, `useCallback` | The app's hooks.                                                                                                                                      |
+| `ui`                                                        | The app's components (below).                                                                                                                         |
+| `slot(name, Component, options?)`                           | Draws in one of the app's [places](#places).                                                                                                          |
+| `pane({ id, name, icon, monogram, render })`                | A new kind of [pane](#panes).                                                                                                                         |
+| `renderTool(tool, Component)`                               | Draws a [tool's calls](#tool-calls).                                                                                                                  |
+| `call(name, args?)`                                         | Calls a [function of the daemon code](#calling-the-computer). Resolves with what it returns.                                                          |
+
+None of these need `this`: `const { ui, useState, call } = wandr` works.
+
+`ui` has the app's components, so what a mod draws looks like the rest of wandr in both themes:
+
+| Component                                                           | What                                                                                                    |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `Button`                                                            | `variant`: `primary`, `secondary` (default), `plain`, `danger`; `size`, `icon`, `block`.                |
+| `HeaderButton`                                                      | A round glass button with an icon and a `label`, for `chat.actions`.                                    |
+| `Chip`                                                              | A chip with a `label` and an `icon`, for `composer.chips`; `on` shows it switched on.                   |
+| `Section`, `Row`, `SwitchRow`                                       | Grouped rows as in Settings: a `title`, a `footnote`; rows with `icon`, `subtitle`, `value`, `onClick`. |
+| `Icon`, `Glyph`, `Spinner`, `Empty`                                 | An icon, a tile like the sidebar's, the activity indicator, a centered message.                         |
+| `sheet(Component, { title })`, `confirm({…})`, `toast(text, icon?)` | A sheet from the bottom, a confirmation, a short message at the top.                                    |
+
+Icons are named: `bolt`, `doc`, `flask`, `globe`, `puzzle`, … (the `IconName` type lists them all).
+
+### Places
+
+```tsx
+wandr.slot('composer.chips', ({ insert }) => (
+  <wandr.ui.Chip icon="flask" label="Add tests" onClick={() => insert('Please add tests for this change.')} />
+));
+
+wandr.slot('settings.section', () => <wandr.ui.Row icon="bolt" title="Pings" value="3" />, {
+  title: 'Shortcuts',
+});
+```
+
+| Place              | Where it appears                                                                                                                               | Props                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `chat.actions`     | The header of every chat, before the app's own buttons. Draw `ui.HeaderButton`s.                                                               | `chat`: `{ chatId, agent, cwd, title }`                                     |
+| `composer.chips`   | The row of chips under the message box, after the app's own. Draw `ui.Chip`s.                                                                  | `chat` (absent in a new chat), `insert(text)`: adds text to the message box |
+| `settings.section` | Settings (This computer), after Mods: a section of its own, titled with `options.title` or the mod's name. Draw `ui.Row`s and `ui.SwitchRow`s. | none                                                                        |
+| `sidebar.footer`   | The foot of the sidebar, under the chats (hidden while searching). Draw a `ui.Row` or a `ui.Button`.                                           | none                                                                        |
+
+Several mods can fill the same place: in the order of their ids.
+
+### Panes
+
+```tsx
+wandr.pane({
+  id: 'notes',
+  name: 'Notes',
+  icon: 'doc',
+  render: ({ sessionId, title, cwd, focused }) => <NotesList />,
+});
+```
+
+A pane is offered in a new chat next to Terminal and Browser. One that is opened is kept like a chat: listed in the sidebar, tiled beside other chats on a wide screen, renamed or archived from its title, and there again after a reload or a restart of wandr. It keeps its `sessionId` for as long as it is kept: use it as a key for what the pane saves (with `call`, in the mod's data folder). wandr draws the title bar; `render` draws what is under it, on the grouped background, so `ui.Section`s look as in Settings.
+
+While its mod is off, removed or failed, a kept pane stays in the list and says so calmly where it would be ("This pane's mod is off", with a button to switch it on, on the computer). Keep a pane's `id` the same across versions of the mod: the panes opened refer to it.
+
+### Tool calls
+
+```tsx
+wandr.renderTool('mcp__weather__forecast', ({ input, output, status }) => (
+  <Forecast input={input} output={output} loading={status === 'running'} />
+));
+```
+
+Draws every call of a tool, by its name (`Bash`, `Edit`, or an MCP tool's full name), in place of the app's row, in every chat. The component gets `name`, `title`, `input`, `output` (text, cut short when long), `status` (`running`, `done`, `error`, `denied`) and `chatId`. Calls in a row that are all drawn by mods show without the app's card around them: each view draws its own.
+
+### Calling the computer
+
+The daemon code offers functions; the web code calls them:
+
+```ts
+// daemon.ts
+wandr.rpc('stats', async (args: { since?: number }, caller) => {
+  return { pings: await countPings(args.since), from: caller.local ? 'computer' : 'phone' };
+});
+```
+
+```tsx
+// web.tsx
+const stats = await wandr.call<{ pings: number }>('stats', { since: Date.now() - 86_400_000 });
+```
+
+- Only the mod's own web code can call its functions; the arguments and the answer are JSON.
+- A paired phone can call them too: `caller.local` says whether the call comes from the computer itself. Check it before doing anything a phone should not.
+- What a function throws rejects the call with its message (and counts as the mod's error). A function that takes longer than 30 seconds, or one that is not there, rejects too.
+
+### What is the API in the app
+
+The `wandr` object, the props each place, pane and tool view gets, the `ui` components and their props, and the [design tokens](#themes). Not the app's markup, its class names, its other modules or its global variables: a mod that reaches for them may break in any release. Style what you draw with the tokens (`style={{ color: 'var(--label-2)' }}`).
+
 ## Themes
 
 A theme is a stylesheet the app loads after its own, on every device, while the mod is on. It changes wandr's design tokens:
@@ -269,12 +415,12 @@ Other rules work, but the app's class names are not part of the API: they may ch
 
 ## Compatibility
 
-The mod API has its own version, separate from wandr's: this wandr gives API **1.0.0**. A mod says which versions it works with in `api`, a semver range.
+The mod API has its own version, separate from wandr's: this wandr gives API **1.1.0**. A mod says which versions it works with in `api`, a semver range: `^1` for what API 1.0 has, `^1.1` for a mod with web code or `wandr.rpc`.
 
 - Within a major version (1.x), the API only grows: new functions and new optional fields. A mod written for 1.0 runs on every wandr that has API 1.
 - A breaking change means API 2. wandr then gives API 1 alongside it to the mods that ask for it; stopping that is announced in the release notes at least one release ahead.
 - A mod asking for a version this wandr does not have (`"api": "^2"` here) is not loaded, and Settings says why: update wandr, or use a version of the mod made for it.
-- What is not in [the API's types](../packages/mod-api/src/index.ts) or the [token table](#themes) is not promised. Nor is `wandr.version`: check `wandr.api` if you must.
+- What is not in [the API's types](../packages/mod-api/src/index.ts) or the [token table](#themes) is not promised: in the app, [what is the API](#what-is-the-api-in-the-app) says what that leaves out. Nor is `wandr.version`: check `wandr.api` if you must.
 
 A mod's data folder (`~/.wandr/mod-data/<id>/`) and its switched-off state are kept across updates of wandr and of the mod.
 
@@ -285,9 +431,12 @@ A mod that cannot start is switched off for this run, and wandr and the other mo
 - its `mod.json` is not valid (says what is wrong);
 - it asks for an API version this wandr does not have;
 - one of its agents' ids is taken;
-- `activate` threw, or took longer than 10 seconds.
+- `activate` threw, or took longer than 10 seconds;
+- its web file does not build (says where).
 
 Switching it off and on again (or `wandr mod enable <id>`) tries again. While a mod runs, errors in its hooks, commands, policies and harness callbacks are caught, logged and counted: Settings shows how many and the last one. A command's error shows in the chat; a policy's error leaves the approval to you; a harness's error fails its own turn.
+
+In the app, each thing a mod draws stands alone: the rest of the app, and the mod's other places, carry on. A component in a place that throws is left out; a pane or sheet that throws shows "This stopped working" with a Try Again button; a tool view that throws gives the call back to the app's own row. A web `activate` that throws or takes longer than 10 seconds leaves that mod's web code off on that device ("Did not start on this device" in Settings). Errors in web code are sent to the computer and counted like the daemon code's.
 
 ## Safety
 
@@ -295,6 +444,7 @@ A mod's code runs inside wandr on your computer, as you: it can read your files,
 
 - **Only on the computer.** Mods are installed and removed with the `wandr mod` command, in a terminal on the computer. Nothing reaches the computer over the network to add or remove one: not a paired phone, not a linked computer.
 - **Switched only on the computer.** A paired phone sees the list of mods, what each adds and whether it runs, but cannot switch one on or off: the switches are only in wandr opened on the computer itself (the Mac app, or `http://localhost:7777` in a browser there). A mod can run anything as you; a phone that can switch one on could get past what the phone is otherwise allowed. wandr tells the computer apart by the connection: it comes from the computer itself, to a local address, through no proxy (Tailscale, a tunnel or a reverse proxy add headers that say so).
+- **Web code runs on every device.** It is installed with the mod, on the computer, and then runs in the app on each device that opens it, a paired phone included, with what the app there can do. Its functions on the computer can be called from a phone: check `caller.local` in `wandr.rpc` before doing what only the computer should.
 - A theme can restyle the app but not run code: it is a stylesheet.
 
 ## The CLI
@@ -309,4 +459,6 @@ wandr mod remove <id>              uninstall it; what it saved stays unless --pu
 wandr mod new <id>                 make a new mod to start from, installed and on
 ```
 
-`add` checks the mod, says what it adds, and asks before installing (`--yes` skips the question). Adding a mod that is installed already replaces it, and keeps what it saved. While wandr runs, each change takes effect at once; otherwise when wandr starts. Which mods are switched off is kept in `~/.wandr/mods.json`.
+`add` checks the mod, says what it adds, and asks before installing (`--yes` skips the question). Adding a mod that is installed already replaces it, and keeps what it saved. While wandr runs, each change takes effect at once; otherwise when wandr starts. After changing a mod's web code, `wandr mod enable <id>` bundles it again and every open app switches to it without a reload.
+
+`wandr mod new` writes `mod.json`, `daemon.ts` (a slash command, a turn hook and a function for the web code), `web.tsx` (a button in every chat's header that calls it), the API's types and a `tsconfig.json`. Which mods are switched off is kept in `~/.wandr/mods.json`.
